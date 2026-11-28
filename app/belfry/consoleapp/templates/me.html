@@ -1,0 +1,43 @@
+{{define "content"}}
+<p><a href="/">Sites</a></p>
+<h1>{{.Person.Label}}</h1>
+
+<h2>Keys for Claude</h2>
+<p>A key lets Claude, or another MCP client, read belfry as you: exactly the sites you can see, and no more. It can't approve proposals, change roles, enrol sentinels or open remote sessions, whatever your role. Claude connecting through OAuth makes its own key, which appears here; you can also make one by hand for a client that takes a key.</p>
+
+{{with .Data.NewKey}}
+<div class="notice">
+  <p><strong>{{$.Data.NewName}}</strong>. Copy the key now: it isn't shown again.</p>
+  <pre><code>{{.}}</code></pre>
+  <p>For Claude Code:</p>
+  <pre><code>claude mcp add --transport http belfry {{$.Data.MCP}} --header "Authorization: Bearer {{.}}"</code></pre>
+</div>
+{{end}}
+
+{{with .Data.Keys}}
+<table>
+  <thead><tr><th>Key</th><th>Made</th><th>Last used</th><th></th></tr></thead>
+  <tbody>
+  {{range .}}
+  <tr>
+    <td>{{.Name}}{{with .ClientID}}<br><span class="muted">{{.}}</span>{{end}}</td>
+    <td>{{.CreatedAt.Format "2006-01-02"}}</td>
+    <td>{{if .LastUsedAt.IsZero}}<span class="muted">never</span>{{else}}{{.LastUsedAt.Format "2006-01-02 15:04"}} UTC{{end}}</td>
+    <td>{{if .Live}}
+      <form class="inline" method="post" action="/me/keys/{{.ID}}/revoke"><button class="link danger">Revoke</button></form>
+    {{else}}<span class="muted">revoked {{.RevokedAt.Format "2006-01-02"}}</span>{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<p class="muted">No keys yet.</p>
+{{end}}
+
+<form class="stack" method="post" action="/me/keys">
+  <label>Name
+    <input name="name" maxlength="80" placeholder="Claude Code on my laptop" required>
+  </label>
+  <button>Make a key</button>
+</form>
+{{end}}

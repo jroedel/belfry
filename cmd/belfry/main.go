@@ -255,6 +255,7 @@ func routes(d deps) (http.Handler, error) {
 
 	err = consoleapp.Routes(console, consoleapp.Config{
 		Log:       d.log,
+		Users:     d.users,
 		Sites:     d.sites,
 		Sentinels: d.sentinels,
 		Audit:     d.audit,

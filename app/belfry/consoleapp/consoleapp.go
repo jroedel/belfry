@@ -38,6 +38,7 @@ var templates embed.FS
 // Config is what the console needs.
 type Config struct {
 	Log       *slog.Logger
+	Users     *userbus.Business
 	Sites     *sitebus.Business
 	Sentinels *sentinelbus.Business
 	Audit     *auditbus.Business
@@ -68,6 +69,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 		"enrolment":  "templates/enrolment.html",
 		"sentinel":   "templates/sentinel.html",
 		"probes":     "templates/probes.html",
+		"me":         "templates/me.html",
 	} {
 		if err := cfg.Pages.Add(name, templates, file); err != nil {
 			return err
@@ -92,6 +94,9 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}", a.signedIn(a.sentinel))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.retireSentinel))
 	mux.Handle("GET /audit", a.signedIn(a.audit))
+	mux.Handle("GET /me", a.signedIn(a.me))
+	mux.Handle("POST /me/keys", a.signedIn(a.createKey))
+	mux.Handle("POST /me/keys/{key}/revoke", a.signedIn(a.revokeKey))
 
 	// The invitation page is open to anyone holding the link: it shows
 	// whom the invitation is for and offers a code to that address.
@@ -139,7 +144,7 @@ func (a app) answer(w http.ResponseWriter, r request, doing string, err error) b
 	switch {
 	case err == nil:
 		return true
-	case errors.Is(err, sitebus.ErrNotFound):
+	case errors.Is(err, sitebus.ErrNotFound), errors.Is(err, userbus.ErrNotFound):
 		status, msg = http.StatusNotFound, "There is nothing here, or you don't have access to it."
 	case errors.Is(err, sitebus.ErrForbidden):
 		status, msg = http.StatusForbidden, "Your role at this site doesn't allow that. Ask one of its admins."
@@ -149,7 +154,7 @@ func (a app) answer(w http.ResponseWriter, r request, doing string, err error) b
 		status, msg = http.StatusConflict, "A site already has that name. Choose another."
 	case errors.Is(err, sitebus.ErrWrongPerson):
 		status, msg = http.StatusForbidden, "This invitation was sent to another address. Sign out, then sign in with the address it was sent to."
-	case errors.Is(err, sitebus.ErrInvalid), errors.Is(err, sentinelbus.ErrInvalid):
+	case errors.Is(err, sitebus.ErrInvalid), errors.Is(err, sentinelbus.ErrInvalid), errors.Is(err, userbus.ErrInvalid):
 		status, msg = http.StatusUnprocessableEntity, invalidMessage(err)
 	case errors.Is(err, sentinelbus.ErrNameTaken):
 		status, msg = http.StatusConflict, "A sentinel at this site already has that name, or an unused code was made for it. Choose another name."

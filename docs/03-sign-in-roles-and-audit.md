@@ -107,7 +107,18 @@ key gets a 401, which starts the flow; the person signs in (code or passkey)
 and approves the connection, and belfry issues a key bound to that person.
 
 - Each key is named after the client and the person ("Claude, for admin A"),
-  listed on the person's page, and can be revoked there.
+  listed on the person's page (`/me`, reached by their name at the top of
+  every page), and can be revoked there. The page says when each was made
+  and last used.
+- **A key can also be made by hand** on that page, for a client that takes
+  a key rather than doing OAuth, such as Claude Code
+  (`claude mcp add --transport http belfry https://<belfry>/mcp --header
+  "Authorization: Bearer <key>"`). It is shown once and kept only as a
+  hash. It is the same kind of key, with the same limits, named by the
+  person.
+- A key looks like `belfry_<id>.<secret>`, so one pasted where it
+  shouldn't be is recognisable. It works until it is revoked; making and
+  revoking one are audited (`key.create`, `key.revoke`).
 - Every action through a key is audited as *Claude on behalf of admin A*.
 - A key cannot approve, cannot open SSH sessions, cannot enrol a sentinel,
   and cannot change roles, whatever its person's role.
@@ -128,7 +139,7 @@ An entry holds:
 - **what**: a verb from a fixed list (`owner.bootstrap`, `site.create`,
   `site.update`, `site.archive`, `membership.grant`, `membership.change`,
   `membership.revoke`, `invitation.create`, `invitation.withdraw`,
-  `session.revoke`, `enrolment.code`, `sentinel.enrol`, `sentinel.retire`,
+  `session.revoke`, `key.create`, `key.revoke`, `enrolment.code`, `sentinel.enrol`, `sentinel.retire`,
   `stance.switch`, `proposal.create`, `proposal.approve`, `ssh.grant`,
   `ssh.revoke`, `declared.approve`, `alert_rule.update`). The list lives in
   `business/domain/auditbus`; a new kind of change adds its verb there;

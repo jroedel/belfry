@@ -64,6 +64,10 @@ var (
 	ErrNotFound         = errors.New("not found")
 	ErrInvalidEmail     = errors.New("that is not an email address")
 	ErrBootstrapClaimed = errors.New("the first owner has already been made")
+
+	// ErrInvalid is input a person can correct; the message after
+	// "invalid: " says how.
+	ErrInvalid = errors.New("invalid")
 )
 
 // Person is someone who can sign in.
@@ -142,6 +146,14 @@ type Storer interface {
 	SessionByID(ctx context.Context, id uuid.UUID) (Session, error)
 	RenewSession(ctx context.Context, id uuid.UUID, now, expires time.Time) error
 	DeleteSession(ctx context.Context, id uuid.UUID) error
+
+	InsertKey(ctx context.Context, k Key) error
+	KeyByID(ctx context.Context, id uuid.UUID) (Key, error)
+	// Keys lists a person's keys, newest first, revoked ones included.
+	Keys(ctx context.Context, personID uuid.UUID) ([]Key, error)
+	// RevokeKey reports false when the key was already revoked.
+	RevokeKey(ctx context.Context, id uuid.UUID, now time.Time) (bool, error)
+	TouchKey(ctx context.Context, id uuid.UUID, now time.Time) error
 
 	// ClaimBootstrap records person as the bootstrap's claimant, and reports
 	// false when it was already claimed.
