@@ -14,12 +14,13 @@ inventing an answer. The words used throughout (site, sentinel, stance,
 declared state, drift, proposal) are defined in the docs' README. Use them
 as defined.
 
-**This project is in its documentation phase.** Only scaffolding code is
-allowed so far: `go.mod`, the Makefile targets this file names, and the CI,
-deploy and release files. Handlers, stores, checks, stances and anything
-else the docs describe wait for their milestone, in the order of
-[`docs/01-overview.md`](docs/01-overview.md), "Order of work". Each milestone
-is one or more pull requests.
+**This project is being built**, milestone by milestone, in the order of
+[`docs/01-overview.md`](docs/01-overview.md), "Order of work". The MVP is
+milestones 1–5: the skeleton, a passive sentinel, Claude reading over MCP,
+sentinels keeping themselves current, and alerts. Each milestone is one or
+more pull requests. Build only what the docs decide; a gap the docs leave is
+decided in the pull request that meets it, and written into the doc it
+belongs to.
 
 **How to write Go here** is section 0 and two skills, both from
 [ardanlabs/kronk](https://github.com/ardanlabs/kronk):
