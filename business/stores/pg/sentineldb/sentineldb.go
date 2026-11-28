@@ -5,6 +5,8 @@ package sentineldb
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 	"uuid"
 
@@ -193,7 +195,43 @@ func jsonb(v []byte) any {
 	return string(v)
 }
 
+// InsertItem runs inside a savepoint, so an item Postgres refuses (a JSON
+// number beyond its numeric range, a month with no partition) is rolled back
+// alone and the batch's transaction goes on. It must be called inside a
+// transaction, which Ingest always is.
 func (s *Store) InsertItem(ctx context.Context, sn sentinelbus.Sentinel, kind wire.Kind, it wire.Item) error {
+	if _, err := s.db.Exec(ctx, "SAVEPOINT item"); err != nil {
+		return err
+	}
+
+	err := s.insertItem(ctx, sn, kind, it)
+	if err == nil {
+		_, err = s.db.Exec(ctx, "RELEASE SAVEPOINT item")
+		return err
+	}
+
+	code, _ := pgCode(err)
+	if code == "" {
+		// Not Postgres refusing the values: the connection, or a bug.
+		return err
+	}
+	if _, rbErr := s.db.Exec(ctx, "ROLLBACK TO SAVEPOINT item"); rbErr != nil {
+		return rbErr
+	}
+
+	switch {
+	case code == "23514":
+		// No partition of the table holds the row's time.
+		return sentinelbus.ErrNoPartition
+	case strings.HasPrefix(code, "22"), strings.HasPrefix(code, "23"):
+		// Data exceptions and integrity violations: these values, not
+		// the database.
+		return fmt.Errorf("%w: %w", sentinelbus.ErrItemRefused, err)
+	}
+	return err
+}
+
+func (s *Store) insertItem(ctx context.Context, sn sentinelbus.Sentinel, kind wire.Kind, it wire.Item) error {
 	var err error
 
 	switch kind {
@@ -226,10 +264,6 @@ func (s *Store) InsertItem(ctx context.Context, sn sentinelbus.Sentinel, kind wi
 		return errors.New("no table for item kind " + kind.String())
 	}
 
-	// 23514: no partition of the table holds the row's time.
-	if code, _ := pgCode(err); code == "23514" {
-		return sentinelbus.ErrNoPartition
-	}
 	return err
 }
 

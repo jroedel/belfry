@@ -67,6 +67,9 @@ var (
 	ErrProtocol = errors.New("this sentinel is too old for belfry; update it")
 	// ErrNoPartition means an item's month has no partition yet.
 	ErrNoPartition = errors.New("no partition for that month")
+	// ErrItemRefused means the database refused one item's values (a number
+	// beyond its range, say). The item is dropped, not the batch.
+	ErrItemRefused = errors.New("the database refused the item")
 )
 
 // Sentinel is one enrolled box.
@@ -140,7 +143,9 @@ type Storer interface {
 	LockSentinel(ctx context.Context, id uuid.UUID) (Sentinel, error)
 	// Seen records a batch's arrival and the highest sequence stored.
 	Seen(ctx context.Context, s Sentinel) error
-	// InsertItem stores one item, or returns ErrNoPartition.
+	// InsertItem stores one item inside the caller's transaction, or
+	// returns ErrNoPartition or ErrItemRefused and leaves the transaction
+	// usable.
 	InsertItem(ctx context.Context, s Sentinel, kind wire.Kind, item wire.Item) error
 
 	// EnsureMonth makes every partitioned table's partition for t's month.
@@ -422,14 +427,15 @@ func (b *Business) Ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 		return IngestResult{}, fmt.Errorf("%w: the batch names sentinel %q, but %s signed it", ErrInvalid, batch.Sentinel, s.ID)
 	}
 
-	res, err := b.ingest(ctx, now, s, batch)
+	res, err := b.ingest(ctx, now, s, batch, false)
 	if errors.Is(err, ErrNoPartition) {
 		// The timer that makes partitions ahead of time hasn't run, or
-		// failed. Make this month's and next month's, and try once more.
+		// failed. Make them, and try once more; an item that still has
+		// nowhere to go is dropped rather than holding up the outbox.
 		if err := b.KeepPartitions(ctx, now); err != nil {
 			return IngestResult{}, err
 		}
-		res, err = b.ingest(ctx, now, s, batch)
+		res, err = b.ingest(ctx, now, s, batch, true)
 	}
 	if err != nil {
 		return IngestResult{}, fmt.Errorf("storing a batch: %w", err)
@@ -442,7 +448,9 @@ func (b *Business) Ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 	return res, nil
 }
 
-func (b *Business) ingest(ctx context.Context, now time.Time, s Sentinel, batch wire.Batch) (IngestResult, error) {
+// ingest stores a batch in one transaction. With lastTry, an item whose
+// month has no partition is dropped instead of failing the batch.
+func (b *Business) ingest(ctx context.Context, now time.Time, s Sentinel, batch wire.Batch, lastTry bool) (IngestResult, error) {
 	var res IngestResult
 
 	err := b.inTx(ctx, func(tx pgdb.DB) error {
@@ -482,7 +490,18 @@ func (b *Business) ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 			item.Iface, item.Metric, item.Stance = clip(item.Iface, 32), clip(item.Metric, 64), clip(item.Stance, 32)
 			item.Type, item.Source, item.Line = clip(item.Type, 64), clip(item.Source, 64), clip(item.Line, maxLine)
 
-			if err := store.InsertItem(ctx, cur, kind, item); err != nil {
+			// One item the database won't take is dropped, and the batch
+			// goes on: docs/05 has belfry acknowledge what it can't keep,
+			// and a sentinel resends its oldest items first, so failing
+			// the batch would hold everything behind it until the outbox
+			// ages it out.
+			err := store.InsertItem(ctx, cur, kind, item)
+			switch {
+			case errors.Is(err, ErrItemRefused), errors.Is(err, ErrNoPartition) && lastTry:
+				b.log.Warn("an item was refused", "sentinel", cur.ID.String(), "seq", item.Seq, "kind", kind.String(), "err", err)
+				res.Dropped++
+				continue
+			case err != nil:
 				return err
 			}
 			res.New++
@@ -534,12 +553,20 @@ func acceptable(now time.Time, item wire.Item) (wire.Kind, bool) {
 	return kind, true
 }
 
-// KeepPartitions makes the partitions this month's and next month's items
-// go in. belfry runs it at start and then every hour, so a month's
-// partitions exist well before its first item.
+// KeepPartitions makes the partitions for every month an item may be
+// stamped with: from acceptPast ago to a month ahead. belfry runs it at
+// start and then every hour, so a month's partitions exist well before its
+// first item. Every month in the window, not a few sampled dates: a belfry
+// first started on the 3rd must still take an item from the 20th of the
+// month before.
 func (b *Business) KeepPartitions(ctx context.Context, now time.Time) error {
-	for _, t := range []time.Time{now.AddDate(0, 0, -int(acceptPast/(24*time.Hour))), now, now.Add(acceptFuture), now.AddDate(0, 1, 0)} {
-		if err := b.storer.EnsureMonth(ctx, t); err != nil {
+	now = now.UTC()
+	from := now.Add(-acceptPast)
+	month := time.Date(from.Year(), from.Month(), 1, 0, 0, 0, 0, time.UTC)
+	last := now.AddDate(0, 1, 0)
+
+	for ; !month.After(last); month = month.AddDate(0, 1, 0) {
+		if err := b.storer.EnsureMonth(ctx, month); err != nil {
 			return err
 		}
 	}

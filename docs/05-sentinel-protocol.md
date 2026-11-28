@@ -212,8 +212,9 @@ events:
   sentinel doesn't send it forever: an item of a kind it doesn't know
   (and, until test runs exist, `test`), an item stamped more than 35 days
   ago or more than a day ahead, a log line or JSON body too large (4 KB and
-  64 KB), a JSON body holding a NUL character. belfry logs how many it
-  dropped.
+  64 KB), a JSON body holding a NUL character, an item whose values the
+  database refuses (a number beyond its range). The rest of the batch is
+  kept. belfry logs how many it dropped.
 - **Size**: a batch is at most 1 MB as sent and 16 MB unpacked. Send gzip
   (`Content-Encoding: gzip`) or plain JSON.
 - **A protocol belfry no longer takes** is answered `426`, and still

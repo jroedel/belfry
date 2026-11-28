@@ -315,3 +315,44 @@ func TestAnOldProtocolIsAHeartbeatOnly(t *testing.T) {
 		t.Error("an old protocol's items were stored")
 	}
 }
+
+// One item Postgres won't take is dropped and acknowledged; the rest of the
+// batch is kept, so it can't hold up the sentinel's outbox.
+func TestARefusedItemDoesntBlockTheBatch(t *testing.T) {
+	f := setup(t)
+	b := f.enrol(t, "a-office")
+	at := f.now.Add(-time.Minute)
+
+	res, err := f.sentinels.Ingest(t.Context(), f.now, b.sentinel, batch(b.sentinel,
+		wire.Item{Seq: 1, Kind: "log", At: at, Line: "before"},
+		wire.Item{Seq: 2, Kind: "scan", At: at, Iface: "wlan0", APs: jsontext.Value(`[{"signal_dbm":1e999999}]`)},
+		wire.Item{Seq: 3, Kind: "log", At: at, Line: "after"},
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stored != 3 || res.New != 2 || res.Dropped != 1 {
+		t.Errorf("a batch with a number beyond Postgres's range = %+v; want 2 stored, 1 dropped, all acknowledged", res)
+	}
+	if n := f.count(t, "log_line"); n != 2 {
+		t.Errorf("%d log lines; want both", n)
+	}
+}
+
+// A belfry first started early in a month still takes an item stamped late
+// in the month before.
+func TestPartitionsCoverTheMonthBefore(t *testing.T) {
+	f := setup(t)
+	b := f.enrol(t, "a-office")
+
+	start := time.Date(2027, 3, 3, 9, 0, 0, 0, time.UTC)
+	if err := f.sentinels.KeepPartitions(t.Context(), start); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := f.sentinels.Ingest(t.Context(), start, b.sentinel, batch(b.sentinel,
+		wire.Item{Seq: 1, Kind: "log", At: time.Date(2027, 2, 20, 12, 0, 0, 0, time.UTC), Line: "from February"}))
+	if err != nil || res.New != 1 {
+		t.Errorf("an item from 20 February, on 3 March = %+v, %v", res, err)
+	}
+}
