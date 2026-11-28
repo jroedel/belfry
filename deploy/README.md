@@ -73,8 +73,9 @@ panel shows both addresses for the account.
 1. Using SSH or the file manager, create the domain's document root (it
    becomes `APP_DOCROOT`). It has to exist before the panel offers it.
 2. Add belfry's hostname as a domain, with that document root.
-3. Turn on Let's Encrypt for it. The `.htaccess` leaves `/.well-known/`
-   alone so that renewal over HTTP keeps working.
+3. Turn on Let's Encrypt for it. The `.htaccess` leaves
+   `/.well-known/acme-challenge/` alone so that renewal over HTTP keeps
+   working; the rest of `/.well-known/` is belfry's OAuth metadata.
 4. Create belfry's Postgres database and user, and note the URL for
    `secrets.env`. Check what [`docs/02`](../docs/02-architecture.md), "Open
    questions", asks of the account first: declarative partitioning, an
