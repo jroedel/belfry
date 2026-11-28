@@ -214,6 +214,9 @@ events:
     {"seq": 18231, "kind": "observation", "at": "2026-01-05T10:01:00Z",
      "iface": "wlan0", "metric": "wifi.rssi_dbm", "stance": "passive",
      "n": 6, "min": -71, "max": -64, "mean": -67.5, "last": -66},
+    {"seq": 18230, "kind": "observation", "at": "2026-01-05T10:01:00Z",
+     "iface": "wlan0", "target": "1.1.1.1", "metric": "probe.dns.ms", "stance": "passive",
+     "n": 1, "min": 14.2, "max": 14.2, "mean": 14.2, "last": 14.2},
     {"seq": 18232, "kind": "event", "at": "2026-01-05T10:01:12.418Z",
      "iface": "wlan0", "type": "join.disconnected",
      "body": {"bssid": "00:00:5e:00:53:1a", "reason": 3, "after_ms": 92,
@@ -226,6 +229,11 @@ events:
 }
 ```
 
+- **`target`** names the server a probe's observation or event is about,
+  as the site's settings name it, or `gateway` for the link's own; it is
+  absent from items about no one server. Each target is its own series:
+  two DNS servers are two `probe.dns.ms` observations a minute, not one
+  ([04](04-the-sentinel.md), "Passive").
 - **Sequence numbers** are the sentinel's own, increasing forever. belfry
   stores the highest it has accepted per sentinel and **ignores repeats**,
   so resending after a timeout is always safe.

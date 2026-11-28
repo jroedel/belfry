@@ -59,10 +59,11 @@ type Scan struct {
 
 // Event is one event a sentinel reported.
 type Event struct {
-	At    time.Time
-	Iface string
-	Type  string
-	Body  jsontext.Value
+	At     time.Time
+	Iface  string
+	Target string
+	Type   string
+	Body   jsontext.Value
 }
 
 // LogLine is one line from a sentinel's own logs.
@@ -76,6 +77,7 @@ type LogLine struct {
 type Metric struct {
 	At     time.Time
 	Iface  string
+	Target string
 	Metric string
 	Stance string
 	N      int

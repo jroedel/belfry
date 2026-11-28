@@ -434,3 +434,38 @@ func TestASettingsUpdateIsSentUntilAnswered(t *testing.T) {
 		t.Errorf("101 answers = %v, want ErrInvalid", err)
 	}
 }
+
+func TestAProbesTargetIsKept(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	b := f.enrol(t, "a-office")
+	at := f.now.Add(-time.Minute)
+
+	items := []wire.Item{
+		{Seq: 1, Kind: "observation", At: at, Iface: "wlan0", Target: "1.1.1.1", Metric: "probe.dns.ms", Stance: "passive", N: 1, Min: 14, Max: 14, Mean: 14, Last: 14},
+		{Seq: 2, Kind: "observation", At: at, Iface: "wlan0", Target: "192.0.2.53", Metric: "probe.dns.ms", Stance: "passive", N: 1, Min: 3, Max: 3, Mean: 3, Last: 3},
+		{Seq: 3, Kind: "event", At: at, Iface: "wlan0", Target: "192.0.2.53", Type: "probe.failing", Body: jsontext.Value(`{"probe":"dns"}`)},
+	}
+	if _, err := f.sentinels.Ingest(ctx, f.now, b.sentinel, batch(b.sentinel, items...)); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := f.sentinels.Report(ctx, f.now, b.sentinel)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// One metric per target, not one for the two together.
+	targets := map[string]float64{}
+	for _, m := range r.Metrics {
+		if m.Metric == "probe.dns.ms" {
+			targets[m.Target] = m.Last
+		}
+	}
+	if len(targets) != 2 || targets["1.1.1.1"] != 14 || targets["192.0.2.53"] != 3 {
+		t.Errorf("probe.dns.ms by target = %v", targets)
+	}
+	if len(r.Events) != 1 || r.Events[0].Target != "192.0.2.53" {
+		t.Errorf("events = %+v", r.Events)
+	}
+}

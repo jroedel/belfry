@@ -35,14 +35,37 @@ an attack.
 |---|---|---|---|
 | Link state | Everything in perspective 1 that nl80211 / ethtool / netlink report | 10 s, and on every change (netlink events) | link rows, `wifi.*` / `wired.*` metrics, events |
 | Join phases | Each authentication, association, handshake, DHCP and first-traffic step, with timings and reason/status codes, from `wpa_supplicant`'s control socket | as they happen | `join.*` events (R1) |
-| Gateway | ICMP echo to the default gateway | 10 s | `probe.gw.ms`, loss |
-| DNS | A query for a fixed name to each DNS server the link was given | 60 s | `probe.dns.ms`, failures |
-| DoT | A TLS-wrapped DNS query to the configured encrypted-DNS server (port 853) | 60 s | `probe.dot.ms`, failures (R3) |
-| HTTP | A request to a captive-portal-style endpoint (expects 204) | 60 s | `probe.http.ms`, status, captive portal detected |
-| Clock | NTP offset against the configured servers | 15 min | `clock.offset_ms` (R11) |
+| Gateway | ICMP echo to the default gateway | 10 s | `probe.gw.ms`, `probe.gw.loss_pct` (a minute's summary) |
+| DNS | An A query for the site's name to each DNS server the link was given, and to the site's own list | 60 s | `probe.dns.ms`, failures |
+| DoT | A TLS-wrapped DNS query to each of the site's encrypted-DNS servers (port 853) | 60 s | `probe.dot.ms`, failures (R3) |
+| HTTP | A GET of each of the site's 204 addresses, not following redirects | 60 s | `probe.http.ms`, status, captive portal detected |
+| Clock | NTP offset against the site's time servers | 15 min | `clock.offset_ms` (R11) |
 | Scan | Wi-Fi scan on the link radio (passive scan where the driver allows) | 5 min, never while a join is in progress | scan rows, findings (R7) |
 | Port listen | BPDUs, LLDP, DHCP offers, router advertisements, multicast counts | always (raw socket, receive only) | events, `port.*` metrics (R8) |
 | Logs | Kernel ring, the Wi-Fi driver, `wpa_supplicant`, the DHCP client, via the journal | as they happen | log lines that match a filter (R9) |
+
+**What the probes send.** Each target is its own series, named by the
+item's `target` ([05](05-sentinel-protocol.md)): `gateway` for the link's
+own, and otherwise the server as the site's settings name it. A probe that
+answers adds a time in milliseconds; one that doesn't adds nothing, and
+three failures in a row make a **`probe.failing`** event for that target
+(half a minute for the gateway, three minutes for the rest), with the
+error in its body. The next answer makes **`probe.recovered`**. An HTTP
+address that answers anything but 204 is a failure too, and the first such
+answer is a **`probe.captive_portal`** event with the status and where a
+redirect pointed; it isn't repeated while it lasts. A DNS answer that is
+an error, or holds no address, is a failure: a resolver that can't
+resolve a name that exists is what the probe is for. An NTP server that
+says it is unsynchronised is a failure, not an offset. Each round's probes
+run at once, so eight slow targets can't make a round outlast its minute.
+
+**What a platform can't do is said, not faked.** On Linux, the gateway
+comes from the kernel's routing table and the link's DNS servers from
+`/etc/resolv.conf` (behind systemd-resolved, from its own copy, so the
+servers the network handed out are probed rather than the local stub). The
+gateway is pinged with an unprivileged ICMP socket where the system allows
+one, and a raw one otherwise. Where one of these can't be read or sent,
+the sentinel logs it once and skips the probes that need it.
 
 **Scan findings** are worked out by **belfry**, not the sentinel, because
 most of them need the declared state, which only belfry holds

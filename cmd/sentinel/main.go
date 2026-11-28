@@ -148,15 +148,25 @@ func runSentinel(args []string, stderr io.Writer) error {
 	}
 	log := logger.New(stderr, lvl)
 
-	// No reader for real interfaces exists yet. Saying so is the rule
-	// (belfry-architecture: an ability that is missing is reported, never
-	// simulated); fixture mode is how it runs until they arrive.
-	if *fixturePath == "" {
-		return usageError{"this build can't read real interfaces yet; run it with --fixture, for example --fixture testdata/fixtures/a-hall.jsonl"}
-	}
-	src, err := fixture.Load(*fixturePath)
-	if err != nil {
-		return err
+	// With a fixture, the fixture is all there is: nothing touches the
+	// network it runs on, which is what development and tests need
+	// (docs/11). Without one, the passive probes run against the site's
+	// targets; reading the link itself and scanning arrive later, and
+	// until then the log says so rather than anything standing in for
+	// them.
+	var (
+		src    sentinel.Source
+		prober *sentinel.Prober
+	)
+	if *fixturePath != "" {
+		f, err := fixture.Load(*fixturePath)
+		if err != nil {
+			return err
+		}
+		src = f
+	} else {
+		prober = &sentinel.Prober{Log: log}
+		src = prober
 	}
 
 	id, err := sentinel.LoadIdentity(*state)
@@ -178,6 +188,9 @@ func runSentinel(args []string, stderr io.Writer) error {
 	defer box.Close()
 
 	log.Info("starting", "version", version, "sentinel", id.Name, "hub", id.Hub, "source", src.Name())
+	if prober != nil {
+		log.Warn("this build reads no link state or scans yet; only the passive probes run")
+	}
 
 	r := &sentinel.Runner{
 		Log:     log,
@@ -188,6 +201,9 @@ func runSentinel(args []string, stderr io.Writer) error {
 		ID:      id,
 		Dir:     *state,
 		Every:   *every,
+	}
+	if prober != nil {
+		prober.Settings = r.Settings
 	}
 	return r.Run(ctx)
 }
