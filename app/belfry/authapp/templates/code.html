@@ -1,0 +1,16 @@
+{{define "content"}}
+<h1>Check your email</h1>
+<p class="muted">If {{.Data.Email}} can sign in to belfry, a six-digit code is on its way.
+It works once, for ten minutes.</p>
+{{with .Data.Problem}}<p class="error">{{.}}</p>{{end}}
+<form class="stack" method="post" action="/signin/code">
+  <label>Code
+    <input class="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" autofocus required>
+  </label>
+  <input type="hidden" name="email" value="{{.Data.Email}}">
+  <input type="hidden" name="next" value="{{.Data.Next}}">
+  {{with .Data.Bootstrap}}<input type="hidden" name="bootstrap" value="{{.}}">{{end}}
+  <button>Sign in</button>
+</form>
+<p class="muted"><a href="/signin">Use another address, or send a new code</a></p>
+{{end}}

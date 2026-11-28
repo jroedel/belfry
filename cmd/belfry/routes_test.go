@@ -7,51 +7,179 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jroedel/belfry/app/sdk/mid"
+	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/userbus"
+	"github.com/jroedel/belfry/business/stores/pg/auditdb"
+	"github.com/jroedel/belfry/business/stores/pg/dbtest"
+	"github.com/jroedel/belfry/business/stores/pg/userdb"
+	"github.com/jroedel/belfry/foundation/mail"
+	"github.com/jroedel/belfry/foundation/pgdb"
 )
 
-// ready is a database that is always fit to serve; /healthz's own answer to
-// one that is not is tested below.
-func ready(context.Context) error { return nil }
+const (
+	testBase      = "https://belfry.example.org"
+	testBootstrap = "test-bootstrap-secret"
+)
 
-// get asks the whole app, middleware included, for one path.
-func get(t *testing.T, path string) (*http.Response, string) {
+// server is the whole app, middleware included, on a fresh database, with a
+// mail recorder in place of the relay.
+type server struct {
+	t     *testing.T
+	srv   *httptest.Server
+	mail  *mail.Recorder
+	users *userbus.Business
+	audit *auditbus.Business
+}
+
+func newServer(t *testing.T, ready func(context.Context) error) server {
 	t.Helper()
 
-	srv := httptest.NewTestServer(t, routes(slog.New(slog.DiscardHandler), ready))
+	pool := dbtest.Pool(t)
+	log := slog.New(slog.DiscardHandler)
+	audit := auditbus.New(auditdb.New(pool))
+	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
+	rec := &mail.Recorder{}
 
-	resp, err := srv.Client().Get(srv.URL + path)
+	if ready == nil {
+		ready = func(context.Context) error { return nil }
+	}
+
+	h, err := routes(deps{log: log, ready: ready, users: users, mail: rec, baseURL: testBase, bootstrap: testBootstrap})
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	return server{t: t, srv: httptest.NewTestServer(t, h), mail: rec, users: users, audit: audit}
+}
+
+// do sends one request as a page of this site would, with the session
+// cookie when there is one, and follows no redirect.
+func (s server) do(method, path string, form url.Values, cookie string) (*http.Response, string) {
+	s.t.Helper()
+
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+
+	req, err := http.NewRequest(method, "http://belfry.test"+path, body)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	if cookie != "" {
+		req.AddCookie(&http.Cookie{Name: mid.CookieName, Value: cookie})
+	}
+
+	client := s.srv.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	resp, err := client.Do(req)
+	if err != nil {
+		s.t.Fatal(err)
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(resp.Body)
 	if err != nil {
-		t.Fatal(err)
+		s.t.Fatal(err)
 	}
 
-	return resp, string(body)
+	return resp, string(b)
 }
 
-func TestHoldingPage(t *testing.T) {
-	resp, body := get(t, "/")
+// awaitMail waits for the message after the first before ones: sign-in codes
+// are sent in the background.
+func (s server) awaitMail(before int) (mail.Message, bool) {
+	s.t.Helper()
 
+	ctx, cancel := context.WithTimeout(s.t.Context(), 5*time.Second)
+	defer cancel()
+	return s.mail.Await(ctx, before+1)
+}
+
+func sessionFrom(resp *http.Response) string {
+	for _, c := range resp.Cookies() {
+		if c.Name == mid.CookieName && c.Value != "" {
+			return c.Value
+		}
+	}
+	return ""
+}
+
+var sixDigits = regexp.MustCompile(`\b\d{6}\b`)
+
+// signIn goes through the sign-in pages as a person would, and returns the
+// session cookie.
+func (s server) signIn(email string) string {
+	s.t.Helper()
+
+	before := s.mail.Len()
+	resp, _ := s.do("POST", "/signin", url.Values{"email": {email}}, "")
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
+		s.t.Fatalf("POST /signin = %d", resp.StatusCode)
 	}
 
-	if !strings.Contains(body, "belfry is being built") {
-		t.Errorf("body does not look like the holding page:\n%s", body)
+	m, ok := s.awaitMail(before)
+	if !ok || m.To != email {
+		s.t.Fatalf("no code was mailed to %s", email)
 	}
 
-	// The deploy's public check proves / was answered by the app, not by
-	// Apache, by this exact clause.
+	resp, _ = s.do("POST", "/signin/code", url.Values{"email": {email}, "code": {sixDigits.FindString(m.Text)}}, "")
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+		s.t.Fatalf("POST /signin/code = %d to %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	cookie := sessionFrom(resp)
+	if cookie == "" {
+		s.t.Fatal("no session cookie")
+	}
+	return cookie
+}
+
+func TestHealthz(t *testing.T) {
+	s := newServer(t, nil)
+	resp, body := s.do("GET", "/healthz", nil, "")
+
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(body, "ok ") {
+		t.Fatalf("status %d, body %q; want 200 and ok <commit>", resp.StatusCode, body)
+	}
+}
+
+// /healthz answers 503 when the schema check fails, and says why only in the
+// log: the answer is public.
+func TestHealthzUnhealthy(t *testing.T) {
+	s := newServer(t, func(context.Context) error { return errors.New("secret detail") })
+	resp, body := s.do("GET", "/healthz", nil, "")
+
+	if resp.StatusCode != http.StatusServiceUnavailable || !strings.HasPrefix(body, "unhealthy ") || strings.Contains(body, "secret") {
+		t.Fatalf("status %d, body %q; want 503 and unhealthy <commit> with no detail", resp.StatusCode, body)
+	}
+}
+
+// / is answered by belfry, with its headers, even when it only says where to
+// sign in: the deploy's public check looks for the Content-Security-Policy.
+func TestFrontPageSendsAStrangerToSignIn(t *testing.T) {
+	s := newServer(t, nil)
+	resp, _ := s.do("GET", "/", nil, "")
+
+	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/signin") {
+		t.Fatalf("GET / = %d to %q; want 303 to /signin", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
 	if csp := resp.Header.Get("Content-Security-Policy"); !strings.HasPrefix(csp, "default-src 'none'") {
-		t.Errorf("Content-Security-Policy = %q, want it to start with default-src 'none'", csp)
+		t.Errorf("Content-Security-Policy = %q", csp)
 	}
-
 	for name, want := range map[string]string{
 		"X-Content-Type-Options":    "nosniff",
 		"X-Frame-Options":           "DENY",
@@ -63,68 +191,136 @@ func TestHoldingPage(t *testing.T) {
 	}
 }
 
-func TestStylesheet(t *testing.T) {
-	resp, _ := get(t, "/style.css")
+func TestSignInAndOut(t *testing.T) {
+	s := newServer(t, nil)
+	if _, err := s.users.EnsurePerson(t.Context(), timeNow(), "admin.a@example.org", "Admin A"); err != nil {
+		t.Fatal(err)
+	}
 
-	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/css") {
-		t.Fatalf("status %d, type %q; want 200 text/css", resp.StatusCode, resp.Header.Get("Content-Type"))
+	cookie := s.signIn("admin.a@example.org")
+
+	resp, body := s.do("GET", "/", nil, cookie)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "Admin A &lt;admin.a@example.org&gt;") {
+		t.Fatalf("GET / signed in = %d:\n%s", resp.StatusCode, body)
+	}
+
+	resp, _ = s.do("POST", "/signout", url.Values{}, cookie)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("POST /signout = %d", resp.StatusCode)
+	}
+
+	if resp, _ := s.do("GET", "/", nil, cookie); resp.StatusCode != http.StatusSeeOther {
+		t.Errorf("after signing out, GET / = %d; want the sign-in redirect", resp.StatusCode)
 	}
 }
 
-func TestHealthz(t *testing.T) {
-	resp, body := get(t, "/healthz")
+// The page reads the same whether or not the address has an account, and
+// nothing is mailed to a stranger.
+func TestSignInSaysNothingAboutWhoHasAnAccount(t *testing.T) {
+	s := newServer(t, nil)
+	if _, err := s.users.EnsurePerson(t.Context(), timeNow(), "known@example.org", ""); err != nil {
+		t.Fatal(err)
+	}
 
-	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(body, "ok ") {
-		t.Fatalf("status %d, body %q; want 200 and ok <commit>", resp.StatusCode, body)
+	_, known := s.do("POST", "/signin", url.Values{"email": {"known@example.org"}}, "")
+	sent := s.mail.Len()
+	_, stranger := s.do("POST", "/signin", url.Values{"email": {"stranger@example.org"}}, "")
+
+	if s.mail.Len() != sent {
+		t.Error("a code was mailed to a stranger")
+	}
+	if strings.ReplaceAll(known, "known@", "X@") != strings.ReplaceAll(stranger, "stranger@", "X@") {
+		t.Error("the page differs for an address with an account")
 	}
 }
 
-// A mistyped address is the app's 404, with its headers, and not the holding
-// page under another name.
-func TestUnknownPathIsTheAppsNotFound(t *testing.T) {
-	resp, body := get(t, "/index.html.bak")
+func TestAWrongCodeIsRefused(t *testing.T) {
+	s := newServer(t, nil)
+	s.users.EnsurePerson(t.Context(), timeNow(), "a@example.org", "")
+	s.do("POST", "/signin", url.Values{"email": {"a@example.org"}}, "")
 
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404", resp.StatusCode)
-	}
-
-	if strings.Contains(body, "on its way") {
-		t.Error("a 404 served the holding page")
-	}
-
-	if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
-		t.Error("the 404 did not pass through the app's headers")
+	resp, body := s.do("POST", "/signin/code", url.Values{"email": {"a@example.org"}, "code": {"12345x"}}, "")
+	if resp.StatusCode != http.StatusUnprocessableEntity || sessionFrom(resp) != "" || !strings.Contains(body, "didn&#39;t work") {
+		t.Fatalf("a wrong code = %d, cookie %q", resp.StatusCode, sessionFrom(resp))
 	}
 }
 
-func TestOnlyGET(t *testing.T) {
-	srv := httptest.NewTestServer(t, routes(slog.New(slog.DiscardHandler), ready))
+// A write from another site is refused before anything acts on it.
+func TestCrossSiteWritesAreRefused(t *testing.T) {
+	s := newServer(t, nil)
 
-	resp, err := srv.Client().Post(srv.URL+"/", "text/plain", strings.NewReader("x"))
+	req, _ := http.NewRequest("POST", "http://belfry.test"+"/signin", strings.NewReader("email=a%40example.org"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+
+	resp, err := s.srv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 
-	if resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("POST / = %d, want 405", resp.StatusCode)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("a cross-site POST /signin = %d; want 403", resp.StatusCode)
 	}
 }
 
-// /healthz answers 503 when the schema check fails, and says why only in the
-// log: the answer is public.
-func TestHealthzUnhealthy(t *testing.T) {
-	notReady := func(context.Context) error { return errors.New("secret detail") }
-	srv := httptest.NewTestServer(t, routes(slog.New(slog.DiscardHandler), notReady))
+func TestBootstrapMakesTheFirstOwnerOnce(t *testing.T) {
+	s := newServer(t, nil)
 
-	resp, err := srv.Client().Get(srv.URL + "/healthz")
-	if err != nil {
-		t.Fatal(err)
+	if resp, _ := s.do("GET", "/bootstrap", nil, ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /bootstrap before any owner = %d", resp.StatusCode)
 	}
-	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusServiceUnavailable || !strings.HasPrefix(string(body), "unhealthy ") || strings.Contains(string(body), "secret") {
-		t.Fatalf("status %d, body %q; want 503 and unhealthy <commit> with no detail", resp.StatusCode, body)
+	resp, _ := s.do("POST", "/bootstrap", url.Values{"secret": {"wrong"}, "email": {"owner@example.org"}}, "")
+	if resp.StatusCode != http.StatusUnprocessableEntity || s.mail.Len() != 0 {
+		t.Fatalf("a wrong secret = %d, %d mails", resp.StatusCode, s.mail.Len())
+	}
+
+	resp, body := s.do("POST", "/bootstrap", url.Values{"secret": {testBootstrap}, "email": {"owner@example.org"}, "name": {"Owner"}}, "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `name="bootstrap"`) {
+		t.Fatalf("POST /bootstrap = %d", resp.StatusCode)
+	}
+
+	m, _ := s.awaitMail(0)
+	resp, _ = s.do("POST", "/signin/code", url.Values{
+		"email": {"owner@example.org"}, "code": {sixDigits.FindString(m.Text)}, "bootstrap": {testBootstrap},
+	}, "")
+	if resp.StatusCode != http.StatusSeeOther || sessionFrom(resp) == "" {
+		t.Fatalf("redeeming the bootstrap code = %d", resp.StatusCode)
+	}
+
+	if resp, _ := s.do("GET", "/bootstrap", nil, ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("GET /bootstrap after the first owner = %d; want 404", resp.StatusCode)
+	}
+
+	entries, _ := s.audit.List(t.Context(), auditbus.Filter{Verb: auditbus.OwnerBootstrap})
+	if len(entries) != 1 {
+		t.Errorf("%d owner.bootstrap entries; want 1", len(entries))
 	}
 }
+
+func TestSignInBringsYouBack(t *testing.T) {
+	s := newServer(t, nil)
+	s.users.EnsurePerson(t.Context(), timeNow(), "a@example.org", "")
+
+	_, body := s.do("GET", "/signin?next=%2Fsites", nil, "")
+	if !strings.Contains(body, `name="next" value="/sites"`) {
+		t.Errorf("the sign-in page lost next=/sites")
+	}
+
+	_, body = s.do("GET", "/signin?next=https%3A%2F%2Fevil.example", nil, "")
+	if strings.Contains(body, "evil.example") {
+		t.Errorf("the sign-in page kept a next that leaves the site")
+	}
+}
+
+func TestUnknownPathIsTheAppsNotFound(t *testing.T) {
+	s := newServer(t, nil)
+	resp, _ := s.do("GET", "/index.html.bak", nil, "")
+
+	if resp.StatusCode != http.StatusNotFound || resp.Header.Get("Content-Security-Policy") == "" {
+		t.Fatalf("status %d, CSP %q; want the app's own 404", resp.StatusCode, resp.Header.Get("Content-Security-Policy"))
+	}
+}
+
+func timeNow() time.Time { return time.Now() }

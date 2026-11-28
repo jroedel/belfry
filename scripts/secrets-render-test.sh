@@ -21,6 +21,12 @@ cat >"$tmp/secrets.env" <<'ENV'
 APP_PORT=8470
 APP_HOST=belfry.example.org
 DATABASE_URL=postgres://u:pa"ss\word@db.example.org/belfry
+SMTP_HOST=mail.example.org
+SMTP_PORT=587
+SMTP_USER=belfry@example.org
+SMTP_PASSWORD=mail"pass\word
+MAIL_FROM=belfry@example.org
+BOOTSTRAP_SECRET=boot"strap
 ENV
 chmod 600 "$tmp/secrets.env"
 
@@ -40,7 +46,9 @@ else
 	nope "belfry -check on the rendered config: $(cat "$tmp/check")"
 fi
 
-if grep -q 'pa"ss' "$tmp/check"; then nope "-check shows the password"; else pass "-check does not show the password"; fi
+for secret in 'pa"ss' 'mail"pass' 'boot"strap'; do
+	if grep -qF "$secret" "$tmp/check"; then nope "-check shows $secret"; else pass "-check does not show $secret"; fi
+done
 
 if [ "$failures" -gt 0 ]; then
 	echo "$failures secrets-render tests failed"
