@@ -50,6 +50,11 @@ func (s *Store) PersonByID(ctx context.Context, id uuid.UUID) (userbus.Person, e
 		"SELECT "+personColumns+" FROM person WHERE id = $1", id))
 }
 
+func (s *Store) LockPerson(ctx context.Context, id uuid.UUID) error {
+	_, err := s.db.Exec(ctx, "SELECT 1 FROM person WHERE id = $1 FOR UPDATE", id)
+	return err
+}
+
 // EnsurePerson inserts p, or returns the person who already has its address.
 // One statement for the insert, so two invitations to one address can't
 // make two people.

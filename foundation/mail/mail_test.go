@@ -523,8 +523,8 @@ func TestRecorderKeepsMessages(t *testing.T) {
 		}
 	}
 
-	if len(r.Sent) != 2 {
-		t.Errorf("recorded %d messages, want 2", len(r.Sent))
+	if r.Len() != 2 {
+		t.Errorf("recorded %d messages, want 2", r.Len())
 	}
 
 	last, ok := r.Last()
