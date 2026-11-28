@@ -4,6 +4,7 @@ package sitedb
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"time"
 	"uuid"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jroedel/belfry/business/domain/sitebus"
+	"github.com/jroedel/belfry/business/wire"
 	"github.com/jroedel/belfry/foundation/pgdb"
 )
 
@@ -109,6 +111,41 @@ func (s *Store) ArchiveSite(ctx context.Context, id uuid.UUID, now time.Time) (b
 	tag, err := s.db.Exec(ctx,
 		"UPDATE site SET archived_at = $2 WHERE id = $1 AND archived_at IS NULL", id, now)
 	return tag.RowsAffected() == 1, err
+}
+
+// Probes reads the site's probe targets (migration 0006). An archived site
+// still has them; a missing site is ErrNotFound.
+func (s *Store) Probes(ctx context.Context, siteID uuid.UUID) (*wire.Probes, error) {
+	var raw []byte
+	if err := s.db.QueryRow(ctx, "SELECT probes FROM site WHERE id = $1", siteID).Scan(&raw); err != nil {
+		return nil, notFound(err)
+	}
+	if raw == nil {
+		return nil, nil
+	}
+
+	var p wire.Probes
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (s *Store) SetProbes(ctx context.Context, siteID uuid.UUID, p *wire.Probes) error {
+	var raw any
+	if p != nil {
+		body, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		raw = body
+	}
+
+	tag, err := s.db.Exec(ctx, "UPDATE site SET probes = $2 WHERE id = $1", siteID, raw)
+	if err == nil && tag.RowsAffected() == 0 {
+		return sitebus.ErrNotFound
+	}
+	return err
 }
 
 const membershipColumns = "person_id, site_id, role, granted_by, granted_at"

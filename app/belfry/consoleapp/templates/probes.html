@@ -1,0 +1,47 @@
+{{define "content"}}
+<p><a href="/sites/{{.Data.Site.ID}}">{{.Data.Site.Name}}</a></p>
+<h1>Probe targets</h1>
+<p>Every sentinel at {{.Data.Site.Name}} probes these about once a minute, besides its own gateway and the DNS servers its network gives it, and compares its clock with belfry's.
+{{if .Data.Settings.Default}}This site uses belfry's defaults.{{else}}This site has its own targets.{{end}}
+A change reaches the sentinels the next time they ask belfry for commands, within a minute.</p>
+{{with .Data.Settings.Probes}}
+{{if $.Data.Admin}}
+<form class="stack wide" method="post" action="/sites/{{$.Data.Site.ID}}/probes">
+  <label>Name to look up
+    <input name="dns_name" value="{{.DNSName}}" required>
+  </label>
+  <label>DNS servers, one address per line
+    <textarea name="dns" rows="3">{{range .DNS}}{{.}}
+{{end}}</textarea>
+  </label>
+  <label>Encrypted-DNS (DoT) servers, one host name per line
+    <textarea name="dot" rows="3">{{range .DoT}}{{.}}
+{{end}}</textarea>
+  </label>
+  <label>HTTP addresses that answer 204, one per line
+    <textarea name="http" rows="3">{{range .HTTP}}{{.}}
+{{end}}</textarea>
+  </label>
+  <label>Time (NTP) servers, one per line
+    <textarea name="ntp" rows="3">{{range .NTP}}{{.}}
+{{end}}</textarea>
+  </label>
+  <p class="muted">At most 8 of each. Add a port only when it isn't the usual one.</p>
+  <div class="actions">
+    <button>Save</button>
+    {{if not $.Data.Settings.Default}}<button class="link" name="reset" value="1" formnovalidate>Use belfry's defaults</button>{{end}}
+  </div>
+</form>
+{{else}}
+<table>
+  <tbody>
+  <tr><th>Name to look up</th><td>{{.DNSName}}</td></tr>
+  <tr><th>DNS</th><td>{{range .DNS}}{{.}}<br>{{else}}<span class="muted">none</span>{{end}}</td></tr>
+  <tr><th>Encrypted DNS</th><td>{{range .DoT}}{{.}}<br>{{else}}<span class="muted">none</span>{{end}}</td></tr>
+  <tr><th>HTTP</th><td>{{range .HTTP}}{{.}}<br>{{else}}<span class="muted">none</span>{{end}}</td></tr>
+  <tr><th>Time</th><td>{{range .NTP}}{{.}}<br>{{else}}<span class="muted">none</span>{{end}}</td></tr>
+  </tbody>
+</table>
+{{end}}
+{{end}}
+{{end}}

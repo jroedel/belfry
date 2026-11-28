@@ -49,8 +49,8 @@ func newServer(t *testing.T, ready func(context.Context) error) server {
 	log := slog.New(slog.DiscardHandler)
 	audit := auditbus.New(auditdb.New(pool))
 	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
-	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool))
-	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool))
+	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), "https://belfry.example.org")
+	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
 	if err := sentinels.KeepPartitions(t.Context(), time.Now()); err != nil {
 		t.Fatal(err)
 	}

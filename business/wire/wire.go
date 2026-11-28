@@ -28,6 +28,11 @@ const (
 	PathBatch    = "/v1/sentinel/batch"
 	PathCommands = "/v1/sentinel/commands"
 	PathAck      = "/v1/sentinel/ack"
+
+	// Path204 answers 204 No Content to anyone, for the HTTP probe
+	// (docs/04): a sentinel that gets anything else is behind something
+	// that rewrites its traffic.
+	Path204 = "/v1/204"
 )
 
 // EnrolRequest is what `sentinel enrol` sends, once, with the code an admin
@@ -70,11 +75,44 @@ type TailnetJoin struct {
 	Belfry  string `json:"belfry"`
 }
 
-// Settings is what a site tells its sentinels about how to run. It grows as
-// the probes arrive; a sentinel uses its own default for anything absent.
+// Settings is what a site tells its sentinels about how to run. A sentinel
+// uses its own default for anything absent.
 type Settings struct {
 	// BatchSeconds is how often a batch is sent when nothing hurries it.
 	BatchSeconds int `json:"batch_seconds,omitzero"`
+
+	// Probes is where the passive probes go (docs/04, "Probe targets").
+	Probes Probes `json:"probes"`
+
+	// Version names these settings. belfry works it out from the rest; a
+	// sentinel keeps it and acknowledges it, which is how belfry knows
+	// whether a sentinel still needs a settings.update.
+	Version string `json:"version,omitempty"`
+}
+
+// Probes is a site's probe targets. Besides these, a sentinel always probes
+// its own gateway and the DNS servers its link was given, and compares its
+// clock with belfry's.
+type Probes struct {
+	// DNSName is the name every DNS and DoT probe looks up.
+	DNSName string `json:"dns_name"`
+
+	// DNS is resolvers to query besides the link's own: an address, with a
+	// port when it isn't 53.
+	DNS []string `json:"dns"`
+
+	// DoT is encrypted-DNS servers: a host name, with a port when it isn't
+	// 853. A name, not an address, because the name is what the server's
+	// certificate is checked against.
+	DoT []string `json:"dot"`
+
+	// HTTP is addresses that answer 204 No Content. Anything else, a
+	// redirect above all, is what a captive portal looks like.
+	HTTP []string `json:"http"`
+
+	// NTP is time servers: a host name or an address, with a port when it
+	// isn't 123.
+	NTP []string `json:"ntp"`
 }
 
 // TimeAnswer is GET /v1/time: belfry's clock, for a sentinel whose own can't

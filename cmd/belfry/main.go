@@ -107,7 +107,8 @@ func run() error {
 
 	audit := auditbus.New(auditdb.New(pool))
 	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
-	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool))
+	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), cfg.Server.BaseURL)
+	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
 
 	// The partitions sentinels' reports go in are made before serving, so
 	// the first batch never waits on DDL, and then every hour, so a new
@@ -121,7 +122,7 @@ func run() error {
 		log:       log,
 		ready:     func(ctx context.Context) error { return migrator.Verify(ctx, pool) },
 		users:     users,
-		sites:     sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool)),
+		sites:     sites,
 		sentinels: sentinels,
 		audit:     audit,
 		mail:      sender,

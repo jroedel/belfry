@@ -27,6 +27,7 @@ import (
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
+	"github.com/jroedel/belfry/business/wire"
 	"github.com/jroedel/belfry/foundation/mail"
 	"github.com/jroedel/belfry/foundation/web"
 )
@@ -66,6 +67,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 		"problem":    "templates/problem.html",
 		"enrolment":  "templates/enrolment.html",
 		"sentinel":   "templates/sentinel.html",
+		"probes":     "templates/probes.html",
 	} {
 		if err := cfg.Pages.Add(name, templates, file); err != nil {
 			return err
@@ -80,6 +82,8 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("POST /sites", a.signedIn(a.createSite))
 	mux.Handle("GET /sites/{site}", a.signedIn(a.site))
 	mux.Handle("POST /sites/{site}/archive", a.signedIn(a.archiveSite))
+	mux.Handle("GET /sites/{site}/probes", a.signedIn(a.probes))
+	mux.Handle("POST /sites/{site}/probes", a.signedIn(a.setProbes))
 	mux.Handle("POST /sites/{site}/invitations", a.signedIn(a.invite))
 	mux.Handle("POST /sites/{site}/invitations/{inv}/withdraw", a.signedIn(a.withdraw))
 	mux.Handle("POST /sites/{site}/members/{person}/role", a.signedIn(a.changeRole))
@@ -317,6 +321,67 @@ func (a app) archiveSite(w http.ResponseWriter, r request) {
 	}
 
 	see(w, r, "/")
+}
+
+// Probe targets --------------------------------------------------------
+
+type probesView struct {
+	Site     sitebus.Site
+	Settings sitebus.ProbeSettings
+	Admin    bool
+}
+
+func (a app) probes(w http.ResponseWriter, r request) {
+	id, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+
+	s, err := a.Sites.Site(r.ctx(), r.access, id)
+	if !a.answer(w, r, "reading a site", err) {
+		return
+	}
+
+	settings, err := a.Sites.Probes(r.ctx(), r.access, id)
+	if !a.answer(w, r, "reading probe targets", err) {
+		return
+	}
+
+	a.render(w, r, http.StatusOK, "probes", "Probe targets", probesView{
+		Site: s, Settings: settings, Admin: r.access.CanAdmin(id),
+	})
+}
+
+// setProbes saves the form, or with reset=1 returns the site to belfry's
+// defaults. Each list is one entry per line.
+func (a app) setProbes(w http.ResponseWriter, r request) {
+	id, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+
+	var p *wire.Probes
+	if r.PostFormValue("reset") == "" {
+		p = &wire.Probes{
+			DNSName: r.PostFormValue("dns_name"),
+			DNS:     lines(r.PostFormValue("dns")),
+			DoT:     lines(r.PostFormValue("dot")),
+			HTTP:    lines(r.PostFormValue("http")),
+			NTP:     lines(r.PostFormValue("ntp")),
+		}
+	}
+
+	if !a.answer(w, r, "changing probe targets", a.Sites.SetProbes(r.ctx(), a.Now(), r.person, r.access, id, p)) {
+		return
+	}
+
+	see(w, r, "/sites/"+id.String()+"/probes")
+}
+
+// lines splits a textarea into its lines; the bus trims them and drops the
+// blank ones.
+func lines(s string) []string {
+	return strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
 }
 
 // Sentinels ----------------------------------------------------------------

@@ -154,3 +154,36 @@ func TestSomeoneWithNoRoleSeesNoSites(t *testing.T) {
 		t.Errorf("a malformed site id = %d; want 404", resp.StatusCode)
 	}
 }
+
+func TestAnAdminChangesTheProbeTargets(t *testing.T) {
+	s := newServer(t, nil)
+	owner := s.owner()
+	site := s.createSite(owner, "Site A")
+
+	resp, body := s.do("GET", site+"/probes", nil, owner)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "uses belfry's defaults") || !strings.Contains(body, "pool.ntp.org") {
+		t.Fatalf("GET probes = %d:\n%s", resp.StatusCode, body)
+	}
+
+	resp, _ = s.do("POST", site+"/probes", url.Values{
+		"dns_name": {"example.org"}, "dns": {"192.0.2.53\r\n\r\n"}, "dot": {""},
+		"http": {"http://example.org/204"}, "ntp": {"time.example.org\r\n192.0.2.123"},
+	}, owner)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("saving probe targets = %d", resp.StatusCode)
+	}
+	if _, body := s.do("GET", site+"/probes", nil, owner); !strings.Contains(body, "has its own targets") || !strings.Contains(body, "192.0.2.123") || strings.Contains(body, "pool.ntp.org") {
+		t.Errorf("after saving, the page shows:\n%s", body)
+	}
+
+	if resp, _ := s.do("POST", site+"/probes", url.Values{"dns_name": {"example.org"}, "http": {"ftp://example.org/"}}, owner); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("an ftp address = %d, want 422", resp.StatusCode)
+	}
+
+	if resp, _ := s.do("POST", site+"/probes", url.Values{"reset": {"1"}}, owner); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("resetting = %d", resp.StatusCode)
+	}
+	if _, body := s.do("GET", site+"/probes", nil, owner); !strings.Contains(body, "pool.ntp.org") {
+		t.Error("after resetting, the page doesn't show the defaults")
+	}
+}

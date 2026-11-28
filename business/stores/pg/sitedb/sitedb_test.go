@@ -3,6 +3,7 @@ package sitedb_test
 import (
 	"errors"
 	"log/slog"
+	"reflect"
 	"testing"
 	"time"
 	"uuid"
@@ -14,6 +15,7 @@ import (
 	"github.com/jroedel/belfry/business/stores/pg/dbtest"
 	"github.com/jroedel/belfry/business/stores/pg/sitedb"
 	"github.com/jroedel/belfry/business/stores/pg/userdb"
+	"github.com/jroedel/belfry/business/wire"
 	"github.com/jroedel/belfry/foundation/pgdb"
 )
 
@@ -36,7 +38,7 @@ func setup(t *testing.T) fixture {
 	log := slog.New(slog.DiscardHandler)
 	audit := auditbus.New(auditdb.New(pool))
 	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
-	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool))
+	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), "https://belfry.example.org")
 
 	f := fixture{users: users, sites: sites, audit: audit, now: time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)}
 
@@ -334,5 +336,84 @@ func TestTheLastAdminCantInviteThemselvesDown(t *testing.T) {
 	f.join(t, s, "admin.b@example.org", sitebus.RoleAdmin)
 	if _, err := f.sites.AcceptInvitation(ctx, f.now, admin, token); err != nil {
 		t.Errorf("stepping down with another admin there: %v", err)
+	}
+}
+
+func TestProbeTargetsStartAsTheDefaultsAndCanBeTheSitesOwn(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	s := f.site(t, "Site A")
+	owner := f.access(t, f.owner)
+
+	var woken []uuid.UUID
+	f.sites.OnProbesChanged(func(id uuid.UUID) { woken = append(woken, id) })
+
+	got, err := f.sites.Probes(ctx, owner, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Default || got.Probes.DNSName != "belfry.example.org" || got.Probes.HTTP[0] != "https://belfry.example.org/v1/204" {
+		t.Errorf("a new site's probe targets = %+v, want belfry's defaults, belfry first", got)
+	}
+
+	own := wire.Probes{
+		DNSName: " example.org. ",
+		DNS:     []string{"192.0.2.53", "", "192.0.2.53", "[2001:db8::53]:5353"},
+		DoT:     []string{"dns.example.org"},
+		HTTP:    []string{"http://example.org/204"},
+		NTP:     []string{"192.0.2.123", "time.example.org:1123"},
+	}
+	if err := f.sites.SetProbes(ctx, f.now, f.owner, owner, s.ID, &own); err != nil {
+		t.Fatal(err)
+	}
+
+	got, _ = f.sites.Probes(ctx, owner, s.ID)
+	want := wire.Probes{
+		DNSName: "example.org",
+		DNS:     []string{"192.0.2.53", "[2001:db8::53]:5353"},
+		DoT:     []string{"dns.example.org"},
+		HTTP:    []string{"http://example.org/204"},
+		NTP:     []string{"192.0.2.123", "time.example.org:1123"},
+	}
+	if got.Default || !reflect.DeepEqual(got.Probes, want) {
+		t.Errorf("after saving, the targets = %+v, want %+v", got, want)
+	}
+	if sp, _ := f.sites.SiteProbes(ctx, s.ID); !reflect.DeepEqual(sp, want) {
+		t.Errorf("SiteProbes = %+v, want the site's own", sp)
+	}
+
+	if err := f.sites.SetProbes(ctx, f.now, f.owner, owner, s.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.sites.Probes(ctx, owner, s.ID); !got.Default {
+		t.Error("resetting left the site's own targets in place")
+	}
+
+	if entries, _ := f.audit.List(ctx, auditbus.Filter{Verb: auditbus.SiteUpdate, SiteID: s.ID}); len(entries) != 2 {
+		t.Errorf("%d site.update entries, want one for each change", len(entries))
+	}
+	if len(woken) != 2 || woken[0] != s.ID {
+		t.Errorf("OnProbesChanged ran for %v, want the site twice", woken)
+	}
+}
+
+func TestOnlyAdminsChangeProbeTargets(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	s := f.site(t, "Site A")
+	viewer := f.join(t, s, "viewer@example.org", sitebus.RoleViewer)
+
+	p := sitebus.DefaultProbes("")
+	if err := f.sites.SetProbes(ctx, f.now, viewer, f.access(t, viewer), s.ID, &p); !errors.Is(err, sitebus.ErrForbidden) {
+		t.Errorf("a viewer changing probe targets = %v, want ErrForbidden", err)
+	}
+	if _, err := f.sites.Probes(ctx, f.access(t, viewer), s.ID); err != nil {
+		t.Errorf("a viewer reading probe targets = %v", err)
+	}
+
+	bad := p
+	bad.HTTP = []string{"ftp://example.org/"}
+	if err := f.sites.SetProbes(ctx, f.now, f.owner, f.access(t, f.owner), s.ID, &bad); !errors.Is(err, sitebus.ErrInvalid) {
+		t.Errorf("an ftp address = %v, want ErrInvalid", err)
 	}
 }

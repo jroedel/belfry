@@ -41,7 +41,8 @@ it is told what to do.
      `tag:sentinel` and `tag:site-<id>`, made through the Tailscale API for
      this enrolment only ([10](10-remote-access.md));
    - belfry's tailnet name;
-   - the site's probe settings.
+   - the site's settings: its probe targets ([04](04-the-sentinel.md),
+     "Probe targets") and how often to send, named by a version.
 5. **The sentinel joins the tailnet** with that key (`tailscale up
    --authkey … --hostname sentinel-<site>-<name>`), stores its private keys
    ("Identity", below), and enables and starts the service. The service
@@ -66,8 +67,24 @@ code is answered `201` with:
 ```json
 {"sentinel": "<id>", "site": "<id>", "name": "a-office", "profile": "pi5",
  "tailnet": {"auth_key": "…", "belfry": "…"},
- "settings": {"batch_seconds": 60}}
+ "settings": {"batch_seconds": 60, "version": "3f9a1c0e5b7d2a64",
+              "probes": {"dns_name": "belfry.example.org",
+                         "dns": ["1.1.1.1", "9.9.9.9"],
+                         "dot": ["one.one.one.one", "dns.quad9.net"],
+                         "http": ["https://belfry.example.org/v1/204",
+                                  "http://connectivitycheck.gstatic.com/generate_204"],
+                         "ntp": ["pool.ntp.org"]}}}
 ```
+
+`version` is worked out from the rest of the settings (the first 8 bytes of
+the SHA-256 of their JSON, as hex), so the same settings always carry the
+same version. A sentinel keeps it and acknowledges it, and belfry sends a
+`settings.update` to any sentinel whose version differs from the site's
+(below, "Commands").
+
+`GET /v1/204` answers `204 No Content` to anyone, signed or not. It is the
+HTTP probe's target on belfry: a sentinel that gets anything else is behind
+something that rewrites its traffic.
 
 `tailnet` is absent until belfry has a tailnet; the sentinel then reaches
 belfry on the fallback path only. A bad code is `403`; a name another

@@ -53,7 +53,7 @@ p.muted, .muted { color: var(--muted); }
 
 form.stack { display: grid; gap: 12px; max-width: 24rem; }
 label { display: grid; gap: 4px; font-size: .95rem; }
-input {
+input, textarea {
   font: inherit;
   padding: 10px 12px;
   border: 1px solid var(--line);
@@ -61,7 +61,10 @@ input {
   background: var(--panel);
   color: inherit;
 }
-input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+textarea { font-family: ui-monospace, monospace; font-size: .9rem; resize: vertical; }
+form.wide { max-width: 32rem; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+input:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input.code { letter-spacing: .3em; font-variant-numeric: tabular-nums; font-size: 1.25rem; }
 
 button {
