@@ -37,6 +37,7 @@ import (
 	"net/smtp"
 	"net/textproto"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -377,25 +378,64 @@ func isLoopback(host string) bool {
 // only way in is an emailed code needs a way to run without a relay, and
 // hiding that in _test.go means the development path and the tested path are
 // different code.
+//
+// Safe for concurrent use: belfry sends sign-in codes from a goroutine of
+// their own, so a test reads what another goroutine wrote.
 type Recorder struct {
-	Sent []Message
+	mu   sync.Mutex
+	sent []Message
 }
 
 // Send records the message. It still builds nothing and checks nothing, so a
 // caller cannot rely on it to catch an unsendable message -- that is what
 // [SMTP] is for.
 func (r *Recorder) Send(_ context.Context, m Message) error {
-	r.Sent = append(r.Sent, m)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.sent = append(r.sent, m)
 
 	return nil
+}
+
+// Len is how many messages have been recorded.
+func (r *Recorder) Len() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return len(r.sent)
 }
 
 // Last returns the most recent message, which is what a test almost always
 // wants.
 func (r *Recorder) Last() (Message, bool) {
-	if len(r.Sent) == 0 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if len(r.sent) == 0 {
 		return Message{}, false
 	}
 
-	return r.Sent[len(r.Sent)-1], true
+	return r.sent[len(r.sent)-1], true
+}
+
+// Await waits until there are at least n messages and returns the nth
+// (counting from 1), or reports false when ctx ends first. For a sender that
+// sends in the background.
+func (r *Recorder) Await(ctx context.Context, n int) (Message, bool) {
+	for {
+		r.mu.Lock()
+		if len(r.sent) >= n {
+			m := r.sent[n-1]
+			r.mu.Unlock()
+			return m, true
+		}
+		r.mu.Unlock()
+
+		select {
+		case <-ctx.Done():
+			return Message{}, false
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 }
