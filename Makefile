@@ -199,6 +199,12 @@ release: ## belfry's static linux/amd64 binary, as the server runs it, checked s
 		|| { echo "belfry-linux-amd64 is not statically linked:"; file belfry-linux-amd64; exit 1; }
 	@echo "built belfry-linux-amd64 ($$(du -h belfry-linux-amd64 | cut -f1))"
 
+# config.toml is gitignored; the example is a working local config.
+.PHONY: dev
+dev: ## Run belfry on this machine, from config.toml (made from the example if missing)
+	@[ -f config.toml ] || { cp config.example.toml config.toml && chmod 600 config.toml && echo "made config.toml from config.example.toml"; }
+	@$(GO) run $(BELFRY) -config config.toml
+
 # The scripts and template a release carries beside the binary. Exactly these
 # three names: deploy/receive.sh refuses a kit holding anything else.
 .PHONY: deploy-kit
