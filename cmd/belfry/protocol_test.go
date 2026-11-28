@@ -52,7 +52,11 @@ func (s server) call(method, path string, body []byte, gz bool, id string, key e
 	return resp, out
 }
 
-var shownCode = regexp.MustCompile(`[A-Z2-9]{4}-[A-Z2-9]{4}`)
+// shownCode finds the code in the command the page shows. It is anchored
+// to the command: on its own, the code's shape also matches a run of the
+// site's id, whose hex is sometimes all digits from 2 to 9 for eight
+// characters around a hyphen, and the id comes first on the page.
+var shownCode = regexp.MustCompile(`sentinel enrol --hub \S+ ([A-Z2-9]{4}-[A-Z2-9]{4})<`)
 
 func TestASentinelEnrolsAndReports(t *testing.T) {
 	s := newServer(t, nil)
@@ -60,7 +64,7 @@ func TestASentinelEnrolsAndReports(t *testing.T) {
 	site := s.createSite(owner, "Site A")
 
 	resp, page := s.do("POST", site+"/sentinels", url.Values{"name": {"a-office"}, "profile": {"pi5"}}, owner)
-	code := shownCode.FindString(page)
+	code := enrolmentCode(page)
 	if resp.StatusCode != http.StatusOK || code == "" || !strings.Contains(page, "--hub belfry.example.org") {
 		t.Fatalf("adding a sentinel = %d:\n%s", resp.StatusCode, page)
 	}
@@ -148,4 +152,12 @@ func TestEnrolmentIsThrottled(t *testing.T) {
 	if last != http.StatusTooManyRequests {
 		t.Errorf("the sixth wrong code in a row = %d; want 429", last)
 	}
+}
+
+// enrolmentCode is the code shown on an enrolment page, or "".
+func enrolmentCode(page string) string {
+	if m := shownCode.FindStringSubmatch(page); m != nil {
+		return m[1]
+	}
+	return ""
 }
