@@ -1,0 +1,264 @@
+# 05 — The sentinel protocol
+
+How a sentinel becomes trusted, how it reaches belfry, what it sends, and how
+it is told what to do.
+
+## Enrolment
+
+1. **A site admin asks for a code.** In the console, on the site's page:
+   *Add a sentinel*, with a name (`a-office`) and a hardware profile.
+   belfry makes a one-time **enrolment code** (eight characters, grouped
+   `XXXX-XXXX`), valid for 30 minutes, tied to that site and name. The
+   request is audited.
+2. **On the box**, after installing ([11](11-install-update-and-releases.md)):
+
+   ```
+   sudo sentinel enrol XXXX-XXXX
+   ```
+
+   Enrolment runs as root (on Windows, in an elevated prompt) because it
+   joins the tailnet and stores the sentinel's keys where only the service
+   can read them. The service itself then runs unprivileged
+   ([04](04-the-sentinel.md), "Running on the box").
+
+   **belfry's address is built in.** The sentinel's default hub is the
+   reference deployment, `belfry.schoenstatt-fathers.us`, a constant in
+   one place in the code, so enrolling takes nothing but the code. Another
+   deployment passes `--hub belfry.example.org` at enrolment, or builds its
+   own sentinels with a different default
+   (`-ldflags "-X …/hub.Default=belfry.example.org"`). Once enrolled, the
+   sentinel keeps the hub it enrolled with in its settings, and after
+   enrolment it talks to belfry only over the tailnet.
+
+3. **The sentinel calls belfry's public enrolment endpoint** over HTTPS (it
+   is not on the tailnet yet) and presents the code together with two public keys it has
+   just generated: an **Ed25519** key that signs its requests, and an
+   **X25519** key to which belfry seals network passwords when it sends
+   them (below).
+4. **belfry checks the code** (once, unexpired), records the sentinel with
+   its public key, and answers with:
+   - a single-use, pre-authorised **Tailscale auth key**, tagged
+     `tag:sentinel` and `tag:site-<id>`, made through the Tailscale API for
+     this enrolment only ([10](10-remote-access.md));
+   - belfry's tailnet name;
+   - the site's probe settings.
+5. **The sentinel joins the tailnet** with that key (`tailscale up
+   --authkey … --hostname sentinel-<site>-<name>`), stores its private keys
+   ("Identity", below), and enables and starts the service. The service
+   makes its first call to belfry over the tailnet. belfry checks that the
+   caller's Tailscale node carries the tags it issued and that its request is
+   signed by the key it registered. The sentinel is **enrolled**; its LED
+   turns green.
+
+A code that is wrong, used or expired gets one answer: *not valid*. Five
+failures from one source slow it down.
+
+**Retiring** a sentinel (console, audited) revokes its key in belfry and
+removes its node from the tailnet. It can't send anything after that.
+
+## Identity, and its secrets
+
+A sentinel holds as little as possible:
+
+| Secret | Where | Why |
+|---|---|---|
+| Its Ed25519 and X25519 private keys | the OS credential store (below) | signing every request to belfry; opening sealed network passwords |
+| Its Tailscale node key | `tailscaled`'s own state | belonging to the tailnet |
+| Credentials for networks it joins in an active stance | memory only, for the stance's duration | see "Credentials" |
+| Its **own** Wi-Fi password, if it reaches belfry over Wi-Fi | the OS credential store; where there is none, memory only, encrypted | see "The sentinel's own connection" |
+| The site's secret for hashing MAC addresses in monitor mode | memory only, sent with the monitor stance | [04](04-the-sentinel.md), "Monitor" |
+
+**The OS credential store** on a headless Linux box is not a desktop keyring
+(there is no login session). The sentinel uses **systemd credentials**:
+`sentinel enrol`, as root, encrypts the private keys with `systemd-creds`,
+and systemd hands them to the unprivileged service at start through
+`LoadCredentialEncrypted=`. Encryption is bound to the TPM where there is
+one. **A Raspberry Pi has no TPM**, so there the encryption key is the
+host's own, on the same SD card: it keeps the keys out of backups and
+casual copies, but not from someone holding the card. The real protection
+for a stolen sentinel is retiring it ([12](12-threat-model-and-privacy.md)). On a desktop Linux used as a sentinel,
+the Secret Service keyring is an alternative. Both sit behind
+`foundation/keyring`. On Windows it is DPAPI
+([13](13-windows-sentinels.md)).
+
+**Its Tailscale node** is `tailscaled`'s on Linux, and embedded in the
+sentinel (`tsnet`) on Windows, where the PC may already belong to another
+tailnet ([13](13-windows-sentinels.md)).
+
+**Two checks, every request over the tailnet.** The tailnet proves the
+request came from the sentinel's node; the signature proves it came from
+the enrolled sentinel process on it. Losing either is not enough to
+impersonate it. On the fallback path (below) only the signature is checked.
+
+## The sentinel's own connection
+
+A sentinel reaches belfry over whatever connects it to the internet: a
+cable (a Pi on PoE or a plug-in supply, a mini PC) or Wi-Fi (a Pi in the far
+room, a laptop). Both are supported.
+
+- **Over a cable** there is nothing to set up.
+- **Over Wi-Fi on Linux**, the sentinel owns the radio, so it needs the
+  network's password before it can enrol. `sudo sentinel uplink wifi
+  HOME-MAIN` asks for it at the keyboard, and the sentinel keeps it in the
+  OS credential store, so it can rejoin after a reboot. This is the **one
+  network password a sentinel keeps at rest**. Where no credential store is
+  available, it keeps the password only in memory, encrypted, and after a
+  reboot needs it typed again or a cable.
+- **On Windows**, the PC's own Wi-Fi connection is Windows', saved the way
+  Windows saves it; the sentinel doesn't hold it ([13](13-windows-sentinels.md)).
+- **Changing it**: a connect stance with `path: all` changes the uplink only
+  for its duration ([04](04-the-sentinel.md)). The saved uplink is changed
+  only at the box, with `sentinel uplink`.
+
+## Reaching belfry
+
+- The sentinel **always dials out**. belfry never connects to a sentinel.
+- **Over the tailnet**, the usual path: HTTP to belfry's tailnet address,
+  inside WireGuard, which already encrypts and authenticates both ends.
+  It doesn't use Tailscale's HTTPS certificates, because those publish the
+  tailnet's machine names in public certificate logs.
+- **The fallback, over the internet (R23).** If the tailnet path fails for
+  2 minutes, the sentinel sends its batches to belfry's public hostname over
+  ordinary HTTPS instead, and **checks for commands every 60 seconds** there,
+  rather than holding a long poll open. It tries the tailnet again every
+  5 minutes and goes back to it as soon as it works. belfry records
+  `sentinel.fallback` and `sentinel.tailnet_back`, and the console shows
+  which path each sentinel is on. SSH sessions need the tailnet; everything
+  else works on either path. The LED turns red only when **both** fail.
+- **JSON bodies, gzip**, the same on both paths.
+- **Every request is signed**: an `Authorization` header carrying the
+  sentinel id, a timestamp and an Ed25519 signature over the method, path,
+  timestamp and body hash. belfry rejects signatures more than 5 minutes
+  off its own clock.
+- **The clock comes from belfry when it must.** Every answer from belfry
+  carries its time (the `Date` header, and `GET /v1/time`, which needs no
+  signature). A sentinel whose request is rejected for its time, or whose
+  clock differs from belfry's by more than a minute, signs with belfry's
+  time plus the elapsed time instead of its own, and keeps reporting its own
+  clock's offset (R11). So a Pi with no clock battery and no NTP still
+  reports, and reports that its clock is wrong.
+
+## What is sent
+
+`POST /v1/sentinel/batch`, about once a minute, or sooner when there are
+events:
+
+```json
+{
+  "protocol": 1,
+  "sentinel": "s_01H…",
+  "version": "v0.4.2",
+  "seq_from": 18231, "seq_to": 18290,
+  "items": [
+    {"seq": 18231, "kind": "observation", "at": "2026-01-05T10:01:00Z",
+     "iface": "wlan0", "metric": "wifi.rssi_dbm", "stance": "passive",
+     "n": 6, "min": -71, "max": -64, "mean": -67.5, "last": -66},
+    {"seq": 18232, "kind": "event", "at": "2026-01-05T10:01:12.418Z",
+     "iface": "wlan0", "type": "join.disconnected",
+     "body": {"bssid": "00:00:5e:00:53:1a", "reason": 3, "after_ms": 92,
+              "phase": "post_handshake", "locally_generated": false}},
+    {"seq": 18233, "kind": "log", "at": "2026-01-05T10:01:12.401Z",
+     "source": "wpa_supplicant", "line": "wlan0: CTRL-EVENT-DISCONNECTED bssid=… reason=3"},
+    {"seq": 18234, "kind": "link", "at": "…", "iface": "wlan0", "state": {…}},
+    {"seq": 18235, "kind": "scan", "at": "…", "iface": "wlan0", "aps": [ … ]}
+  ]
+}
+```
+
+- **Sequence numbers** are the sentinel's own, increasing forever. belfry
+  stores the highest it has accepted per sentinel and **ignores repeats**,
+  so resending after a timeout is always safe.
+- belfry answers with the highest sequence number it has stored. The sentinel
+  deletes up to that point from its outbox.
+- **Heartbeat**: an empty batch at least once a minute. Two minutes of silence
+  is a `sentinel.silent` event; five is `sentinel.offline`
+  ([07](07-events-and-alerts.md)).
+- **Test results** (a join loop's attempts, a walkabout's samples) are sent
+  as items of kind `test`, linked to the test run.
+- **Identity hints** (its MAC addresses, addresses, hostname) are sent at
+  start and whenever they change.
+
+## Commands
+
+`GET /v1/sentinel/commands?wait=50` is a **long poll**: belfry answers as
+soon as there is a command, or with nothing after 50 seconds, and the
+sentinel asks again. A command therefore reaches a connected sentinel within
+a second or two, which is what lets Claude step through connect stances in
+one conversation ([08](08-claude-and-mcp.md)). While a connect stance is
+starting, the sentinel sends its join phases and first probes at once, in a
+batch of their own, rather than waiting for the minute. Commands:
+
+| Command | Body |
+|---|---|
+| `stance.set` | the stance, its parameters, `until` (an absolute UTC time), and the audit id |
+| `stance.stop` | revert to passive now |
+| `check.now`, `scan.now` | run the probes, or scan, at once and send the results ([08](08-claude-and-mcp.md)) |
+| `ssh.listen` | Windows only: forward the tailnet's port 22 to the local OpenSSH server for one person until a time ([13](13-windows-sentinels.md)) |
+| `settings.update` | probe targets, cadences, log filters |
+| `place.tag` | for a walkabout: the place name and time, tagged by a person on a phone |
+| `update.check` | look for a new release now ([11](11-install-update-and-releases.md)) |
+
+The sentinel acknowledges each command (`POST /v1/sentinel/ack`) with
+*accepted*, *refused* (with why: no such radio, a stance already running,
+not supported by this hardware), or *done*.
+
+## Credentials for networks to join
+
+A connect or join loop needs the password of the network it joins. Claude
+starts both directly ([08](08-claude-and-mcp.md)), so the site's passwords
+must already be in belfry when it does:
+
+- **Wi-Fi passwords only.** An admin types the password of each of the
+  site's own networks once, in the site's settings. These are the only
+  network secrets belfry holds. **It never holds a controller's or a
+  network device's login** (a UniFi account, a switch's password, an SSH
+  key to a gateway); those stay with the people and with Claude's controller
+  tool ([01](01-overview.md), "What it is not").
+- **Encrypted at rest.** belfry encrypts each password (AES-256-GCM) with a
+  key from its runtime secrets, which lives outside the database. A copy of
+  the database, or of its backup dump ([11](11-install-update-and-releases.md)),
+  holds no readable password.
+- **Sealed in transit.** A stance's command carries the password sealed to
+  that sentinel's X25519 key (an anonymous NaCl sealed box,
+  `golang.org/x/crypto/nacl/box.SealAnonymous`), so it never sits readable in the command
+  queue or a log. The sentinel opens it, holds it in memory for the stance,
+  and forgets it on revert. A sentinel enrolled later can use the site's
+  passwords at once.
+- **Never shown.** Once saved, a password can be replaced or removed, not
+  read back, in the console or through MCP. Claude never sees one. A
+  proposal to join a network that isn't the site's says so, and the admin
+  types its password on approval ([12](12-threat-model-and-privacy.md)).
+
+## Working offline
+
+- The outbox keeps everything until belfry acknowledges it, up to **7 days or
+  500 MB**, whichever comes first. Beyond that, the oldest observations are
+  dropped before any events or logs.
+- An active stance whose `until` passes while offline reverts anyway.
+- Clock: if the sentinel's clock is off by more than a minute, it says so in
+  every batch, stamps its items with corrected times ("Reaching belfry"),
+  and belfry flags them.
+
+## Versions
+
+- `protocol` is a small integer, raised only for a change an older peer can't
+  ignore. belfry accepts the current version and the one before it, so
+  sentinels can update after belfry.
+- New fields may appear in any version; both sides ignore fields they don't
+  know.
+- A sentinel too old to speak to belfry still sends heartbeats with its
+  version, so belfry can say *needs update* rather than *offline*.
+
+## Open questions
+
+- Long poll or a WebSocket for commands over the tailnet? A long poll is
+  plainer and goes through anything; a WebSocket is quicker for walkabout
+  tags. A 50-second poll that returns at once is probably quick enough.
+- On the fallback path, is a 60-second check quick enough for Claude's
+  direct tools, or should the tools say so and wait longer?
+- Should enrolment be possible without the public endpoint, with the admin
+  pasting a Tailscale auth key and the code on the box? That would be useful
+  if belfry's public face is down.
+- How is the encryption key for saved passwords replaced, if it ever has
+  to be: re-encrypt everything in one migration, or keep a key id beside each
+  password?

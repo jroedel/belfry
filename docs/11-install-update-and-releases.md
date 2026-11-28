@@ -1,0 +1,161 @@
+# 11 — Install, update and releases
+
+There are two very different targets. **belfry** is one server, deployed
+whenever `main` changes. **Sentinels** are many small boxes at sites nobody
+visits often, so they keep themselves up to date, carefully and unattended.
+
+## belfry: push to deploy
+
+- **The host**: shared hosting with no root. A static binary listens on a
+  loopback port; the account's Apache proxies the public hostname to it
+  through `.htaccess` (`[P]`); TLS comes from the hosting panel (Let's
+  Encrypt). A cron-run supervisor script (`@reboot` and every 5 minutes)
+  keeps it running. Postgres is the account's.
+- **A merge to `main` is a deploy.** CI tests, builds one static
+  `CGO_ENABLED=0` binary, and publishes it as a prerelease named
+  `build-<sha12>` with its checksums. CI then connects with a deploy key
+  that can run only one receiving script on the server. That script fetches
+  exactly that build, verifies it, and runs:
+  1. **pre-flight**: the new binary runs `belfry -check` against the live
+     configuration and database: the configuration parses, Postgres
+     answers, migrations would apply, and no breaking migration stands in
+     its way ([02](02-architecture.md));
+  2. **stop if superseded**: if a newer commit has reached `main`, this one
+     steps aside;
+  3. **back up**: a Postgres dump (below);
+  4. **swap** the binary under the supervisor's lock, and start it; it applies
+     migrations under its advisory lock;
+  5. **check** `/healthz` on the loopback port, then the public hostname
+     from outside.
+- **Rollback**: if the health check fails, the server goes back to
+  `.last-good` and keeps the bad build as `.failed`. Migrations only add
+  ([02](02-architecture.md)), so the previous binary still runs on the
+  newer schema. A release with a breaking migration says so, and is rolled
+  back by restoring the dump, by a person.
+- **Backups**: before every deploy and every night, a dump of everything
+  except the raw 90-day partitions (1-minute observations, log lines, scans,
+  link rows, test samples). That includes people, sites, declared state,
+  saved Wi-Fi passwords (still encrypted), the 2-year rollups, events, test
+  runs and the audit log. The key that decrypts the passwords is never in a
+  dump; it is backed up with the other secrets, by a person, somewhere else.
+- **Secrets** (the database URL, the mail relay, the Tailscale API
+  credential and tsnet auth key, the OAuth signing key, the key that
+  encrypts saved Wi-Fi passwords) never pass through GitHub. A person sends
+  them straight to the server. The deployment's account, paths and
+  credentials live in its own secrets file and in CI variables, never in
+  tracked files. The one exception is belfry's public hostname, which the
+  sentinel carries as its default ([05](05-sentinel-protocol.md)).
+- **One deploy at a time**: a `production` environment with
+  `concurrency: deploy-production`, never cancelled midway.
+
+## Verifying a release by hand
+
+Releases sign `SHA256SUMS` in the **SSH signature format**
+(`ssh-keygen -Y sign`, namespace `belfry-release`) with the release key
+(below). The key's public half is in the repository's `allowed_signers` file
+and on the install page. A fresh box verifies with tools it already has,
+the `ssh-keygen` that comes with OpenSSH on Linux and on Windows 10 and
+later:
+
+```
+ssh-keygen -Y verify -f allowed_signers -I release@belfry -n belfry-release \
+  -s SHA256SUMS.sig < SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+The sentinel checks the same signature in Go when it updates itself.
+
+## Installing a sentinel
+
+On a fresh Raspberry Pi OS Lite (64-bit), or any systemd Linux (Windows:
+[13](13-windows-sentinels.md)):
+
+1. Install Tailscale with its official installer.
+2. Download `sentinel-linux-arm64` (or `-amd64`), `SHA256SUMS` and
+   `SHA256SUMS.sig` from the latest GitHub release, and verify them as
+   above. The install page gives the whole step as one command, which
+   refuses on a mismatch.
+3. `sudo ./sentinel install` copies the binary to `/opt/sentinel/`, creates
+   the `sentinel` and `sentinel-ssh` users, writes the systemd units (the
+   service, with its capabilities and `LoadCredentialEncrypted=` for its
+   keys, and the update helper below), tells NetworkManager (if present) to
+   leave the sentinel's interfaces alone, and sets the LED blue. It doesn't
+   start the service yet, because its keys don't exist yet.
+4. **Only if it reaches the internet over Wi-Fi**: `sudo sentinel uplink wifi
+   <network>`, which asks for the password ([05](05-sentinel-protocol.md),
+   "The sentinel's own connection").
+5. `sudo sentinel enrol XXXX-XXXX` with the code from the console. belfry's
+   address is built in, so the code is all it needs. It joins the tailnet,
+   stores the keys, and starts the service ([05](05-sentinel-protocol.md)).
+   The LED turns green.
+
+`sudo sentinel uninstall` undoes all of it, including leaving the tailnet.
+
+## Sentinels update themselves
+
+Unattended, because nobody will remember to visit a box in a cupboard. The
+work is split so that the service never needs root: the **service** finds,
+downloads and checks a release; a small **update helper** (a root-owned
+systemd unit, started by a `.path` unit when the service drops a release in
+its staging folder) installs it.
+
+1. **When**: every 6 hours, with up to an hour of random delay so a site's
+   sentinels don't all update together; also on `update.check` from belfry.
+   **Only while passive**: never during an active stance or an SSH session.
+2. **Ask GitHub** for the latest release. Refuse drafts and pre-releases
+   (belfry's `build-*` prereleases are never sentinel releases). Accept only a
+   strict `vX.Y.Z` newer than this one, and not on the local **refused**
+   list. A development build never updates.
+3. **Respect belfry's hold**: belfry can hold a site's sentinels at a
+   version (an admin's choice, or automatically when another sentinel just
+   rolled back that version). The sentinel asks belfry before installing.
+4. **Download** (the service) the asset for this system, `SHA256SUMS` and
+   its signature into `/var/lib/sentinel/update/`, hashing as it streams.
+5. **Verify** (the service): SHA-256 against `SHA256SUMS`, and the
+   signature against the **public key compiled into the binary**. The
+   release has the real key and the tests a test key, and a release gate
+   checks the published binaries carry the real one. Then it marks the
+   release ready, which starts the helper.
+6. **Verify again and smoke-test** (the helper, as root): the same checks,
+   because the helper trusts nothing in a folder the service can write.
+   Then it runs `sentinel.new version` and requires the expected version
+   and architecture.
+7. **Swap** (the helper) with two renames in `/opt/sentinel/` (`sentinel`
+   → `sentinel.old`, `sentinel.new` → `sentinel`), undoing the first if the
+   second fails.
+8. **Restart** (the helper) the service, after arming a one-shot rollback
+   timer for 3 minutes. The new process must reach belfry and have a batch
+   acknowledged within **2 minutes**, and says so by writing a marker.
+9. **Roll back** if the marker isn't there when the timer fires: swap
+   `.old` back, add the version to the refused list, restart, and report
+   `sentinel.update_rolled_back` once belfry is reachable. belfry then holds
+   that version for the whole site.
+
+## Releases and CI
+
+- **Every pull request**: `go vet`, `staticcheck`, tests for both binaries
+  (the sentinel's on Linux and Windows runners), cross-builds for
+  linux/amd64, linux/arm64, windows/amd64 and windows/arm64, and the scrub
+  check for real data ([12](12-threat-model-and-privacy.md)).
+- **belfry**: every merge to `main` deploys (above).
+- **Sentinels**: a release is a tag `vX.Y.Z` made deliberately, not every
+  merge, because sentinels update unattended. The release job builds the
+  four targets, writes `SHA256SUMS`, and signs it.
+- **The release signing key** is an Ed25519 key whose private half is a
+  GitHub Actions secret, used only by the release job. **It is created and
+  set by a person, never by an agent.** Its public half is compiled into the
+  sentinel and published in `allowed_signers`.
+- **Testing without a site**: the sentinel has a **fixture mode** that replays
+  recorded link, scan, log and port events (invented ones, in the
+  repository) instead of reading real interfaces, so CI and development can
+  exercise everything up to belfry without radios.
+
+## Open questions
+
+- belfry's own updates are push-to-deploy; should belfry also refuse a
+  sentinel protocol older than the one before current ([05](05-sentinel-protocol.md)),
+  or just flag it?
+- Is the nightly dump within the account's limits for time and space, and
+  where are dumps kept and for how long?
+- How are sentinels tested on real hardware before a release: a lab Pi and
+  a lab Windows PC running every release candidate for a day?

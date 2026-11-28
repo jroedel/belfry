@@ -1,0 +1,228 @@
+# 04 — The sentinel
+
+A sentinel is a trusted client. It sits in a network like any other device and
+reports **what it experiences from where it stands**, nothing more. It does
+not ask the controller, does not log into other devices, and does not sweep
+the network. When belfry or an admin asks, it changes **how** it stands: it
+joins another way, moves, or listens differently, and reports that.
+
+## What it sees: four perspectives
+
+1. **Its own link and logs.** For each interface: the connection (network
+   name, BSSID, band, channel, width, security negotiated, fast roaming,
+   PMF; or wired speed, duplex and VLAN), the address, gateway, DHCP and DNS
+   servers it was given, signal and noise, transmit and receive rates,
+   retries, beacon loss. Its probes: gateway latency, DNS, DoT, HTTP, NTP.
+   Its own logs: kernel, Wi-Fi driver, `wpa_supplicant`, DHCP client.
+2. **The access points it can hear.** Periodic Wi-Fi scans: BSSID, network
+   name, channel, width, signal, security, and the capabilities each
+   advertises.
+3. **What arrives on its port.** Received without asking: spanning-tree
+   BPDUs, LLDP, DHCP offers (including from a second, unexpected DHCP
+   server), router advertisements, and the multicast and broadcast that reach
+   it (mDNS, SSDP), counted and summarised, not stored line by line. On a
+   **trunk port** this includes every tagged VLAN it brings up.
+4. **The air, in monitor mode.** Only in the monitor stance, on a radio that
+   supports it: frame **metadata**, never payloads. See "Monitor" below.
+
+## The passive stance: the checks
+
+The default, always on. Cadences are chosen to be small, steady and
+predictable (R10): no bursts, no scanning other hosts, nothing that looks like
+an attack.
+
+| Check | What | Cadence | Feeds |
+|---|---|---|---|
+| Link state | Everything in perspective 1 that nl80211 / ethtool / netlink report | 10 s, and on every change (netlink events) | link rows, `wifi.*` / `wired.*` metrics, events |
+| Join phases | Each authentication, association, handshake, DHCP and first-traffic step, with timings and reason/status codes, from `wpa_supplicant`'s control socket | as they happen | `join.*` events (R1) |
+| Gateway | ICMP echo to the default gateway | 10 s | `probe.gw.ms`, loss |
+| DNS | A query for a fixed name to each DNS server the link was given | 60 s | `probe.dns.ms`, failures |
+| DoT | A TLS-wrapped DNS query to the configured encrypted-DNS server (port 853) | 60 s | `probe.dot.ms`, failures (R3) |
+| HTTP | A request to a captive-portal-style endpoint (expects 204) | 60 s | `probe.http.ms`, status, captive portal detected |
+| Clock | NTP offset against the configured servers | 15 min | `clock.offset_ms` (R11) |
+| Scan | Wi-Fi scan on the link radio (passive scan where the driver allows) | 5 min, never while a join is in progress | scan rows, findings (R7) |
+| Port listen | BPDUs, LLDP, DHCP offers, router advertisements, multicast counts | always (raw socket, receive only) | events, `port.*` metrics (R8) |
+| Logs | Kernel ring, the Wi-Fi driver, `wpa_supplicant`, the DHCP client, via the journal | as they happen | log lines that match a filter (R9) |
+
+**Scan findings** are worked out by **belfry**, not the sentinel, because
+most of them need the declared state, which only belfry holds
+([06](06-sites-and-declared-state.md)). The sentinel sends each scan
+whole; belfry finds a network name heard with two different security
+settings, channels that overlap on 2.4 GHz, and new networks, and raises
+drift for fast roaming advertised where the declared state says it
+shouldn't be or a declared network not heard at all.
+
+**Log filters** keep lines about association, authentication, disconnection
+reasons, firmware errors, driver resets, DHCP, link up/down and carrier. They
+drop the rest. The patterns are data, versioned with the sentinel, so a new
+driver's messages can be added without code.
+
+**Probe targets** (which DoT server, which HTTP endpoint, which NTP servers)
+come from the site's settings in belfry, with sensible defaults. Probes go
+only to those targets and to the sentinel's own gateway and DNS servers.
+
+## Stances
+
+A stance is what the sentinel is doing. **Passive** is the only stance without
+an end time. Every other stance is **active**: it has a duration, it is shown
+on the LED, and **the sentinel reverts to passive by itself** when the time
+is up, when it finishes, or when it loses belfry on both paths
+([05](05-sentinel-protocol.md)) for longer than the stance's **offline
+limit**: 10 minutes unless the stance says otherwise, and 2 minutes for a
+connect with `path: all` (R18). The expiry is stored on the sentinel, so a reboot or an
+unreachable belfry never leaves it running.
+
+| Stance | Does | Needs | Typical length |
+|---|---|---|---|
+| **passive** | The checks above | | always |
+| **connect** | Connects a different way and runs the passive checks there: Ethernet or Wi-Fi; on Wi-Fi a given network, band, access point (BSSID), security, fast roaming on/off, PMF, MAC randomisation; on a trunk, a given VLAN. See "Connect" below | The interface; the network's saved credential ([05](05-sentinel-protocol.md), "Credentials") | 5 min–4 h |
+| **join loop** | Joins and leaves N times with each of one or more settings, recording every phase and its timing; stops early if asked | Wi-Fi interface | 10–60 min |
+| **walkabout** | Samples the link every second (and scans every 30 s) while a person carries it; samples are tagged with places from a phone ([09](09-the-admin-console.md)) | Wi-Fi interface; a USB-C power bank or a laptop's battery | 10–60 min |
+| **segmentation** | On a trunk port, brings up each declared VLAN in turn, gets an address by DHCP, and tests the site's reachability matrix: what must and must not be reachable from that VLAN (other VLANs' gateways, named hosts, the internet), then tears it down | Wired interface on a trunk port; declared VLANs ([06](06-sites-and-declared-state.md)) | 5–20 min |
+| **load** | Measures throughput and latency under load (bufferbloat) to another sentinel at the same site, or to a configured test server | A peer sentinel or a test server | 1–10 min |
+| **monitor** | Puts a monitor-capable radio on a channel (or a hop list) and records frame metadata | Monitor-capable adapter | 5–60 min |
+
+- **Who switches**: a site admin, directly from the console. **Claude**,
+  acting for a site admin, starts **connect** and **join loop** directly
+  (within the limits in [08](08-claude-and-mcp.md), "Investigating
+  directly"), because an investigation is a run of quick steps; every other
+  active stance it proposes, and a site admin approves. Every switch and every revert is
+  audited.
+- **One active stance at a time** per sentinel. A sentinel with two radios may
+  run monitor on one while staying passive on the other. That is a single
+  stance, *monitor*, whose parameters name the radio.
+- **The passive link survives** where it can. Connect (on the link radio)
+  and join loop use the link radio, so the sentinel reports less until it reverts. Walkabout
+  keeps the link. Segmentation uses VLAN subinterfaces and leaves the native
+  VLAN's link alone.
+- **Stopping**: an admin can stop any active stance at once from the console;
+  the sentinel reverts within seconds.
+- **Load is bounded**: a load test states its maximum rate and duration, and
+  the sentinel enforces both.
+
+### Connect
+
+The stance an investigation uses most: "now try it over Wi-Fi", "only the
+6 GHz radio of the hall access point", "the same network with fast roaming
+off". Its parameters:
+
+| Parameter | Values |
+|---|---|
+| `via` | `wired` or `wifi`, and which interface if there are several |
+| `network` | a network name from the site's declared state (Wi-Fi), or a declared VLAN (trunk) |
+| `band`, `bssid` | limit Wi-Fi to a band (2.4, 5, 6 GHz) or to particular access points |
+| `security`, `fast_roaming`, `pmf`, `mac` | how to join: WPA2 or WPA3, fast roaming on or off, PMF required, optional or off, the sentinel's own or a random MAC address |
+| `path` | `test`: only the checks run over the new connection, and the sentinel keeps reaching belfry the way it did. `all`: everything goes over it, belfry included, which is the true client's view |
+| `for` | how long, 5 minutes to 4 hours; 30 minutes unless said |
+
+- **A new connect replaces the current one** without passing through
+  passive, so an investigation can step from one setting to the next.
+- **`path: test`** is the default whenever the sentinel has another way to
+  reach belfry (a Pi on PoE testing its Wi-Fi). The probes are bound to the
+  tested interface.
+- **`path: all`** is used when there is no other way (a laptop with one
+  radio), or when the question is the whole experience. Then the sentinel
+  protects itself: if it hasn't reached belfry over the new connection
+  within **2 minutes**, it goes back to how it was connected before and
+  reports `stance.reverted` with the reason `unreachable`.
+- **Results come back at once**: the join's phases and timings, the address
+  it got, and the first round of probes are sent as soon as they happen, not
+  with the next batch ([05](05-sentinel-protocol.md)).
+
+### Segmentation on a trunk port
+
+A sentinel plugged into a trunk port (its native VLAN plus tagged VLANs) can
+check segmentation from the inside, which nothing else can:
+
+1. For each VLAN in the declared state, create `eth0.<vid>`, run DHCP, and
+   record the address, gateway and DNS it gets (checking R6 per VLAN).
+2. Try each entry of the reachability matrix from that VLAN: a TCP connect
+   or an ICMP echo to the target, nothing more. Each result is **reachable**,
+   **unreachable** (refused, or an ICMP error) or **filtered** (no answer).
+   A **must** passes only when reachable; a **must not** passes when
+   unreachable or filtered. The distinction between the two is kept,
+   because a filtered result shows a firewall rule did the blocking.
+3. Remove the subinterface, release the lease, move to the next.
+
+A result that contradicts the matrix is drift and an event
+([06](06-sites-and-declared-state.md), [07](07-events-and-alerts.md)).
+
+### Monitor
+
+Monitor mode listens to everything on a channel, which includes neighbours.
+So it records **metadata only**:
+
+- counts by frame type and subtype, per BSSID;
+- retry rates, signal of each BSSID's beacons, beacon intervals;
+- deauthentication and disassociation frames with their reason codes;
+- association and authentication attempts and their status codes;
+- channel utilisation, estimated.
+
+Client MAC addresses are **hashed** with a per-site secret before leaving
+the sentinel, except the sentinel's own addresses and addresses the site
+has declared ([06](06-sites-and-declared-state.md)). Payloads are never
+read, never stored and never sent. Only on networks you control
+([12](12-threat-model-and-privacy.md)).
+
+## The LED
+
+So that someone at the site can tell what the box is doing:
+
+| LED | Means |
+|---|---|
+| steady green | passive, belfry reachable |
+| slow amber | active stance running |
+| fast amber | active stance about to end (last minute) |
+| red | belfry unreachable on both the tailnet and the fallback for over 5 minutes |
+| blue | not enrolled, or enrolling |
+
+On a Pi this is the board's own LED or a small RGB LED on the GPIO header;
+on other hardware, whatever the hardware profile names, or none.
+
+## Hardware
+
+Several sentinels per site is normal: one on a trunk port in the network
+cupboard, one on Wi-Fi in the far room, one for walkabouts.
+
+| Profile | Hardware | Good for |
+|---|---|---|
+| **pi5** (first target) | Raspberry Pi 5, powered by PoE (through a third-party Pi 5 PoE+ HAT; the Pi 4's doesn't fit) or by its USB-C supply, connected by cable or by Wi-Fi ([05](05-sentinel-protocol.md), "The sentinel's own connection"); a USB Wi-Fi adapter that supports monitor mode and 6 GHz (for example one based on the MediaTek MT7921AU), the built-in Wi-Fi as a second radio | Everything: trunk port, Wi-Fi link, monitor on the USB radio |
+| **pi5-portable** | The same, powered from a USB-C power bank | Walkabouts |
+| **linux** | Any Linux box, arm64 or amd64, with whatever interfaces it has | Reusing an old laptop or mini PC; stances limited by its radios |
+| **windows-dedicated** | A Windows mini PC or laptop given over to the job | Passive, connect, join loop, walkabout; no trunk port or monitor mode ([13](13-windows-sentinels.md)) |
+| **windows-shared** | A Windows PC someone uses | Passive only, plus connect on a second, USB Wi-Fi adapter ([13](13-windows-sentinels.md)) |
+
+The sentinel discovers what each interface can do (bands, monitor mode,
+VLANs) and reports it. belfry offers only the stances a sentinel can run.
+
+## Running on the box
+
+On Linux (Windows: [13](13-windows-sentinels.md)):
+
+- **Root only for three things**, each a separate, short step:
+  `sentinel install` (users, unit, files), `sentinel enrol` (joining the
+  tailnet, storing the keys) and the **update helper**, a small root-owned
+  systemd unit that swaps in a release the service has downloaded and
+  verified ([11](11-install-update-and-releases.md)).
+- **The service runs as its own user**, with only the capabilities it needs
+  (`CAP_NET_ADMIN`, `CAP_NET_RAW`); no root shell.
+- Owns the Wi-Fi interfaces it is given. It drives `wpa_supplicant` itself, so
+  nothing else (NetworkManager) may manage them.
+- Keeps an outbox in SQLite and sends from it ([05](05-sentinel-protocol.md)).
+- Updates itself ([11](11-install-update-and-releases.md)), but only while
+  passive.
+
+## Open questions
+
+- Is the built-in Pi radio good enough for the link role, or should every
+  pi5 carry two USB adapters?
+- Should passive scans pause while signal is weak, so the sentinel doesn't
+  add to a struggling link?
+- Load-test target: is a peer sentinel enough, or does each site need a
+  standing test server outside it?
+- Walkabout power: a USB-C power bank big enough for a Pi 5 and two radios,
+  or a profile with a smaller board (with fewer radios)?
+- Which Pi 5 PoE+ HAT to recommend? Several third-party ones exist; the
+  install page should name one that has been tried.
+- Which DoT server and HTTP endpoint by default, and should the defaults match
+  what the site's phones use?

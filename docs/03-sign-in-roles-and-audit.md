@@ -1,0 +1,113 @@
+# 03 — Sign-in, roles and audit
+
+## Signing in
+
+People sign in with their **email address**:
+
+1. They type their address. belfry emails a **six-digit code**, valid for ten
+   minutes and good for one use. The page says the same thing whether or
+   not the address has an account, so nobody can use it to learn who does.
+2. They type the code. Five wrong codes end that attempt. Repeated requests
+   for the same address, or from the same source, are slowed down.
+3. belfry starts a **session**: a 128-bit random secret in a cookie
+   (`Secure`, `HttpOnly`, `SameSite=Lax`), stored hashed, lasting 30 days and
+   renewed with use.
+
+Mail goes through the hosting account's authenticated mail relay.
+
+**The first owner.** A fresh belfry has no people. Its configuration holds
+a one-time **bootstrap secret**; whoever opens the console with it and signs
+in with an email code becomes the first owner, and the secret stops working.
+
+**Passkeys** come next (milestone 9). Once signed in with a code, a person can
+add one or more passkeys (WebAuthn) and from then on sign in with a touch.
+The email code always remains as the way back in. The library is an open
+question below.
+
+**Backup codes**: ten single-use codes, shown once, for when mail is down.
+
+There are no passwords.
+
+## Roles
+
+| Role | Scope | Can |
+|---|---|---|
+| **Owner** | the whole deployment | create and archive sites; make anyone a site admin or viewer anywhere; everything a site admin can do, at every site |
+| **Site admin** | one site | everything at that site: enrol and retire sentinels; switch stances directly; open SSH sessions; approve or decline proposals; review and approve the declared state; set alert rules and recipients; invite people to the site as admins or viewers; read everything |
+| **Viewer** | one site | read everything at that site; receive its alerts; nothing else |
+
+- A person can hold different roles at different sites.
+- A site admin has **all the access** the owner has at that site. Sharing a
+  site does not mean less trust, only more people, which is why the audit log
+  matters.
+- A person's access is given and taken away by an owner or a site admin of
+  that site, and both are audited.
+- **Inviting** someone: an admin types their email address and a role. belfry
+  sends an email with a link (single use, 7 days). Following it and signing
+  in with a code creates the person, if new, and the membership. An
+  invitation can be withdrawn until it is used.
+- **A person's Tailscale login**, needed only to receive SSH sessions
+  ([10](10-remote-access.md)), is set by the person on their own page and
+  confirmed when they first connect to belfry's console over the tailnet,
+  where belfry can see which Tailscale login is calling.
+- **Claude** acts **on behalf of** the person whose MCP connection it uses,
+  and sees exactly what that person may see. For a site admin it may change
+  how a sentinel connects and run join loops, within tight limits, and
+  propose everything else. For a viewer it only reads: a viewer's Claude can
+  neither switch nor propose ([08](08-claude-and-mcp.md)).
+
+## MCP authorization
+
+belfry is its own OAuth 2.1
+authorization server with PKCE. Clients identify themselves with a Client ID
+Metadata Document, with no dynamic registration. A request to `/mcp` without a
+key gets a 401, which starts the flow; the person signs in (code or passkey)
+and approves the connection, and belfry issues a key bound to that person.
+
+- Each key is named after the client and the person ("Claude, for admin A"),
+  listed on the person's page, and can be revoked there.
+- Every action through a key is audited as *Claude on behalf of admin A*.
+- A key cannot approve, cannot open SSH sessions, cannot enrol a sentinel,
+  and cannot change roles, whatever its person's role.
+
+## The audit log
+
+Every change is recorded in the **same transaction** as the change itself, so
+there is never a change without its record nor a record without its change.
+
+
+An entry holds:
+
+- **who**: a person; *Claude on behalf of* a person; a sentinel (for what it
+  does by itself, such as reverting a stance); or belfry itself (retention,
+  expiring a session);
+- **what**: a verb from a fixed list (`site.create`, `membership.grant`,
+  `sentinel.enrol`, `stance.switch`, `proposal.create`,
+  `proposal.approve`, `ssh.grant`, `ssh.revoke`, `declared.approve`,
+  `alert_rule.update`, …);
+- **which**: the site and the object;
+- **before and after**, where something changed, as JSON;
+- **why**: the reason given (a proposal's reasoning, the reason Claude gave
+  for a direct switch, an admin's note);
+- **when**, in UTC.
+
+The log is append-only. Nothing in belfry edits or deletes an entry, and it is
+kept for two years ([06](06-sites-and-declared-state.md), "Retention").
+Admins and viewers of a site see that site's entries; owners see all of them.
+Claude can read them too, which is how it answers "who changed this and why?".
+
+**Reading what was seen is not audited** by default, only changes. Signing
+in, signing out and failed sign-ins are recorded in a separate security
+log, kept for a year.
+
+## Open questions
+
+- Which WebAuthn library: `github.com/go-webauthn/webauthn` is the usual
+  choice; check that its dependencies are few.
+- Should an owner be a separate role, or a flag on a person? The table
+  assumes a role.
+- Does a site need a "last admin" rule, so a site can't lose its last admin
+  except by an owner?
+- Should viewers' alert subscriptions be per person (opt in) or per site (all
+  viewers get them)? [07](07-events-and-alerts.md) assumes per person, with
+  admins subscribed by default.

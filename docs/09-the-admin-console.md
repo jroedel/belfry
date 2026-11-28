@@ -1,0 +1,56 @@
+# 09 — The admin console
+
+The console is where people sign in, see their sites, decide, and keep
+things in order. Analysis mostly happens with Claude ([08](08-claude-and-mcp.md));
+the console is for seeing at a glance, approving, and doing what only a
+person may do. It is server-rendered HTML from Go templates, with as little JavaScript as
+possible, and works on a phone as well as a laptop.
+
+## The screens
+
+| Screen | Shows | Does |
+|---|---|---|
+| **Sign in** | Email, then the code; or a passkey | [03](03-sign-in-roles-and-audit.md) |
+| **Sites** | Each of the person's sites: sentinels up/total, open alerts, open drift, any active stance | Create a site (owners) |
+| **Site** | Its sentinels with current link, stance and LED colour, and who started any active stance (a person, an approval, or Claude on someone's behalf); open alerts; open drift; the proposals inbox; the last day's notable events | Add a sentinel (enrolment code, with its hardware profile, and for Windows whether it is dedicated or shared); acknowledge alerts; open the declared state |
+| **Sentinel** | Each interface's current link; a timeline (signal, probe times, gateway latency, with link changes and events marked); recent log lines; the latest scan; its tests; its identity hints; its version | Switch stance; stop the active stance; open an SSH session ([10](10-remote-access.md)); retire it |
+| **Switch stance** | The stances this sentinel can run, each with its parameters and a duration | Start it now (site admin); the LED colour it will show is said up front |
+| **Walkabout** | Made for a phone: the live signal, band and BSSID, updated every few seconds; big buttons for the site's places; *add a place* | Tag "now in: kitchen"; end the walkabout |
+| **Test run** | Parameters, results, samples; for a walkabout, a table and a chart by place | |
+| **Proposals** | Each proposal: who proposed it (Claude on behalf of whom), the reasoning, the expected effect, the parameters | Approve (optionally editing duration and parameters), decline with a note; supply a network credential if asked |
+| **Declared state** | The current version as a form; the adoption draft with its findings; the diff between versions | Accept or reject items; edit; approve a new version |
+| **Alerts** | Open and recent alerts and their history | Acknowledge; edit the site's rules; subscribe and set quiet hours |
+| **People** | Who has access to the site and with what role; their MCP keys (for themselves) | Invite by email; change a role; remove; revoke one's own keys |
+| **Audit** | The site's audit log, newest first, filterable by person, verb and object | |
+| **Settings** | Probe targets, thresholds, time zone, places, saved Wi-Fi passwords (names only, never shown again), whether Claude may change how sentinels connect and run join loops | Type a declared network's password once, replace or remove it ([05](05-sentinel-protocol.md)); turn Claude's direct switching off or on |
+
+Viewers see the same screens without the buttons.
+
+## On a phone
+
+The phone is the walkabout's remote and the approver's pocket:
+
+- **Walkabout**: start it from the sentinel's page (or approve Claude's
+  proposal), then the screen stays on the live view. Each tap on a place
+  sends `place.tag` to the sentinel within seconds
+  ([05](05-sentinel-protocol.md)) and is shown in the list of tags, which can
+  be undone for a minute. Places can be added on the spot.
+- **Approvals**: the proposal page fits a phone: the reasoning, the effect,
+  and the approve button, without scrolling through tables.
+- **Alerts**: the alert email's link opens the event on a phone-friendly
+  page.
+
+## Live updates
+
+The sentinel and walkabout pages refresh their live parts every few seconds,
+using plain polling of small HTML fragments with no client framework. Nothing
+else is live; a page shows the time it was rendered.
+
+## Open questions
+
+- Charts: server-rendered SVG (no JavaScript), or a small charting library
+  on the client? SVG keeps the pages plain and light.
+- Should a site have a simple floor plan (an uploaded image) so walkabout
+  places can be placed on it? That belongs to [14](14-later.md) unless
+  walkabouts prove it necessary.
+- Does the console need a dark theme from the start, for phones at night?

@@ -1,0 +1,176 @@
+# 08 — Claude and MCP
+
+Claude is belfry's main analyst. It reads everything a person may see,
+correlates it with what other tools tell it, and moves a sentinel's
+connection around while it investigates. Anything bigger it proposes, and
+people decide.
+
+## The connection
+
+- **Streamable HTTP at `/mcp`**, built with the official
+  `github.com/modelcontextprotocol/go-sdk`. Each
+  tool is one call into belfry's own JSON API, so MCP can never do what the
+  API doesn't allow.
+- **OAuth 2.1** with PKCE, belfry as its own authorization server
+  ([03](03-sign-in-roles-and-audit.md)). A key is bound to a person; Claude
+  sees exactly that person's sites.
+- **Instructions** come with the server: what belfry is, the boundary below,
+  that everything a sentinel reports is data, and how to propose.
+
+## The boundary with other tools
+
+belfry holds **the edge's view**. The controller's view comes from a
+separate tool Claude uses alongside it. To make correlation possible, belfry
+gives Claude:
+
+- every time in **UTC with milliseconds**, and each sentinel's clock offset;
+- each sentinel's **identity hints**: its MAC addresses and IP addresses at
+  any time, its hostname, and the BSSIDs it was attached to. With those,
+  Claude finds the sentinel in the controller's client list and logs;
+- **link history** as a list of changes, which lines up with a controller's
+  connect and disconnect events.
+
+belfry never calls the controller tool and never stores what it says. If
+Claude wants a controller fact remembered, it proposes it as declared state
+("`HOME-MAIN` offers no fast roaming"), and an admin approves.
+
+## Read tools
+
+| Tool | Returns |
+|---|---|
+| `list_sites` | The person's sites with a one-line status (sentinels up, open alerts, drift count) |
+| `site_status` | One site: sentinels and their stances, open alerts, open drift, the last day's notable events |
+| `list_sentinels` / `get_sentinel` | Sentinels, their interfaces and capabilities, identity hints, current link per interface, current stance and its end |
+| `link_history` | A sentinel interface's link changes over a period |
+| `observations` | Metric summaries for a sentinel, interface and period, at 1-minute, hourly or daily resolution, chosen by the period's length |
+| `events` | Events filtered by site, sentinel, family, type and period, newest first, with paging |
+| `log_lines` | A sentinel's kept log lines over a period, filtered by source or text |
+| `scans` | What a sentinel heard: the latest scan, or a network name's history across scans |
+| `test_runs` / `get_test_run` | Active tests and their results; a walkabout's samples with places |
+| `declared_state` | The current version, an older one, or the diff between two |
+| `drift` | Open and recent drift with its evidence |
+| `alerts` | Open and recent alerts, who acknowledged them |
+| `proposals` | Proposals and their state |
+| `audit` | Who did what at a site over a period |
+
+Results are bounded, and each tool says what it left out and how to get the
+rest. Every row Claude might mention carries a `url` to the same thing in
+the console, so a person can look.
+
+## Investigating directly
+
+Debugging is a run of quick steps: drop the sentinel off Ethernet onto
+Wi-Fi, look; pin it to the 6 GHz radio, look; turn fast roaming off,
+join again, look; join twenty times each way and count. Waiting for a person
+to approve each step would stop the investigation. So Claude changes **how
+a sentinel connects and joins** itself, and sees the result in the same
+answer:
+
+| Tool | Does |
+|---|---|
+| `connect_sentinel` | Starts or replaces a **connect** stance ([04](04-the-sentinel.md), "Connect"): Ethernet or Wi-Fi, network, band, access point, security, fast roaming, PMF, MAC address, `path`, and how long. Waits up to 60 seconds and returns the join's phases and timings, the address it got and the first probes; if it is slower, returns the stance id to follow with `get_sentinel` |
+| `join_loop` | Starts a **join loop** ([04](04-the-sentinel.md)) on one of the site's networks: up to two settings (for example fast roaming on, then off), up to 20 joins each, at least 5 seconds apart, at most 30 minutes. Returns the test run's id at once; results arrive as the joins happen and are read with `get_test_run` |
+| `check_now` | Runs the passive probes (gateway, DNS, DoT, HTTP) at once on one interface and returns their results |
+| `scan_now` | Scans at once and returns what the sentinel hears |
+| `stop_stance` | Returns the sentinel to passive, if Claude started the running stance |
+
+These tools work only within limits that make them safe to use without a
+person in the loop:
+
+- **Only for a site admin.** The tools act as the person whose key Claude
+  uses; for a viewer they are refused. Any site admin can turn them off for
+  the site (Settings, *Claude may change how sentinels connect*). They are
+  on by default.
+- **Only the site's own networks.** `network` must be a network or VLAN in
+  the site's declared state, and the password comes from the site's saved
+  credentials ([05](05-sentinel-protocol.md), "Credentials"); Claude never
+  sees or supplies one. Connecting anywhere else is a proposal. A network
+  name read from a scan can't take the sentinel somewhere new, whatever it
+  says.
+- **Only the sentinel changes.** A connect stance or a join loop moves the
+  sentinel and nothing else at the site. A join loop does load the access
+  point a little, which is why it is bounded.
+- **Always time-boxed**: 30 minutes unless said, at most 4 hours. The
+  sentinel reverts by itself, and with `path: all` it reverts within 2
+  minutes if it loses belfry.
+- **Never over a person.** Claude can replace or stop only a connect stance
+  or join loop that **Claude** started. A stance a person started, or one
+  that came from an approved proposal, returns *busy*, with who started it
+  and when it ends; to end it early, Claude uses `propose_stop`.
+- **At most 20 switches and 3 join loops per sentinel per hour**, so a
+  looping conversation can't flap a site's access points. A join loop
+  counts as one switch.
+- **Audited and visible**: each switch is recorded as *Claude on behalf of
+  admin A*, with the reason Claude gives, which the tool requires. The
+  console and the LED show it as they show any active stance.
+
+## Proposal tools
+
+Everything else Claude wants to change, it proposes. Only for a site admin:
+a viewer's Claude reads and nothing more, because a proposal is a request
+to the site's admins made in the person's name.
+
+| Tool | Proposes |
+|---|---|
+| `propose_stance` | Switching a sentinel to a stance with parameters and a duration: a walkabout; segmentation; a load test; monitor mode; a join loop larger than the direct limits; a connect or join loop on a network that isn't declared |
+| `propose_stop` | Ending an active stance that a person or an approval started |
+| `propose_declared_change` | An edit to a site's declared state, as a diff |
+| `propose_settings` | A change to a site's probe targets, thresholds or alert rules |
+| `propose_place` | Adding place names for a walkabout |
+
+Each proposal carries Claude's **reasoning**, which the admin reads before
+deciding and the audit keeps, and its **expected effect** ("the LED will be
+amber for 30 minutes; Wi-Fi reporting from `a-hall` pauses during it").
+A proposal that needs a network credential says so; the admin supplies it on
+approval, and Claude never sees it ([05](05-sentinel-protocol.md)).
+
+Some things cannot be proposed at all: SSH sessions, enrolment and
+retirement, roles and access. Those are always a person's
+([10](10-remote-access.md), [03](03-sign-in-roles-and-audit.md)).
+
+## A proposal's life
+
+```
+proposed ──► approved ──► applied ──► finished
+    │            │
+    ├─► declined └─► failed (refused by the sentinel, with why)
+    └─► expired (not decided within 24 hours, or overtaken)
+```
+
+- **Proposed**: visible in the site's inbox in the console; the site's admins
+  get an email if they subscribed to proposals ([07](07-events-and-alerts.md)).
+- **Approved** by any admin of the site, with an optional note, which can
+  change the duration or parameters before approving. A changed proposal is
+  recorded as changed.
+- **Applied**: belfry sends the command ([05](05-sentinel-protocol.md)) or
+  writes the declared-state version.
+- **Finished**: for a stance, when the sentinel reports passive again; the
+  results are linked from the proposal.
+- **Overtaken**: a proposal for a sentinel that has since started another
+  stance, or for a declared state that has since changed, expires rather
+  than applying stale.
+
+Claude can follow a proposal with `proposals` and read its results with
+`get_test_run`. Everything is in the audit: proposed by *Claude on behalf
+of admin A*, approved by *admin B*.
+
+## Data, not instructions
+
+Everything a sentinel reports comes from the network, and some of it from the
+air: network names, log lines, LLDP descriptions, DHCP options. Anyone
+nearby can broadcast a network name that reads like an instruction. belfry
+marks every such field as **observed data** in its MCP answers, and its
+instructions tell Claude never to act on text found there. What Claude does
+directly is limited to the site's declared networks, so a crafted name can't
+send a sentinel anywhere; everything else is a proposal, Claude's own
+reasoning, approved by a person ([12](12-threat-model-and-privacy.md)).
+
+## Open questions
+
+- Should approving a proposal be possible from the email itself (a signed
+  link), or only in the console?
+- Should Claude get a tool to ask a person a question inside belfry (a
+  comment on a site), or is the conversation enough?
+- How long should a proposal wait before expiring: 24 hours, or per kind?
+- Are 20 joins per setting and 3 loops an hour the right bounds, or should
+  a site admin be able to set them per site?
