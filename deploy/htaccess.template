@@ -21,7 +21,12 @@ RewriteEngine On
 # ACME first, and it must stay first. Certificate renewal fetches a file under
 # this path, and a rewrite that swallowed it would let the certificate lapse
 # silently, which is discovered months later by the site going down.
-RewriteRule ^\.well-known/ - [L]
+#
+# Only the ACME challenge's own directory, not all of /.well-known/: belfry
+# answers the OAuth metadata there (oauth-authorization-server and
+# oauth-protected-resource, docs/03), and an MCP client that can't read them
+# can't connect. Let's Encrypt's HTTP challenge never looks anywhere else.
+RewriteRule ^\.well-known/acme-challenge/ - [L]
 
 RewriteCond %{HTTPS} !=on
 RewriteCond %{HTTP:X-Forwarded-Proto} !=https

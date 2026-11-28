@@ -155,6 +155,11 @@ type Storer interface {
 	RevokeKey(ctx context.Context, id uuid.UUID, now time.Time) (bool, error)
 	TouchKey(ctx context.Context, id uuid.UUID, now time.Time) error
 
+	InsertAuthCode(ctx context.Context, c AuthCode) error
+	// ClaimAuthCode spends an unused, unexpired code in one statement and
+	// returns it; ErrNotFound when there is no such code to spend.
+	ClaimAuthCode(ctx context.Context, id uuid.UUID, now time.Time) (AuthCode, error)
+
 	// ClaimBootstrap records person as the bootstrap's claimant, and reports
 	// false when it was already claimed.
 	ClaimBootstrap(ctx context.Context, personID uuid.UUID, now time.Time) (bool, error)

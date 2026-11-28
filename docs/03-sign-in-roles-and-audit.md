@@ -123,6 +123,41 @@ and approves the connection, and belfry issues a key bound to that person.
 - A key cannot approve, cannot open SSH sessions, cannot enrol a sentinel,
   and cannot change roles, whatever its person's role.
 
+**The flow**, as an MCP client such as claude.ai meets it:
+
+1. `/mcp` without a key answers 401 with `WWW-Authenticate: Bearer
+   realm="belfry", resource_metadata="https://<belfry>/.well-known/oauth-protected-resource"`.
+2. That document (RFC 9728; also at `…/oauth-protected-resource/mcp`)
+   names the resource, `https://<belfry>/mcp`, and belfry as its
+   authorization server, whose own document is at
+   `/.well-known/oauth-authorization-server` (RFC 8414). Both, and the
+   token endpoint, answer any origin, since no cookie is involved.
+3. The client sends the person to `/oauth/authorize` with
+   `response_type=code`, its `client_id` (the https URL of its Client ID
+   Metadata Document), a `redirect_uri`, a PKCE `code_challenge` with
+   `code_challenge_method=S256` (plain is refused), a `state`, and
+   optionally `resource`, which must be belfry's `/mcp`.
+4. belfry fetches the client's document: https only, at most 64 KB, five
+   seconds, no redirects, and only from a public address, so a client
+   can't make belfry reach inside a network. The document's `client_id`
+   must be its own URL, the client must be public (no secret), and the
+   `redirect_uri` must be one it lists exactly: https, or http on the
+   loopback address for a desktop client. Until all that holds, belfry
+   sends the client nothing and shows the person the problem instead.
+5. The person signs in if they aren't, and sees which client asks (its
+   name, and the host its document is on) and what it would get. On
+   *Connect*, belfry redirects to the client with a `code`, the `state`
+   and `iss`; on *Cancel*, with `error=access_denied`.
+6. The client posts the code, its `client_id`, the `redirect_uri` and the
+   PKCE `code_verifier` to `/oauth/token`, and gets the key as an
+   `access_token` of type `Bearer`. A code lasts five minutes and works
+   once: it is spent before it is checked, so one presented wrongly is
+   gone too.
+7. The key is named "<client>, for <person>", appears on the person's
+   page with the client's URL, and is audited as `key.create` with the
+   reason "approved through OAuth by <person>". It doesn't expire and has
+   no refresh token: it works until it is revoked.
+
 ## The audit log
 
 Every change is recorded in the **same transaction** as the change itself, so

@@ -38,6 +38,7 @@ import (
 	"github.com/jroedel/belfry/foundation/build"
 	"github.com/jroedel/belfry/foundation/logger"
 	"github.com/jroedel/belfry/foundation/mail"
+	"github.com/jroedel/belfry/foundation/oauth"
 	"github.com/jroedel/belfry/foundation/pgdb"
 	"github.com/jroedel/belfry/foundation/web"
 )
@@ -274,6 +275,8 @@ func routes(d deps) (http.Handler, error) {
 		Mail:            d.mail,
 		Pages:           pages,
 		BootstrapSecret: d.bootstrap,
+		BaseURL:         d.baseURL,
+		Fetcher:         d.fetcher,
 	})
 	if err != nil {
 		return nil, err
@@ -298,10 +301,19 @@ func routes(d deps) (http.Handler, error) {
 	}
 	keyed := web.Wrap(claude,
 		web.MaxBody(maxBody),
-		mid.Bearer(d.log, d.users, time.Now, `Bearer realm="belfry"`),
+		mid.Bearer(d.log, d.users, time.Now, authapp.Challenge(d.baseURL)),
 	)
 
+	// The OAuth endpoints MCP clients call directly: the token endpoint
+	// and the metadata. Not the console's chain: they are not pages, a
+	// client's POST carries no same-origin proof, and no cookie is read.
+	open := http.NewServeMux()
+	authapp.OAuthRoutes(open, authapp.OAuthConfig{Log: d.log, Users: d.users, BaseURL: d.baseURL})
+	openChain := web.Wrap(open, web.MaxBody(maxBody))
+
 	mux := http.NewServeMux()
+	mux.Handle(authapp.PathToken, openChain)
+	mux.Handle("/.well-known/", openChain)
 	mux.Handle("/mcp", keyed)
 	mux.Handle("/api/", keyed)
 	mux.Handle("/", web.Wrap(console,
@@ -334,4 +346,8 @@ type deps struct {
 	mail      mail.Sender
 	baseURL   string
 	bootstrap string
+
+	// fetcher fetches OAuth clients' documents; the zero value, which
+	// main uses, reaches public addresses only. Tests let it reach theirs.
+	fetcher oauth.Fetcher
 }
