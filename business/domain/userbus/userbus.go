@@ -121,6 +121,9 @@ type Storer interface {
 
 	PersonByEmail(ctx context.Context, email string) (Person, error)
 	PersonByID(ctx context.Context, id uuid.UUID) (Person, error)
+	// LockPerson holds the person's row until the transaction ends, so
+	// counts of their codes and wrong guesses are read one at a time.
+	LockPerson(ctx context.Context, id uuid.UUID) error
 	// EnsurePerson creates a person with this address, or returns the one
 	// that has it.
 	EnsurePerson(ctx context.Context, p Person) (Person, error)
@@ -207,30 +210,48 @@ func (b *Business) RequestSignIn(ctx context.Context, now time.Time, email, sour
 
 	event.PersonID = p.ID.String()
 
-	sent, err := b.storer.SignInCodesSince(ctx, p.ID, now.Add(-CodeBudgetWindow))
-	switch {
-	case err != nil:
-		return SignInRequest{}, fmt.Errorf("counting sign-in codes: %w", err)
-	case sent >= codesPerWindow:
-		event.Kind, event.Detail = auditbus.SignInThrottled, "too many codes this hour"
-		return SignInRequest{}, b.audit.RecordSecurity(ctx, event)
-	}
+	// Counting and inserting hold the person's row, so requests arriving
+	// together are counted one after another: without it, parallel
+	// requests all count four and all send.
+	var code string
+	err = b.inTx(ctx, func(tx pgdb.DB) error {
+		store := b.storer.WithTx(tx)
+		if err := store.LockPerson(ctx, p.ID); err != nil {
+			return err
+		}
 
-	code := mintCode()
-	c := SignInCode{
-		ID:        uuid.NewV7(),
-		PersonID:  p.ID,
-		CreatedAt: now,
-		ExpiresAt: now.Add(codeLife),
-	}
-	c.Hash = credential.Hash(codeSecret(c.ID, code))
+		sent, err := store.SignInCodesSince(ctx, p.ID, now.Add(-CodeBudgetWindow))
+		switch {
+		case err != nil:
+			return fmt.Errorf("counting sign-in codes: %w", err)
+		case sent >= codesPerWindow:
+			event.Kind, event.Detail = auditbus.SignInThrottled, "too many codes this hour"
+			return nil
+		}
 
-	if err := b.storer.InsertSignInCode(ctx, c); err != nil {
-		return SignInRequest{}, fmt.Errorf("storing a sign-in code: %w", err)
+		code = mintCode()
+		c := SignInCode{
+			ID:        uuid.NewV7(),
+			PersonID:  p.ID,
+			CreatedAt: now,
+			ExpiresAt: now.Add(codeLife),
+		}
+		c.Hash = credential.Hash(codeSecret(c.ID, code))
+
+		if err := store.InsertSignInCode(ctx, c); err != nil {
+			return fmt.Errorf("storing a sign-in code: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return SignInRequest{}, err
 	}
 
 	if err := b.audit.RecordSecurity(ctx, event); err != nil {
 		return SignInRequest{}, err
+	}
+	if code == "" {
+		return SignInRequest{}, nil
 	}
 
 	return SignInRequest{Person: p, Code: code}, nil
@@ -244,7 +265,18 @@ func (b *Business) SignInWithCode(ctx context.Context, now time.Time, email, typ
 		return Person{}, "", time.Time{}, ErrDenied
 	}
 
-	p, detail, err := b.redeem(ctx, now, email, typed)
+	// The whole check runs holding the person's row (redeem locks it), so
+	// the count of wrong codes this hour can't be read by many guesses at
+	// once before any of them is recorded.
+	var (
+		p      Person
+		detail string
+	)
+	err = b.inTx(ctx, func(tx pgdb.DB) error {
+		var err error
+		p, detail, err = b.redeem(ctx, b.storer.WithTx(tx), now, email, typed)
+		return err
+	})
 	if err != nil {
 		return Person{}, "", time.Time{}, err
 	}
@@ -273,13 +305,13 @@ func (b *Business) SignInWithCode(ctx context.Context, now time.Time, email, typ
 
 // redeem checks a code. A refusal comes back as a non-empty detail for the
 // security log, not as an error; an error means the check itself failed.
-func (b *Business) redeem(ctx context.Context, now time.Time, email, typed string) (Person, string, error) {
+func (b *Business) redeem(ctx context.Context, store Storer, now time.Time, email, typed string) (Person, string, error) {
 	code := normaliseCode(typed)
 	if code == "" {
 		return Person{}, "not a code", nil
 	}
 
-	p, err := b.storer.PersonByEmail(ctx, email)
+	p, err := store.PersonByEmail(ctx, email)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return Person{}, "no such person", nil
@@ -289,7 +321,11 @@ func (b *Business) redeem(ctx context.Context, now time.Time, email, typed strin
 		return p, "disabled", nil
 	}
 
-	wrong, err := b.storer.SignInCodeFailures(ctx, p.ID, now.Add(-CodeBudgetWindow))
+	if err := store.LockPerson(ctx, p.ID); err != nil {
+		return p, "", fmt.Errorf("locking the person: %w", err)
+	}
+
+	wrong, err := store.SignInCodeFailures(ctx, p.ID, now.Add(-CodeBudgetWindow))
 	switch {
 	case err != nil:
 		return p, "", fmt.Errorf("counting wrong codes: %w", err)
@@ -297,7 +333,7 @@ func (b *Business) redeem(ctx context.Context, now time.Time, email, typed strin
 		return p, "too many wrong codes this hour", nil
 	}
 
-	c, err := b.storer.LatestSignInCode(ctx, p.ID)
+	c, err := store.LatestSignInCode(ctx, p.ID)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return p, "no code was sent", nil
@@ -311,7 +347,7 @@ func (b *Business) redeem(ctx context.Context, now time.Time, email, typed strin
 
 	// The attempt is reserved before the code is compared, so the limit
 	// holds however many guesses arrive at once.
-	reserved, err := b.storer.TrySignInCode(ctx, c.ID, codeTries)
+	reserved, err := store.TrySignInCode(ctx, c.ID, codeTries)
 	switch {
 	case err != nil:
 		return p, "", fmt.Errorf("recording a sign-in attempt: %w", err)
@@ -325,7 +361,7 @@ func (b *Business) redeem(ctx context.Context, now time.Time, email, typed strin
 
 	// The claim is one statement: another request holding the same code may
 	// have spent it since the read above.
-	claimed, err := b.storer.UseSignInCode(ctx, c.ID, now)
+	claimed, err := store.UseSignInCode(ctx, c.ID, now)
 	switch {
 	case err != nil:
 		return p, "", fmt.Errorf("spending the sign-in code: %w", err)
@@ -400,17 +436,21 @@ func (b *Business) Authenticate(ctx context.Context, now time.Time, presented st
 // SignOut ends the session a credential belongs to. A credential that names
 // no session is already signed out.
 func (b *Business) SignOut(ctx context.Context, presented, source string) error {
-	id, _, err := credential.Split(presented)
+	id, secret, err := credential.Split(presented)
 	if err != nil {
 		return nil
 	}
 
+	// The secret is checked here too: an identifier alone authorises
+	// nothing, not even ending someone else's session.
 	s, err := b.storer.SessionByID(ctx, id)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return nil
 	case err != nil:
 		return fmt.Errorf("reading the session: %w", err)
+	case !credential.Verify(s.Hash, secret):
+		return nil
 	}
 
 	if err := b.storer.DeleteSession(ctx, id); err != nil {

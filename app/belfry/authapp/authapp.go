@@ -8,6 +8,7 @@
 package authapp
 
 import (
+	"context"
 	"embed"
 	"errors"
 	"log/slog"
@@ -79,8 +80,9 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 }
 
 // clientIP is the visitor's address. belfry listens only on the loopback
-// behind the host's Apache (cmd/belfry refuses any other address), which
-// overwrites X-Forwarded-For, so the header is trusted.
+// behind the host's Apache (cmd/belfry refuses any other address), whose
+// proxy appends the address it was connected from to X-Forwarded-For;
+// web.ClientIP reads that last entry and nothing the client wrote.
 func clientIP(r *http.Request) string { return web.ClientIP(r, true) }
 
 type signInView struct {
@@ -218,7 +220,28 @@ func (a app) bootstrap(w http.ResponseWriter, r *http.Request) {
 // send mails a sign-in code. The code comes first, alone on its line, under
 // the words a verification mail uses: that is what mail clients recognise to
 // offer "Copy code" (drop-in forms found the wording that works).
+//
+// It sends in the background and returns at once. Sending takes an SMTP
+// conversation, and a page that waited for one only when the address had an
+// account would tell anyone with a stopwatch who has one, which the page's
+// words are careful not to (docs/03). The goroutine ends on its own: the
+// send is bounded by mailTimeout, detached from the request so the request
+// ending doesn't cancel it. A code in flight when belfry stops is lost, and
+// the person asks for another.
 func (a app) send(r *http.Request, req userbus.SignInRequest) {
+	id := web.RequestIDFrom(r.Context())
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), mailTimeout)
+
+	go func() {
+		defer cancel()
+		a.sendNow(ctx, id, req)
+	}()
+}
+
+// mailTimeout bounds one sign-in mail's SMTP conversation.
+const mailTimeout = 30 * time.Second
+
+func (a app) sendNow(ctx context.Context, id string, req userbus.SignInRequest) {
 	text := "Your verification code is:\r\n\r\n" +
 		req.Code + "\r\n\r\n" +
 		"This code will expire in 10 minutes. Type it on the page where you asked to sign in. " +
@@ -226,7 +249,7 @@ func (a app) send(r *http.Request, req userbus.SignInRequest) {
 		"Somebody asked to sign in to belfry as " + req.Person.Email + ". " +
 		"If this was not you, nothing has happened and you can ignore this message.\r\n"
 
-	err := a.Mail.Send(r.Context(), mail.Message{
+	err := a.Mail.Send(ctx, mail.Message{
 		To:      req.Person.Email,
 		Subject: "Your verification code for belfry",
 		Text:    text,
@@ -235,7 +258,7 @@ func (a app) send(r *http.Request, req userbus.SignInRequest) {
 		// Loud: this is the failure that leaves someone waiting for a mail
 		// that will never come, and the log is the only place to say so.
 		a.Log.Error("a sign-in code could not be sent",
-			"id", web.RequestIDFrom(r.Context()), "person", req.Person.ID.String(), "err", err)
+			"id", id, "person", req.Person.ID.String(), "err", err)
 	}
 }
 

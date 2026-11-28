@@ -15,8 +15,9 @@ import (
 func (s server) owner() string {
 	s.t.Helper()
 
+	before := s.mail.Len()
 	s.do("POST", "/bootstrap", url.Values{"secret": {testBootstrap}, "email": {"owner@example.org"}, "name": {"Owner"}}, "")
-	m, _ := s.mail.Last()
+	m, _ := s.awaitMail(before)
 
 	resp, _ := s.do("POST", "/signin/code", url.Values{
 		"email": {"owner@example.org"}, "code": {sixDigits.FindString(m.Text)}, "bootstrap": {testBootstrap},
@@ -71,11 +72,12 @@ func TestAnOwnerMakesASiteAndInvitesAViewer(t *testing.T) {
 		t.Fatalf("GET the invitation signed out = %d:\n%s", resp.StatusCode, body)
 	}
 
+	before := s.mail.Len()
 	resp, _ = s.do("POST", "/signin", url.Values{"email": {"viewer.a@example.org"}, "next": {link}}, "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("asking for a code = %d", resp.StatusCode)
 	}
-	m, _ = s.mail.Last()
+	m, _ = s.awaitMail(before)
 	resp, _ = s.do("POST", "/signin/code", url.Values{
 		"email": {"viewer.a@example.org"}, "code": {sixDigits.FindString(m.Text)}, "next": {link},
 	}, "")
