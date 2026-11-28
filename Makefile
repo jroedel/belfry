@@ -278,6 +278,10 @@ prod-logs: ## The end of belfry's log on the server (LINES=200 for more)
 prod-restart: ## Stop and start belfry on the server
 	@scripts/prod restart
 
+.PHONY: prod-probe
+prod-probe: ## What the hosting account offers belfry: Postgres, partitioning, limits, network (read-only)
+	@scripts/prod probe
+
 .PHONY: deploy-status
 deploy-status: ## One verdict across this machine, GitHub, the server and the public site
 	@scripts/prod deploy-status
@@ -323,13 +327,13 @@ TEST_DATABASE_URL ?= postgres://belfry:belfry@127.0.0.1:$(DB_PORT)/belfry?sslmod
 export TEST_DATABASE_URL
 
 .PHONY: db-up
-db-up: ## Start the local Postgres 17 in Docker (port 5433), or keep the one running
+db-up: ## Start the local Postgres 15 in Docker (port 5433), or keep the one running
 	@if docker inspect $(DB_CONTAINER) >/dev/null 2>&1; then \
 		docker start $(DB_CONTAINER) >/dev/null; \
 	else \
 		docker run -d --name $(DB_CONTAINER) -p 127.0.0.1:$(DB_PORT):5432 \
 			-e POSTGRES_USER=belfry -e POSTGRES_PASSWORD=belfry -e POSTGRES_DB=belfry \
-			postgres:17 >/dev/null; \
+			postgres:15 >/dev/null; \
 	fi
 	@for i in $$(seq 30); do docker exec $(DB_CONTAINER) pg_isready -q -U belfry && break; sleep 1; done
 	@echo "Postgres is up at 127.0.0.1:$(DB_PORT) (user, password and database: belfry)"

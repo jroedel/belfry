@@ -8,6 +8,7 @@
 #     scripts/prod logs       the end of the app's log
 #     scripts/prod restart    stop and start the app
 #     scripts/prod deploy-status   one verdict: this machine, GitHub, the server, the public site
+#     scripts/prod probe      what the account offers belfry: Postgres, limits, network (read-only)
 #
 # Every server step goes through the person's own ssh (the account's user, host
 # and port from secrets.env, with the person's own keys), never the deploy key,
@@ -57,6 +58,20 @@ for p in $(seq 8400 8500); do
 done
 echo "free loopback ports:$free"
 EOF_PORTS
+}
+
+# probe streams scripts/probe-remote.sh to the server and runs it there. It
+# changes nothing on the server, and prints verdicts only, never the
+# account's name, host or paths. DATABASE_URL, when secrets.env has one, is
+# prepended to the script on standard input rather than passed on the ssh
+# command line, where the server's ps would show it.
+cmd_probe() {
+	load_env
+	need DEPLOY_SSH_HOST DEPLOY_SSH_USER DEPLOY_SSH_PORT
+	{
+		printf 'DATABASE_URL=%q\n' "${ENV[DATABASE_URL]:-}"
+		cat scripts/probe-remote.sh
+	} | prod_ssh bash -s
 }
 
 cmd_status() {
@@ -152,8 +167,9 @@ status) cmd_status ;;
 logs) cmd_logs ;;
 restart) cmd_restart ;;
 deploy-status) cmd_deploy_status ;;
+probe) cmd_probe ;;
 *)
-	echo "usage: scripts/prod {install|deploy <commit>|ports|status|logs|restart|deploy-status}" >&2
+	echo "usage: scripts/prod {install|deploy <commit>|ports|status|logs|restart|deploy-status|probe}" >&2
 	exit 2
 	;;
 esac
