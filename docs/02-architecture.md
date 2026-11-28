@@ -146,7 +146,13 @@ Around these sit the records that run belfry rather than describe sites:
 - **Version**: Postgres 15, the major version the hosting account runs
   (`make prod-probe`, November 2026). CI and `make db-up` run the same
   major, so SQL that only a newer Postgres accepts fails a test instead of
-  a deploy. Move all three together when the host moves.
+  a deploy. Move all three together when the host moves. belfry's own
+  database user there may create schemas, partitioned tables and their
+  partitions, and take an advisory lock; the server allows 400
+  connections in all, shared with the account's other projects, of which
+  belfry's pool takes at most `max_conns` (4). Disk is not a constraint:
+  hundreds of gigabytes free, no quota. `make prod-probe` checks all of
+  this again whenever it is in doubt.
 - **Driver**: `github.com/jackc/pgx/v5`, with its own connection pool sized for
   shared hosting (a handful of connections).
 - **Migrations**: numbered SQL files embedded in the binary
@@ -220,12 +226,6 @@ is one more implementation.
 
 ## Open questions
 
-- May belfry's database role create partitioned tables and take an
-  advisory lock, and what is its connection limit? Postgres 15 has both
-  features; what the account's role is allowed is checked once belfry's
-  database exists (`DATABASE_URL` in `secrets.env`, then
-  `make prod-probe`). Disk is not a constraint (hundreds of gigabytes free,
-  no quota reported).
 - Can tsnet run reliably inside the shared host's process limits (2048
   processes, 1024 open files per process)? Outbound UDP to a STUN server
   goes unanswered, so tsnet will reach the tailnet through Tailscale's
