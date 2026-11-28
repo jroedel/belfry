@@ -66,7 +66,7 @@ jobs:
     # is checked against (make prod-probe).
     services:
       postgres:
-        image: postgres:17
+        image: postgres:15
         env:
           POSTGRES_USER: belfry
           POSTGRES_PASSWORD: belfry
