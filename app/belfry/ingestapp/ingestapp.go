@@ -68,6 +68,7 @@ func Routes(mux *http.ServeMux, cfg Config) {
 
 	mux.Handle("POST "+wire.PathEnrol, throttle(http.HandlerFunc(a.enrol)))
 	mux.HandleFunc("GET "+wire.PathTime, a.time)
+	mux.HandleFunc("GET "+wire.Path204, noContent)
 	mux.HandleFunc("POST "+wire.PathBatch, a.batch)
 }
 
@@ -136,6 +137,14 @@ func (a app) enrol(w http.ResponseWriter, r *http.Request) {
 
 	a.Log.Info("a sentinel enrolled", "sentinel", s.ID.String(), "site", s.SiteID.String(), "name", s.Name)
 	answer(w, http.StatusCreated, ans)
+}
+
+// noContent is the HTTP probe's target (docs/04). It answers anyone, signed
+// or not, because what it measures is the path to belfry, and the probe
+// must look like any other request on it.
+func noContent(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a app) time(w http.ResponseWriter, r *http.Request) {

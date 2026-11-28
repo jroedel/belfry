@@ -159,17 +159,22 @@ type Storer interface {
 // InTx runs fn inside one transaction. pgdb.Transactor makes one from a pool.
 type InTx func(ctx context.Context, fn func(tx pgdb.DB) error) error
 
+// ProbeSource is a site's probe targets. sitebus keeps them; belfry hands
+// its SiteProbes in, so the two buses don't import each other.
+type ProbeSource func(ctx context.Context, siteID uuid.UUID) (wire.Probes, error)
+
 // Business keeps sentinels.
 type Business struct {
 	log    *slog.Logger
 	storer Storer
 	audit  *auditbus.Business
 	inTx   InTx
+	probes ProbeSource
 }
 
 // New is a Business.
-func New(log *slog.Logger, storer Storer, audit *auditbus.Business, inTx InTx) *Business {
-	return &Business{log: log, storer: storer, audit: audit, inTx: inTx}
+func New(log *slog.Logger, storer Storer, audit *auditbus.Business, inTx InTx, probes ProbeSource) *Business {
+	return &Business{log: log, storer: storer, audit: audit, inTx: inTx, probes: probes}
 }
 
 func personActor(p userbus.Person) auditbus.Actor {
@@ -299,12 +304,22 @@ func (b *Business) Enrol(ctx context.Context, now time.Time, req wire.EnrolReque
 		return Sentinel{}, wire.EnrolAnswer{}, fmt.Errorf("enrolling: %w", err)
 	}
 
+	// The settings are read after the commit. Were that to fail, the
+	// sentinel is enrolled all the same and gets its settings as a
+	// settings.update the first time it asks for commands; an answer
+	// without them would leave it holding a code that no longer works.
+	settings, err := b.Settings(ctx, s.SiteID)
+	if err != nil {
+		b.log.Error("reading a new sentinel's settings", "sentinel", s.ID.String(), "err", err)
+		settings = wire.Settings{BatchSeconds: batchSeconds}
+	}
+
 	return s, wire.EnrolAnswer{
 		Sentinel: s.ID.String(),
 		Site:     s.SiteID.String(),
 		Name:     s.Name,
 		Profile:  s.Profile.String(),
-		Settings: wire.Settings{BatchSeconds: batchSeconds},
+		Settings: settings,
 	}, nil
 }
 

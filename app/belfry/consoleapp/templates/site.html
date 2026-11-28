@@ -1,7 +1,7 @@
 {{define "content"}}
 <p><a href="/">Sites</a></p>
 <h1>{{.Data.Site.Name}}</h1>
-<p class="muted">Time zone {{.Data.Site.TimeZone}} · <a href="/audit?site={{.Data.Site.ID}}">Audit log</a></p>
+<p class="muted">Time zone {{.Data.Site.TimeZone}} · <a href="/sites/{{.Data.Site.ID}}/probes">Probe targets</a> · <a href="/audit?site={{.Data.Site.ID}}">Audit log</a></p>
 
 <h2>Sentinels</h2>
 {{with .Data.Sentinels}}

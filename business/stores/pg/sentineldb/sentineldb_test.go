@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -42,8 +43,8 @@ func setup(t *testing.T) fixture {
 	log := slog.New(slog.DiscardHandler)
 	audit := auditbus.New(auditdb.New(pool))
 	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
-	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool))
-	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool))
+	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), "https://belfry.example.org")
+	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
 
 	f := fixture{pool: pool, users: users, sites: sites, sentinels: sentinels, audit: audit,
 		now: time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)}
@@ -94,7 +95,8 @@ func (f fixture) enrol(t *testing.T, name string) box {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if answer.Sentinel != s.ID.String() || answer.Name != name || answer.Settings.BatchSeconds == 0 {
+	if answer.Sentinel != s.ID.String() || answer.Name != name || answer.Settings.BatchSeconds == 0 ||
+		answer.Settings.Version == "" || answer.Settings.Probes.DNSName == "" {
 		t.Errorf("the enrolment answer = %+v", answer)
 	}
 	return box{sentinel: s, key: priv}
@@ -354,5 +356,32 @@ func TestPartitionsCoverTheMonthBefore(t *testing.T) {
 		wire.Item{Seq: 1, Kind: "log", At: time.Date(2027, 2, 20, 12, 0, 0, 0, time.UTC), Line: "from February"}))
 	if err != nil || res.New != 1 {
 		t.Errorf("an item from 20 February, on 3 March = %+v, %v", res, err)
+	}
+}
+
+func TestSettingsFollowTheSitesProbeTargets(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+
+	before, err := f.sentinels.Settings(ctx, f.site.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := f.sentinels.Settings(ctx, f.site.ID); again.Version != before.Version {
+		t.Errorf("the same settings were named %s, then %s", before.Version, again.Version)
+	}
+
+	own := before.Probes
+	own.NTP = []string{"time.example.org"}
+	if err := f.sites.SetProbes(ctx, f.now, f.owner, f.access, f.site.ID, &own); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := f.sentinels.Settings(ctx, f.site.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Version == before.Version || !slices.Equal(after.Probes.NTP, own.NTP) {
+		t.Errorf("after a change the settings are %+v, before %+v", after, before)
 	}
 }

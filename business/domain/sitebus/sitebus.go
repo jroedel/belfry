@@ -26,6 +26,7 @@ import (
 
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/userbus"
+	"github.com/jroedel/belfry/business/wire"
 	"github.com/jroedel/belfry/foundation/credential"
 	"github.com/jroedel/belfry/foundation/pgdb"
 )
@@ -139,6 +140,10 @@ type Storer interface {
 	Sites(ctx context.Context, ids []uuid.UUID) ([]Site, error)
 	// ArchiveSite reports false when the site was already archived.
 	ArchiveSite(ctx context.Context, id uuid.UUID, now time.Time) (bool, error)
+	// Probes is nil while the site uses belfry's defaults.
+	Probes(ctx context.Context, siteID uuid.UUID) (*wire.Probes, error)
+	// SetProbes keeps p; nil returns the site to the defaults.
+	SetProbes(ctx context.Context, siteID uuid.UUID, p *wire.Probes) error
 
 	MembershipsOf(ctx context.Context, personID uuid.UUID) ([]Membership, error)
 	Members(ctx context.Context, siteID uuid.UUID) ([]Member, error)
@@ -175,12 +180,17 @@ type Business struct {
 	audit  *auditbus.Business
 	users  *userbus.Business
 	inTx   InTx
+
+	// hub is belfry's public address, which the default probe targets
+	// include.
+	hub      string
+	onProbes []func(siteID uuid.UUID)
 }
 
 // New is a Business. It makes whoever claims the bootstrap an owner, in the
-// claim's own transaction.
-func New(log *slog.Logger, storer Storer, audit *auditbus.Business, users *userbus.Business, inTx InTx) *Business {
-	b := &Business{log: log, storer: storer, audit: audit, users: users, inTx: inTx}
+// claim's own transaction. hub is belfry's public address.
+func New(log *slog.Logger, storer Storer, audit *auditbus.Business, users *userbus.Business, inTx InTx, hub string) *Business {
+	b := &Business{log: log, storer: storer, audit: audit, users: users, inTx: inTx, hub: hub}
 	users.OnBootstrapClaim(b.grantFirstOwner)
 	return b
 }

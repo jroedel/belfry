@@ -57,9 +57,32 @@ reasons, firmware errors, driver resets, DHCP, link up/down and carrier. They
 drop the rest. The patterns are data, versioned with the sentinel, so a new
 driver's messages can be added without code.
 
-**Probe targets** (which DoT server, which HTTP endpoint, which NTP servers)
-come from the site's settings in belfry, with sensible defaults. Probes go
-only to those targets and to the sentinel's own gateway and DNS servers.
+**Probe targets** come from the site's settings in belfry, on the site's
+*Probe targets* page, which its admins edit. Probes go only to those
+targets and to the sentinel's own gateway and DNS servers. A site starts
+with belfry's defaults, which probe three kinds of target at once, so a
+failure says where it is: the site's own network (its gateway and the DNS
+servers its DHCP hands out, always probed), belfry itself, and a few public
+services.
+
+| Target | Default |
+|---|---|
+| Name every DNS and DoT probe looks up | belfry's own host name |
+| DNS servers, besides the link's own | `1.1.1.1`, `9.9.9.9` |
+| Encrypted-DNS (DoT) servers | `one.one.one.one`, `dns.quad9.net` (port 853) |
+| HTTP addresses that answer 204 | belfry's `/v1/204`, then `http://connectivitycheck.gstatic.com/generate_204` |
+| Time (NTP) servers | `pool.ntp.org`, and belfry's clock, always |
+
+A site that never changed its targets follows the defaults when a later
+belfry changes them; one that did keeps its own until an admin chooses
+*Use belfry's defaults*. Each list holds at most 8 entries. A DNS server
+is an address; a DoT server is a host name, because the name is what its
+certificate is checked against; an NTP server is either; a port is added
+only when it isn't the usual one. A name must have a dot in it, so that a
+site's search domain can't turn it into another. Every change is in the
+audit log as `site.update`, and reaches the site's sentinels as a
+`settings.update` the next time they ask for commands
+([05](05-sentinel-protocol.md)).
 
 ## Stances
 
@@ -224,5 +247,3 @@ On Linux (Windows: [13](13-windows-sentinels.md)):
   or a profile with a smaller board (with fewer radios)?
 - Which Pi 5 PoE+ HAT to recommend? Several third-party ones exist; the
   install page should name one that has been tried.
-- Which DoT server and HTTP endpoint by default, and should the defaults match
-  what the site's phones use?

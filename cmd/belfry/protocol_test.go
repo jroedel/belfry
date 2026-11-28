@@ -116,6 +116,10 @@ func TestASentinelEnrolsAndReports(t *testing.T) {
 		t.Error("the sentinel page put a network name's markup on the page")
 	}
 
+	if resp, _ := s.call("GET", wire.Path204, nil, false, "", nil); resp.StatusCode != http.StatusNoContent {
+		t.Errorf("GET %s = %d, want 204", wire.Path204, resp.StatusCode)
+	}
+
 	resp, body = s.call("GET", wire.PathTime, nil, false, "", nil)
 	var clock wire.TimeAnswer
 	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &clock) != nil || time.Since(clock.Time) > time.Minute {
