@@ -116,11 +116,16 @@ func TestAFixtureSentinelReportsToBelfry(t *testing.T) {
 			pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&n)
 			got[table] = n
 		}
-		if equal(got, want) {
+		// belfry commits the rows before its answer reaches the sentinel, and
+		// the sentinel empties its outbox only on that answer. Stopping the
+		// runner as soon as the rows show can cancel it in between, which
+		// leaves items it would only send again; so wait for both.
+		left, _, _ := box.Len(ctx)
+		if equal(got, want) && left == 0 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("after 15 s belfry has %v; want %v", got, want)
+			t.Fatalf("after 15 s belfry has %v (want %v) and %d items are still in the outbox", got, want, left)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -130,11 +135,7 @@ func TestAFixtureSentinelReportsToBelfry(t *testing.T) {
 		t.Errorf("the runner: %v", err)
 	}
 
-	// belfry has everything, so the outbox is empty, and belfry has seen the
-	// sentinel with its version.
-	if n, _, _ := box.Len(ctx); n != 0 {
-		t.Errorf("%d items still in the outbox", n)
-	}
+	// belfry has seen the sentinel with its version.
 	list, _ := sentinels.Sentinels(ctx, access, site.ID)
 	if len(list) != 1 || list[0].Version != "v0.0.0-test" || list[0].LastSeq != 9 {
 		t.Errorf("belfry's record of the sentinel = %+v", list)
