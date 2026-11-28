@@ -1,0 +1,36 @@
+/* The holding page. Plain on purpose: the console's look arrives with the
+   console (docs/09). */
+
+:root {
+  --ground: #f6f6f4;
+  --ink: #1d2128;
+  --muted: #59606b;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #15181d;
+    --ink: #e8e6e1;
+    --muted: #a3a8b0;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 17px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+main {
+  max-width: 34rem;
+  margin: 18vh auto 0;
+  padding: 0 16px;
+}
+
+h1 { font-size: 2rem; margin: 0 0 .5rem; letter-spacing: .02em; }
+.small { color: var(--muted); font-size: .9rem; }
+a { color: inherit; }

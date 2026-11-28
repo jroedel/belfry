@@ -1,0 +1,71 @@
+// Package page holds what this app puts in its response headers, and later in
+// a <head>.
+//
+// It sits one layer above foundation/ because a policy is a product decision
+// rather than plumbing: what may be cached, what a page is allowed to load.
+// foundation/web.SecureHeaders takes the policy as a value for that reason.
+package page
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/jroedel/belfry/foundation/web"
+)
+
+// hsts is sent on every response, so HTTPS does not depend on the .htaccess
+// staying correct.
+const hsts = "max-age=31536000; includeSubDomains"
+
+// Policy is the whole header policy for belfry as it stands: a holding page
+// and its stylesheet. (Copied from sum-app, without its mock-up and brand
+// pages.)
+//
+// No script is allowed, because no page has one. The console widens this when
+// it arrives, by a line here that names what it needs; docs/09 asks for
+// minimal JavaScript, and the live parts poll small HTML fragments.
+//
+// The deploy's public check (scripts/deploy-ci) looks for a
+// Content-Security-Policy on / to prove the page was answered by belfry and not
+// by Apache, and the route tests hold "default-src 'none'" first.
+func Policy() web.PolicyFor {
+	app := web.Policy{
+		ContentSecurityPolicy: csp(),
+		ReferrerPolicy:        "same-origin",
+		CacheControl:          "no-store",
+		FrameOptions:          "DENY",
+		StrictTransport:       hsts,
+	}
+
+	return func(*http.Request) web.Policy {
+		return app
+	}
+}
+
+// csp is the app's Content-Security-Policy with extra directives. One that
+// names a directive already present (style-src) replaces it rather than
+// adding a second, which a browser would ignore.
+func csp(extra ...string) string {
+	directives := []string{
+		"default-src 'none'",
+		"style-src 'self'",
+		"font-src 'self'",
+		"img-src 'self'",
+		"form-action 'none'",
+		"base-uri 'none'",
+		"frame-ancestors 'none'",
+	}
+
+	for _, e := range extra {
+		name, _, _ := strings.Cut(e, " ")
+		i := slices.IndexFunc(directives, func(d string) bool { return strings.HasPrefix(d, name+" ") })
+		if i >= 0 {
+			directives[i] = e
+		} else {
+			directives = append(directives, e)
+		}
+	}
+
+	return strings.Join(directives, "; ")
+}
