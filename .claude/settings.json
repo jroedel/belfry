@@ -1,8 +1,16 @@
 {
   "permissions": {
+    "allow": [
+      "Bash(make prod-logs)",
+      "Bash(make prod-logs LINES=*)"
+    ],
     "deny": [
       "Bash(make deploy*)",
-      "Bash(make prod-*)",
+      "Bash(make prod-install*)",
+      "Bash(make prod-ports*)",
+      "Bash(make prod-status*)",
+      "Bash(make prod-restart*)",
+      "Bash(make prod-probe*)",
       "Bash(make secrets-push*)",
       "Bash(make secrets-install*)",
       "Bash(make secrets-keygen*)",

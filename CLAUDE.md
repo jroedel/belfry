@@ -180,14 +180,20 @@ reconcile-checks (releases).
   workflow. Nobody tags or publishes a release by hand, agents least of
   all: `git tag`, pushing a tag, `gh release` and `gh workflow run` are not
   how anything reaches a sentinel.
-- **Agents never touch the production server.** No `ssh`, `scp` or `rsync`
-  to it. No running `scripts/deploy-ci`, `scripts/prod`, `scripts/secrets`
-  or `deploy/*.sh` by hand, and none of the `make deploy*`, `make prod-*`
-  or `make secrets-*` targets except `secrets-check`. Their tests run under
-  `make shell-test`, against a throwaway home, and touch no server. If a
-  task seems to need something from production, such as a log line or the
-  state of the database, say what you need and why, and let the person run
-  the target and paste the answer.
+- **Agents never touch the production server, except to read belfry's
+  log.** No `ssh`, `scp` or `rsync` to it. No running `scripts/deploy-ci`,
+  `scripts/prod`, `scripts/secrets` or `deploy/*.sh` by hand, and none of
+  the `make deploy*`, `make prod-*` or `make secrets-*` targets except
+  `secrets-check` and **`make prod-logs`** (with `LINES=<number>` for
+  more). The owner decided that one, so an agent can diagnose a failure
+  without waiting for a paste. It reads the end of `belfry.log` and
+  nothing else, and `LINES` is refused unless it is a number, since it
+  goes into the command the server runs. `scripts/agent-permissions-test.sh`
+  fails if any other server target is left open to agents. These
+  targets' tests run under `make shell-test`, against a throwaway home,
+  and touch no server. If a task seems to need anything else from
+  production, such as the state of the database, say what you need and
+  why, and let the person run the target and paste the answer.
 - **Agents never set GitHub secrets or variables, and never read
   `secrets.env`.** `DEPLOY_*` are GitHub secrets in the `production`
   environment; `APP_*` are GitHub variables. The release key's private half
