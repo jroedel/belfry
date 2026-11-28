@@ -1,0 +1,19 @@
+{{define "content"}}
+<h1>Make the first owner</h1>
+<p class="muted">This page works once. Type the bootstrap secret from belfry's
+configuration, and the address that will own this belfry. A code goes to that
+address; signing in with it makes you the first owner, and this page closes.</p>
+{{with .Data.Problem}}<p class="error">{{.}}</p>{{end}}
+<form class="stack" method="post" action="/bootstrap">
+  <label>Bootstrap secret
+    <input type="password" name="secret" autocomplete="off" required>
+  </label>
+  <label>Your email address
+    <input type="email" name="email" value="{{.Data.Email}}" autocomplete="email" required>
+  </label>
+  <label>Your name
+    <input name="name" value="{{.Data.Name}}" autocomplete="name">
+  </label>
+  <button>Send me a code</button>
+</form>
+{{end}}

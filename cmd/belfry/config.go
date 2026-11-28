@@ -50,11 +50,33 @@ type config struct {
 		MaxConns int32 `toml:"max_conns"`
 	} `toml:"db"`
 
+	// Mail is the authenticated SMTP relay sign-in codes go through
+	// (docs/03), the same one drop-in forms uses. Left out, mail is written to
+	// the log instead, which is allowed only when the public address is this
+	// machine.
+	Mail struct {
+		Host     string `toml:"host"`
+		Port     int    `toml:"port"`
+		User     string `toml:"user"`
+		Password string `toml:"password"`
+		From     string `toml:"from"`
+		FromName string `toml:"from_name"`
+	} `toml:"mail"`
+
+	// Bootstrap holds the one-time secret that makes the first owner
+	// (docs/03, "The first owner"). Empty turns the page off.
+	Bootstrap struct {
+		Secret string `toml:"secret"`
+	} `toml:"bootstrap"`
+
 	Log struct {
 		Level string `toml:"level"`
 		File  string `toml:"file"`
 	} `toml:"log"`
 }
+
+// devMail reports whether mail goes to the log rather than a relay.
+func (c config) devMail() bool { return c.Mail.Host == "" }
 
 // defaultMaxConns is the pool's size when [db] max_conns is unset.
 const defaultMaxConns = 4
@@ -149,6 +171,18 @@ func loadConfig(path string) (config, error) {
 		cfg.DB.MaxConns = defaultMaxConns
 	}
 
+	if cfg.Mail.Host == "" && !isLoopback(base.Hostname()) {
+		// A sign-in code written to a log on the server is a code nobody
+		// receives, and a log that holds codes.
+		return cfg, fmt.Errorf("%s needs [mail] host: without a relay, sign-in codes are only written to the log, which is allowed only when base_url is this machine", path)
+	}
+	if cfg.Mail.Host != "" && cfg.Mail.Port == 0 {
+		cfg.Mail.Port = 587
+	}
+	if cfg.Mail.FromName == "" {
+		cfg.Mail.FromName = "belfry"
+	}
+
 	if cfg.Server.ShutdownGrace.Duration == 0 {
 		cfg.Server.ShutdownGrace.Duration = 15 * time.Second
 	}
@@ -172,6 +206,8 @@ func (c config) summary(commit string) string {
 	fmt.Fprintf(&b, "log file       %s\n", orElse(c.Log.File, "(stderr)"))
 	fmt.Fprintf(&b, "shutdown grace %s\n", c.Server.ShutdownGrace.Duration)
 	fmt.Fprintf(&b, "database pool  %d connections\n", c.DB.MaxConns)
+	fmt.Fprintf(&b, "mail           %s\n", map[bool]string{true: "written to the log (this machine only)", false: "through the relay"}[c.devMail()])
+	fmt.Fprintf(&b, "bootstrap      %s\n", map[bool]string{true: "off", false: "a secret is set"}[c.Bootstrap.Secret == ""])
 	fmt.Fprintf(&b, "commit         %s\n", commit)
 
 	return b.String()

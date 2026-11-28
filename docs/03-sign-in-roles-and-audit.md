@@ -8,16 +8,43 @@ People sign in with their **email address**:
    minutes and good for one use. The page says the same thing whether or
    not the address has an account, so nobody can use it to learn who does.
 2. They type the code. Five wrong codes end that attempt. Repeated requests
-   for the same address, or from the same source, are slowed down.
+   for the same address, or from the same source, are slowed down:
+   - only the newest code works;
+   - an address is sent at most five codes an hour; after that the page reads
+     the same and nothing is sent (`signin.throttled` in the security log);
+   - a person may type ten wrong codes an hour across all their codes, after
+     which no code works for them until the hour passes;
+   - one source may post to the sign-in pages five times at once, then once
+     every thirty seconds.
 3. belfry starts a **session**: a 128-bit random secret in a cookie
-   (`Secure`, `HttpOnly`, `SameSite=Lax`), stored hashed, lasting 30 days and
-   renewed with use.
+   (`__Host-session`: `Secure`, `HttpOnly`, `SameSite=Lax`), stored hashed,
+   lasting 30 days and renewed with use. A session used more than an hour
+   after its last renewal is renewed for another 30 days, and its cookie's
+   expiry with it. Signing out deletes it.
 
-Mail goes through the hosting account's authenticated mail relay.
+Writes to the console from another site are refused (`Sec-Fetch-Site`, or
+`Origin` against the public address), which with `SameSite=Lax` is the
+console's defence against cross-site requests.
+
+Mail goes through the hosting account's authenticated mail relay, the one
+drop-in forms uses. On a developer's machine, with no relay configured, the
+message is written to belfry's log instead; belfry refuses that anywhere but
+this machine.
 
 **The first owner.** A fresh belfry has no people. Its configuration holds
 a one-time **bootstrap secret**; whoever opens the console with it and signs
 in with an email code becomes the first owner, and the secret stops working.
+In practice:
+
+1. `/bootstrap` asks for the secret, an email address and a name. It exists
+   only while a secret is configured and nobody has claimed it; otherwise it
+   is a 404.
+2. With the right secret, belfry creates the person and emails them a code.
+3. Signing in with that code claims the bootstrap: one row, inserted once,
+   with an `owner.bootstrap` audit entry. From then on `/bootstrap` is a 404.
+
+The claim waits for the code, so a mistyped address costs a second try,
+not a database edit.
 
 **Passkeys** come next (milestone 9). Once signed in with a code, a person can
 add one or more passkeys (WebAuthn) and from then on sign in with a touch.
@@ -25,6 +52,7 @@ The email code always remains as the way back in. The library is an open
 question below.
 
 **Backup codes**: ten single-use codes, shown once, for when mail is down.
+Not built yet; they follow the sign-in pull request.
 
 There are no passwords.
 
