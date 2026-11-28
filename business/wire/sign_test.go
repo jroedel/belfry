@@ -2,6 +2,7 @@ package wire_test
 
 import (
 	"crypto/ed25519"
+	"encoding/json/v2"
 	"errors"
 	"testing"
 	"time"
@@ -51,5 +52,18 @@ func TestParseAuthorizationRefusesMalformed(t *testing.T) {
 		if _, err := wire.ParseAuthorization(h); !errors.Is(err, wire.ErrBadSignature) {
 			t.Errorf("ParseAuthorization(%q) = %v; want ErrBadSignature", h, err)
 		}
+	}
+}
+
+func TestACommandOfAnUnknownKindStillDecodes(t *testing.T) {
+	var ans wire.CommandsAnswer
+	body := `{"commands": [{"id": "1", "kind": "stance.later", "body": {}}, {"id": "2", "kind": "settings.update", "body": {}}]}`
+	if err := json.Unmarshal([]byte(body), &ans); err != nil {
+		t.Fatalf("an answer with an unknown command kind didn't decode: %v", err)
+	}
+
+	unknown, known := ans.Commands[0].Kind, ans.Commands[1].Kind
+	if unknown.IsZero() || unknown.Equal(wire.CommandSettings) || unknown.String() != "stance.later" || !known.Equal(wire.CommandSettings) {
+		t.Errorf("decoded kinds = %q, %q", unknown, known)
 	}
 }

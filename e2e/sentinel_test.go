@@ -80,6 +80,18 @@ func TestAFixtureSentinelReportsToBelfry(t *testing.T) {
 		t.Fatalf("the saved identity = %+v, %v", again, err)
 	}
 
+	// The site's probe targets change after enrolment, so the sentinel
+	// hears of them as a settings.update once it runs.
+	own := sitebus.DefaultProbes("")
+	own.NTP = []string{"time.example.org"}
+	if err := sites.SetProbes(ctx, now, owner, access, site.ID, &own); err != nil {
+		t.Fatal(err)
+	}
+	newSettings, err := sentinels.Settings(ctx, site.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	src, err := fixture.Load(filepath.Join("..", "testdata", "fixtures", "a-hall.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -97,13 +109,15 @@ func TestAFixtureSentinelReportsToBelfry(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- (&sentinel.Runner{
-			Log:     log,
-			Client:  sentinel.NewClient(mustURL(t, srv.URL), id),
-			Outbox:  box,
-			Sources: []sentinel.Source{src},
-			Version: "v0.0.0-test",
-			ID:      id,
-			Every:   100 * time.Millisecond,
+			Log:           log,
+			Client:        sentinel.NewClient(mustURL(t, srv.URL), id),
+			Outbox:        box,
+			Sources:       []sentinel.Source{src},
+			Version:       "v0.0.0-test",
+			ID:            id,
+			Every:         100 * time.Millisecond,
+			Dir:           state,
+			CommandsEvery: 100 * time.Millisecond,
 		}).Run(runCtx)
 	}()
 
@@ -121,11 +135,17 @@ func TestAFixtureSentinelReportsToBelfry(t *testing.T) {
 		// runner as soon as the rows show can cancel it in between, which
 		// leaves items it would only send again; so wait for both.
 		left, _, _ := box.Len(ctx)
-		if equal(got, want) && left == 0 {
+		// The sentinel saves new settings before it acknowledges them, so
+		// belfry's record of the acknowledgement is the last to change.
+		saved, _ := sentinel.LoadIdentity(state)
+		var acked string
+		pool.QueryRow(ctx, "SELECT settings_version FROM sentinel").Scan(&acked)
+		if equal(got, want) && left == 0 && saved.Settings.Version == newSettings.Version && acked == newSettings.Version {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("after 15 s belfry has %v (want %v) and %d items are still in the outbox", got, want, left)
+			t.Fatalf("after 15 s belfry has %v (want %v), %d items are still in the outbox, and the sentinel has settings %q (want %q)",
+				got, want, left, saved.Settings.Version, newSettings.Version)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -137,7 +157,7 @@ func TestAFixtureSentinelReportsToBelfry(t *testing.T) {
 
 	// belfry has seen the sentinel with its version.
 	list, _ := sentinels.Sentinels(ctx, access, site.ID)
-	if len(list) != 1 || list[0].Version != "v0.0.0-test" || list[0].LastSeq != 9 {
+	if len(list) != 1 || list[0].Version != "v0.0.0-test" || list[0].LastSeq != 9 || list[0].SettingsVersion != newSettings.Version {
 		t.Errorf("belfry's record of the sentinel = %+v", list)
 	}
 }

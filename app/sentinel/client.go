@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -92,7 +94,13 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, gz,
 		body = buf.Bytes()
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, c.base.JoinPath(path).String(), bytes.NewReader(body))
+	// The query is kept apart from the path, which JoinPath would escape
+	// it into; the signature covers both, as the request line has them.
+	p, query, _ := strings.Cut(path, "?")
+	u := c.base.JoinPath(p)
+	u.RawQuery = query
+
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -147,6 +155,23 @@ func (c *Client) Batch(ctx context.Context, b wire.Batch) (wire.BatchAnswer, err
 	var ans wire.BatchAnswer
 	err = c.do(ctx, http.MethodPost, wire.PathBatch, body, true, true, &ans)
 	return ans, err
+}
+
+// Commands asks belfry what to do. wait is how many seconds belfry may hold
+// the request for a command to appear; 0 answers at once.
+func (c *Client) Commands(ctx context.Context, wait int) (wire.CommandsAnswer, error) {
+	var ans wire.CommandsAnswer
+	err := c.do(ctx, http.MethodGet, wire.PathCommands+"?wait="+strconv.Itoa(wait), nil, false, true, &ans)
+	return ans, err
+}
+
+// Ack sends the sentinel's answers to its commands.
+func (c *Client) Ack(ctx context.Context, acks []wire.Ack) error {
+	body, err := json.Marshal(wire.AckRequest{Acks: acks})
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, wire.PathAck, body, false, true, nil)
 }
 
 // SyncClock asks belfry the time, so a sentinel with a bad clock signs its

@@ -86,6 +86,10 @@ type Sentinel struct {
 	LastSeq       int64
 	LastSeenAt    time.Time // zero until its first batch
 	ClockOffsetMS int64
+
+	// SettingsVersion is the settings it last acknowledged, or was enrolled
+	// with.
+	SettingsVersion string
 }
 
 // Key is a sentinel's public keys.
@@ -141,6 +145,8 @@ type Storer interface {
 	// transaction ends, so two batches from one sentinel are stored one
 	// after the other.
 	LockSentinel(ctx context.Context, id uuid.UUID) (Sentinel, error)
+	// SetSettingsVersion records the settings a sentinel acknowledged.
+	SetSettingsVersion(ctx context.Context, id uuid.UUID, version string) error
 	// Seen records a batch's arrival and the highest sequence stored.
 	Seen(ctx context.Context, s Sentinel) error
 	// InsertItem stores one item inside the caller's transaction, or
@@ -170,6 +176,7 @@ type Business struct {
 	audit  *auditbus.Business
 	inTx   InTx
 	probes ProbeSource
+	wake   waker
 }
 
 // New is a Business.
@@ -263,6 +270,8 @@ func (b *Business) Enrol(ctx context.Context, now time.Time, req wire.EnrolReque
 		Hostname:   clip(req.Hostname, 255),
 	}
 
+	var settings wire.Settings
+
 	err := b.inTx(ctx, func(tx pgdb.DB) error {
 		store := b.storer.WithTx(tx)
 
@@ -271,6 +280,14 @@ func (b *Business) Enrol(ctx context.Context, now time.Time, req wire.EnrolReque
 			return err
 		}
 		s.SiteID, s.Name, s.Profile = code.SiteID, code.Name, code.Profile
+
+		// The settings go in the answer, so the sentinel is recorded as
+		// having them. Failing to read them fails the enrolment, and the
+		// code with it is still unused.
+		if settings, err = b.Settings(ctx, s.SiteID); err != nil {
+			return err
+		}
+		s.SettingsVersion = settings.Version
 
 		if err := store.InsertSentinel(ctx, s); err != nil {
 			return err
@@ -302,16 +319,6 @@ func (b *Business) Enrol(ctx context.Context, now time.Time, req wire.EnrolReque
 	})
 	if err != nil {
 		return Sentinel{}, wire.EnrolAnswer{}, fmt.Errorf("enrolling: %w", err)
-	}
-
-	// The settings are read after the commit. Were that to fail, the
-	// sentinel is enrolled all the same and gets its settings as a
-	// settings.update the first time it asks for commands; an answer
-	// without them would leave it holding a code that no longer works.
-	settings, err := b.Settings(ctx, s.SiteID)
-	if err != nil {
-		b.log.Error("reading a new sentinel's settings", "sentinel", s.ID.String(), "err", err)
-		settings = wire.Settings{BatchSeconds: batchSeconds}
 	}
 
 	return s, wire.EnrolAnswer{

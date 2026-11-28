@@ -70,6 +70,8 @@ func Routes(mux *http.ServeMux, cfg Config) {
 	mux.HandleFunc("GET "+wire.PathTime, a.time)
 	mux.HandleFunc("GET "+wire.Path204, noContent)
 	mux.HandleFunc("POST "+wire.PathBatch, a.batch)
+	mux.HandleFunc("GET "+wire.PathCommands, a.commands)
+	mux.HandleFunc("POST "+wire.PathAck, a.ack)
 }
 
 // answer writes v as JSON.
@@ -159,15 +161,8 @@ func (a app) batch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s, err := a.Sentinels.Authenticate(r.Context(), now, r.Header.Get("Authorization"), r.Method, r.URL.RequestURI(), raw)
-	switch {
-	case errors.Is(err, sentinelbus.ErrUnauthorized):
-		a.Log.Warn("a sentinel request was refused", "id", web.RequestIDFrom(r.Context()), "source", web.ClientIP(r, true), "why", err)
-		w.Header().Set("WWW-Authenticate", wire.AuthScheme)
-		problem(w, http.StatusUnauthorized, "belfry doesn't know this sentinel, or its signature or clock is wrong. Check the time, or enrol it again.")
-		return
-	case err != nil:
-		a.fail(w, r, "checking a sentinel", err)
+	s, ok := a.authenticate(w, r, now, raw)
+	if !ok {
 		return
 	}
 
@@ -201,6 +196,23 @@ func (a app) batch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	answer(w, http.StatusOK, wire.BatchAnswer{Stored: res.Stored, Time: now.UTC()})
+}
+
+// authenticate checks the request's signature over raw, the body as it
+// arrived, and reports false, having answered, when it isn't good.
+func (a app) authenticate(w http.ResponseWriter, r *http.Request, now time.Time, raw []byte) (sentinelbus.Sentinel, bool) {
+	s, err := a.Sentinels.Authenticate(r.Context(), now, r.Header.Get("Authorization"), r.Method, r.URL.RequestURI(), raw)
+	switch {
+	case errors.Is(err, sentinelbus.ErrUnauthorized):
+		a.Log.Warn("a sentinel request was refused", "id", web.RequestIDFrom(r.Context()), "source", web.ClientIP(r, true), "why", err)
+		w.Header().Set("WWW-Authenticate", wire.AuthScheme)
+		problem(w, http.StatusUnauthorized, "belfry doesn't know this sentinel, or its signature or clock is wrong. Check the time, or enrol it again.")
+		return s, false
+	case err != nil:
+		a.fail(w, r, "checking a sentinel", err)
+		return s, false
+	}
+	return s, true
 }
 
 // decode undoes the body's Content-Encoding: none, or gzip.

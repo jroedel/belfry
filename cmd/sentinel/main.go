@@ -186,6 +186,7 @@ func runSentinel(args []string, stderr io.Writer) error {
 		Sources: []sentinel.Source{src},
 		Version: version,
 		ID:      id,
+		Dir:     *state,
 		Every:   *every,
 	}
 	return r.Run(ctx)

@@ -275,6 +275,38 @@ The sentinel acknowledges each command (`POST /v1/sentinel/ack`) with
 *accepted*, *refused* (with why: no such radio, a stance already running,
 not supported by this hardware), or *done*.
 
+**The calls.** Both are signed like a batch; the commands request is signed
+over its path with the query and an empty body.
+
+```
+GET /v1/sentinel/commands?wait=0
+→ 200 {"commands": [{"id": "settings-3f9a1c0e5b7d2a64", "kind": "settings.update",
+                     "body": {"batch_seconds": 60, "version": "3f9a1c0e5b7d2a64", "probes": {…}}}]}
+
+POST /v1/sentinel/ack
+{"acks": [{"id": "settings-3f9a1c0e5b7d2a64", "outcome": "done"}]}
+→ 204
+```
+
+- `wait` is at most 50 seconds; more is treated as 50. `wait=0` answers at
+  once, and is what a sentinel on the fallback path sends once a minute.
+  belfry answers a held request as soon as a command appears, such as the
+  moment an admin saves the site's probe targets.
+- A command is sent again on every request until it is acknowledged, so a
+  sentinel may see one twice and treats the second like the first. One ack
+  carries at most 100 answers.
+- **`settings.update`** carries the site's settings whole. belfry sends it
+  whenever the version the sentinel last acknowledged differs from the
+  site's, so a sentinel that was off when the settings changed gets them
+  when it is back, and one enrolled before a change gets it at once. The
+  sentinel saves them with its identity before it answers *done*, so a
+  restart keeps them; if it can't save them it doesn't answer, and gets
+  them again. A *refused* settings.update is recorded as answered, so the
+  same settings aren't sent every minute to a sentinel that can't use them;
+  changed settings go out again. belfry logs the refusal.
+- A command of a kind the sentinel doesn't know is refused, with its
+  version in the reason, and the others in the same answer are still done.
+
 ## Credentials for networks to join
 
 A connect or join loop needs the password of the network it joins. Claude
