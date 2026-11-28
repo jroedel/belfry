@@ -1,0 +1,33 @@
+{{define "content"}}
+<h1>Sites</h1>
+{{with .Data.Sites}}
+<table>
+  <thead><tr><th>Site</th><th>Time zone</th></tr></thead>
+  <tbody>
+  {{range .}}<tr><td><a href="/sites/{{.ID}}">{{.Name}}</a></td><td>{{.TimeZone}}</td></tr>{{end}}
+  </tbody>
+</table>
+{{else}}
+{{if $.Data.Owner}}
+<p class="muted">There are no sites yet. Add the first one below.</p>
+{{else}}
+<p class="muted">You don't have a role at any site yet. An admin of a site can invite you.</p>
+{{end}}
+{{end}}
+
+{{if .Data.Owner}}
+<h2>Add a site</h2>
+<form class="stack" method="post" action="/sites">
+  <label>Name
+    <input name="name" maxlength="80" required>
+  </label>
+  <label>Time zone
+    <input name="time_zone" placeholder="UTC" list="zones">
+  </label>
+  <datalist id="zones"><option value="UTC"><option value="Europe/Berlin"><option value="America/Chicago"><option value="America/New_York"><option value="America/Los_Angeles"></datalist>
+  <button>Add the site</button>
+</form>
+{{end}}
+
+<p><a href="/audit">Audit log</a></p>
+{{end}}

@@ -64,16 +64,29 @@ There are no passwords.
 | **Site admin** | one site | everything at that site: enrol and retire sentinels; switch stances directly; open SSH sessions; approve or decline proposals; review and approve the declared state; set alert rules and recipients; invite people to the site as admins or viewers; read everything |
 | **Viewer** | one site | read everything at that site; receive its alerts; nothing else |
 
-- A person can hold different roles at different sites.
+- **Owner is a role of its own**, held across the whole deployment rather
+  than at one site. The first owner is made by the bootstrap; nothing else
+  makes an owner yet.
+- A person can hold different roles at different sites, and holds at most
+  one role at each.
 - A site admin has **all the access** the owner has at that site. Sharing a
   site does not mean less trust, only more people, which is why the audit log
   matters.
 - A person's access is given and taken away by an owner or a site admin of
   that site, and both are audited.
 - **Inviting** someone: an admin types their email address and a role. belfry
-  sends an email with a link (single use, 7 days). Following it and signing
-  in with a code creates the person, if new, and the membership. An
-  invitation can be withdrawn until it is used.
+  sends an email with a link (single use, 7 days). The person is created
+  then, if new, so that they can be sent a sign-in code; with no role they
+  see nothing. Following the link offers a code to the invited address, and
+  accepting, signed in as that address, creates the membership. If they
+  already hold a role at the site, the invitation's replaces it. An
+  invitation can be withdrawn until it is used. A link that is used,
+  withdrawn or expired says only that, whichever it was.
+- **The last admin.** A site keeps at least one admin: a site admin can't
+  demote or remove the site's last admin, themselves included. An owner
+  can, since an owner can always act at the site.
+- Archiving a site (owners) takes it off every list and frees its name. Its
+  memberships and audit entries stay.
 - **A person's Tailscale login**, needed only to receive SSH sessions
   ([10](10-remote-access.md)), is set by the person on their own page and
   confirmed when they first connect to belfry's console over the tailnet,
@@ -148,10 +161,8 @@ whatever it names.
 
 - Which WebAuthn library: `github.com/go-webauthn/webauthn` is the usual
   choice; check that its dependencies are few.
-- Should an owner be a separate role, or a flag on a person? The table
-  assumes a role.
-- Does a site need a "last admin" rule, so a site can't lose its last admin
-  except by an owner?
+- How is a second owner made: by an owner on the console, or only by the
+  operator? Until it is decided, the bootstrap makes the only owner.
 - Should viewers' alert subscriptions be per person (opt in) or per site (all
   viewers get them)? [07](07-events-and-alerts.md) assumes per person, with
   admins subscribed by default.

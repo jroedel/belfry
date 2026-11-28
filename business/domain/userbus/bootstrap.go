@@ -55,6 +55,12 @@ func (b *Business) ClaimBootstrap(ctx context.Context, now time.Time, configured
 			return err
 		}
 
+		if b.onClaim != nil {
+			if err := b.onClaim(ctx, tx, now, p); err != nil {
+				return err
+			}
+		}
+
 		return b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
 			Actor:      auditbus.Actor{Kind: auditbus.ActorPerson, ID: p.ID.String(), Label: p.Label()},
 			Verb:       auditbus.OwnerBootstrap,
@@ -68,6 +74,15 @@ func (b *Business) ClaimBootstrap(ctx context.Context, now time.Time, configured
 	}
 
 	return claimed, nil
+}
+
+// OnBootstrapClaim sets fn to run inside the claim's transaction, after the
+// claim and before its audit entry. sitebus uses it to make the claimant an
+// owner: roles are sitebus's, and userbus can't import it, so the claim and
+// the role it grants still commit together or not at all. Call it once,
+// before serving.
+func (b *Business) OnBootstrapClaim(fn func(ctx context.Context, tx pgdb.DB, now time.Time, p Person) error) {
+	b.onClaim = fn
 }
 
 // BootstrapOpen reports whether the bootstrap page should be offered: a

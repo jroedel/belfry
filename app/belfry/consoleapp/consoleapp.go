@@ -1,0 +1,548 @@
+// Package consoleapp is the console's pages for sites, the people at them,
+// invitations and the audit log (docs/09, "The screens"). It took over / from
+// the start page the sign-in pull request served.
+//
+// Every page is for a signed-in person, and every rule about who may do what
+// is sitebus's: a handler reads the person's Access, hands the change to the
+// bus, and turns the error it gets back into a page in one place, answer.
+// Viewers get the same pages as admins without the forms; the forms being
+// absent is a convenience, and the bus refusing is the rule.
+package consoleapp
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"uuid"
+
+	"github.com/jroedel/belfry/app/sdk/mid"
+	"github.com/jroedel/belfry/app/sdk/page"
+	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/sitebus"
+	"github.com/jroedel/belfry/business/domain/userbus"
+	"github.com/jroedel/belfry/foundation/mail"
+	"github.com/jroedel/belfry/foundation/web"
+)
+
+//go:embed templates
+var templates embed.FS
+
+// Config is what the console needs.
+type Config struct {
+	Log   *slog.Logger
+	Sites *sitebus.Business
+	Audit *auditbus.Business
+	Mail  mail.Sender
+	Pages *page.Renderer
+
+	// BaseURL is the address people reach belfry at, for invitation links.
+	BaseURL string
+
+	// Now is the clock; time.Now outside tests.
+	Now func() time.Time
+}
+
+type app struct{ Config }
+
+// Routes adds the console's pages to mux.
+func Routes(mux *http.ServeMux, cfg Config) error {
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+
+	for name, file := range map[string]string{
+		"sites":      "templates/sites.html",
+		"site":       "templates/site.html",
+		"audit":      "templates/audit.html",
+		"invitation": "templates/invitation.html",
+		"problem":    "templates/problem.html",
+	} {
+		if err := cfg.Pages.Add(name, templates, file); err != nil {
+			return err
+		}
+	}
+
+	a := app{cfg}
+
+	// "GET /{$}" matches / and nothing below it, so a mistyped address is
+	// the mux's 404 rather than this page under another name.
+	mux.Handle("GET /{$}", a.signedIn(a.sites))
+	mux.Handle("POST /sites", a.signedIn(a.createSite))
+	mux.Handle("GET /sites/{site}", a.signedIn(a.site))
+	mux.Handle("POST /sites/{site}/archive", a.signedIn(a.archiveSite))
+	mux.Handle("POST /sites/{site}/invitations", a.signedIn(a.invite))
+	mux.Handle("POST /sites/{site}/invitations/{inv}/withdraw", a.signedIn(a.withdraw))
+	mux.Handle("POST /sites/{site}/members/{person}/role", a.signedIn(a.changeRole))
+	mux.Handle("POST /sites/{site}/members/{person}/remove", a.signedIn(a.removeMember))
+	mux.Handle("GET /audit", a.signedIn(a.audit))
+
+	// The invitation page is open to anyone holding the link: it shows
+	// whom the invitation is for and offers a code to that address.
+	// Accepting it needs that person signed in.
+	mux.HandleFunc("GET /invite", a.invitation)
+	mux.Handle("POST /invite", a.signedIn(a.acceptInvitation))
+
+	return nil
+}
+
+// request is a signed-in request: the person and what they may do.
+type request struct {
+	*http.Request
+	person userbus.Person
+	access sitebus.Access
+}
+
+func (r request) ctx() context.Context { return r.Context() }
+
+// signedIn requires a session, reads the person's access once, and hands
+// both to h.
+func (a app) signedIn(h func(http.ResponseWriter, request)) http.Handler {
+	return mid.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, _ := mid.PersonFrom(r.Context())
+
+		access, err := a.Sites.Access(r.Context(), p.ID)
+		if err != nil {
+			a.fail(w, r, "reading access", err)
+			return
+		}
+
+		h(w, request{Request: r, person: p, access: access})
+	}))
+}
+
+func (a app) render(w http.ResponseWriter, r request, status int, name, title string, data any) {
+	a.Pages.Render(w, r.Request, status, name, page.View{Title: title, Person: &r.person, Data: data})
+}
+
+// answer turns a bus error into a page: the one place the console maps
+// sitebus's errors to statuses. ok is false when it wrote one.
+func (a app) answer(w http.ResponseWriter, r request, doing string, err error) bool {
+	status, msg := http.StatusInternalServerError, ""
+
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, sitebus.ErrNotFound):
+		status, msg = http.StatusNotFound, "There is nothing here, or you don't have access to it."
+	case errors.Is(err, sitebus.ErrForbidden):
+		status, msg = http.StatusForbidden, "Your role at this site doesn't allow that. Ask one of its admins."
+	case errors.Is(err, sitebus.ErrLastAdmin):
+		status, msg = http.StatusConflict, "A site keeps at least one admin. Make someone else an admin first, or ask an owner."
+	case errors.Is(err, sitebus.ErrNameTaken):
+		status, msg = http.StatusConflict, "A site already has that name. Choose another."
+	case errors.Is(err, sitebus.ErrWrongPerson):
+		status, msg = http.StatusForbidden, "This invitation was sent to another address. Sign out, then sign in with the address it was sent to."
+	case errors.Is(err, sitebus.ErrInvalid):
+		status, msg = http.StatusUnprocessableEntity, invalidMessage(err)
+	default:
+		a.fail(w, r.Request, doing, err)
+		return false
+	}
+
+	a.render(w, r, status, "problem", "Not done", problemView{Message: msg, Back: r.Referer()})
+	return false
+}
+
+// invalidMessage is the person-facing half of an ErrInvalid: the bus wraps it
+// as "invalid: <what to do>".
+func invalidMessage(err error) string {
+	if _, rest, found := strings.Cut(err.Error(), sitebus.ErrInvalid.Error()+": "); found {
+		return rest
+	}
+	return "Something in the form isn't right. Check it and try again."
+}
+
+type problemView struct {
+	Message string
+	Back    string
+}
+
+func (a app) fail(w http.ResponseWriter, r *http.Request, doing string, err error) {
+	a.Log.Error(doing, "id", web.RequestIDFrom(r.Context()), "err", err)
+	http.Error(w, "Something went wrong on our end. Try again in a minute.", http.StatusInternalServerError)
+}
+
+// pathID reads a UUID from the path. A malformed one is the same 404 as a
+// missing one.
+func (a app) pathID(w http.ResponseWriter, r request, name string) (uuid.UUID, bool) {
+	id, err := uuid.Parse(r.PathValue(name))
+	if err != nil {
+		a.answer(w, r, "", sitebus.ErrNotFound)
+		return uuid.UUID{}, false
+	}
+	return id, true
+}
+
+func see(w http.ResponseWriter, r request, to string) {
+	http.Redirect(w, r.Request, to, http.StatusSeeOther)
+}
+
+// Sites ---------------------------------------------------------------
+
+type sitesView struct {
+	Sites    []sitebus.Site
+	Owner    bool
+	Name, TZ string
+}
+
+func (a app) sites(w http.ResponseWriter, r request) {
+	sites, err := a.Sites.Sites(r.ctx(), r.access)
+	if !a.answer(w, r, "listing sites", err) {
+		return
+	}
+
+	a.render(w, r, http.StatusOK, "sites", "Sites", sitesView{Sites: sites, Owner: r.access.Owner})
+}
+
+func (a app) createSite(w http.ResponseWriter, r request) {
+	s, err := a.Sites.CreateSite(r.ctx(), a.Now(), r.person, r.access, sitebus.NewSite{
+		Name:     r.PostFormValue("name"),
+		TimeZone: r.PostFormValue("time_zone"),
+	})
+	if !a.answer(w, r, "creating a site", err) {
+		return
+	}
+
+	see(w, r, "/sites/"+s.ID.String())
+}
+
+type siteView struct {
+	Site        sitebus.Site
+	People      sitebus.People
+	Invitations []invitationRow
+	Admin       bool
+	Owner       bool
+	Roles       []sitebus.Role
+	Me          uuid.UUID
+}
+
+type invitationRow struct {
+	sitebus.Invitation
+	State string
+}
+
+func (a app) site(w http.ResponseWriter, r request) {
+	id, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+
+	s, err := a.Sites.Site(r.ctx(), r.access, id)
+	if !a.answer(w, r, "reading a site", err) {
+		return
+	}
+
+	people, err := a.Sites.People(r.ctx(), r.access, id)
+	if !a.answer(w, r, "listing people", err) {
+		return
+	}
+
+	invs, err := a.Sites.Invitations(r.ctx(), r.access, id)
+	if !a.answer(w, r, "listing invitations", err) {
+		return
+	}
+
+	now := a.Now()
+	rows := make([]invitationRow, 0, len(invs))
+	for _, inv := range invs {
+		rows = append(rows, invitationRow{Invitation: inv, State: invitationState(inv, now)})
+	}
+
+	a.render(w, r, http.StatusOK, "site", s.Name, siteView{
+		Site:        s,
+		People:      people,
+		Invitations: rows,
+		Admin:       r.access.CanAdmin(id),
+		Owner:       r.access.Owner,
+		Roles:       []sitebus.Role{sitebus.RoleAdmin, sitebus.RoleViewer},
+		Me:          r.person.ID,
+	})
+}
+
+func invitationState(inv sitebus.Invitation, now time.Time) string {
+	switch {
+	case !inv.UsedAt.IsZero():
+		return "accepted"
+	case !inv.WithdrawnAt.IsZero():
+		return "withdrawn"
+	case !now.Before(inv.ExpiresAt):
+		return "expired"
+	}
+	return "open"
+}
+
+func (a app) archiveSite(w http.ResponseWriter, r request) {
+	id, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+
+	if !a.answer(w, r, "archiving a site", a.Sites.ArchiveSite(r.ctx(), a.Now(), r.person, r.access, id)) {
+		return
+	}
+
+	see(w, r, "/")
+}
+
+// People and invitations -------------------------------------------------
+
+func (a app) invite(w http.ResponseWriter, r request) {
+	id, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+
+	role, err := sitebus.ParseRole(r.PostFormValue("role"))
+	if err != nil {
+		a.answer(w, r, "", fmt.Errorf("%w: choose admin or viewer", sitebus.ErrInvalid))
+		return
+	}
+
+	inv, token, err := a.Sites.Invite(r.ctx(), a.Now(), r.person, r.access, id, r.PostFormValue("email"), role)
+	if !a.answer(w, r, "inviting", err) {
+		return
+	}
+
+	s, err := a.Sites.Site(r.ctx(), r.access, id)
+	if !a.answer(w, r, "reading a site", err) {
+		return
+	}
+
+	a.sendInvitation(r, inv, s, token)
+	see(w, r, "/sites/"+id.String())
+}
+
+// sendInvitation mails the link. A failure is logged and not shown: the
+// invitation stands, the page lists it, and an admin can withdraw it and
+// send another.
+func (a app) sendInvitation(r request, inv sitebus.Invitation, s sitebus.Site, token string) {
+	link := a.BaseURL + "/invite?" + url.Values{"token": {token}}.Encode()
+
+	what := "view"
+	if inv.Role == sitebus.RoleAdmin {
+		what = "administer"
+	}
+
+	text := r.person.Label() + " invited you to " + what + " the site " + s.Name + " in belfry.\r\n\r\n" +
+		"To accept, follow this link within 7 days and sign in as " + inv.Email + ":\r\n\r\n" +
+		link + "\r\n\r\n" +
+		"The link works once. If you weren't expecting this, ignore this message and nothing will change.\r\n"
+
+	err := a.Mail.Send(r.ctx(), mail.Message{
+		To:      inv.Email,
+		Subject: "You're invited to " + s.Name + " in belfry",
+		Text:    text,
+	})
+	if err != nil {
+		a.Log.Error("an invitation could not be sent",
+			"id", web.RequestIDFrom(r.ctx()), "invitation", inv.ID.String(), "err", err)
+	}
+}
+
+func (a app) withdraw(w http.ResponseWriter, r request) {
+	siteID, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+	invID, ok := a.pathID(w, r, "inv")
+	if !ok {
+		return
+	}
+
+	if !a.answer(w, r, "withdrawing an invitation", a.Sites.WithdrawInvitation(r.ctx(), a.Now(), r.person, r.access, siteID, invID)) {
+		return
+	}
+
+	see(w, r, "/sites/"+siteID.String())
+}
+
+func (a app) changeRole(w http.ResponseWriter, r request) {
+	siteID, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+	personID, ok := a.pathID(w, r, "person")
+	if !ok {
+		return
+	}
+
+	role, err := sitebus.ParseRole(r.PostFormValue("role"))
+	if err != nil {
+		a.answer(w, r, "", fmt.Errorf("%w: choose admin or viewer", sitebus.ErrInvalid))
+		return
+	}
+
+	if !a.answer(w, r, "changing a role", a.Sites.ChangeRole(r.ctx(), a.Now(), r.person, r.access, siteID, personID, role)) {
+		return
+	}
+
+	see(w, r, "/sites/"+siteID.String())
+}
+
+func (a app) removeMember(w http.ResponseWriter, r request) {
+	siteID, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+	personID, ok := a.pathID(w, r, "person")
+	if !ok {
+		return
+	}
+
+	if !a.answer(w, r, "removing a member", a.Sites.Revoke(r.ctx(), a.Now(), r.person, r.access, siteID, personID)) {
+		return
+	}
+
+	// Someone who removed themselves can no longer see the site.
+	to := "/sites/" + siteID.String()
+	if personID == r.person.ID {
+		to = "/"
+	}
+	see(w, r, to)
+}
+
+// The invitation link ------------------------------------------------------
+
+type invitationView struct {
+	Token    string
+	Email    string
+	Role     sitebus.Role
+	SiteName string
+	SignedIn bool
+	Mismatch bool
+	Next     string
+}
+
+func (a app) invitation(w http.ResponseWriter, r *http.Request) {
+	token := r.URL.Query().Get("token")
+
+	inv, s, err := a.Sites.Invitation(r.Context(), a.Now(), token)
+	switch {
+	case errors.Is(err, sitebus.ErrNotFound):
+		a.Pages.Render(w, r, http.StatusNotFound, "problem", page.View{Title: "Invitation", Data: problemView{
+			Message: "This invitation link has been used, withdrawn or has expired. Ask the admin who sent it for a new one.",
+		}})
+		return
+	case err != nil:
+		a.fail(w, r, "reading an invitation", err)
+		return
+	}
+
+	v := page.View{Title: "Invitation", Data: invitationView{
+		Token:    token,
+		Email:    inv.Email,
+		Role:     inv.Role,
+		SiteName: s.Name,
+		Next:     "/invite?" + url.Values{"token": {token}}.Encode(),
+	}}
+
+	if p, ok := mid.PersonFrom(r.Context()); ok {
+		data := v.Data.(invitationView)
+		data.SignedIn, data.Mismatch = true, !strings.EqualFold(p.Email, inv.Email)
+		v.Data, v.Person = data, &p
+	}
+
+	a.Pages.Render(w, r, http.StatusOK, "invitation", v)
+}
+
+func (a app) acceptInvitation(w http.ResponseWriter, r request) {
+	s, err := a.Sites.AcceptInvitation(r.ctx(), a.Now(), r.person, r.PostFormValue("token"))
+	if !a.answer(w, r, "accepting an invitation", err) {
+		return
+	}
+
+	see(w, r, "/sites/"+s.ID.String())
+}
+
+// The audit log ----------------------------------------------------------
+
+type auditView struct {
+	Entries  []auditRow
+	Sites    []sitebus.Site
+	Verbs    []auditbus.Verb
+	SiteID   string
+	Verb     string
+	NextPage string
+}
+
+type auditRow struct {
+	auditbus.Entry
+	SiteName string
+}
+
+// audit lists the entries the person may see: every site's for an owner,
+// otherwise only those of the sites they hold a role at (docs/03).
+func (a app) audit(w http.ResponseWriter, r request) {
+	q := r.URL.Query()
+	f := auditbus.Filter{Sites: r.access.Sites(), Limit: auditbus.DefaultLimit}
+
+	if raw := q.Get("site"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil || !r.access.CanView(id) {
+			a.answer(w, r, "", sitebus.ErrNotFound)
+			return
+		}
+		f.SiteID = id
+	}
+	if raw := q.Get("verb"); raw != "" {
+		v, err := auditbus.ParseVerb(raw)
+		if err != nil {
+			a.answer(w, r, "", fmt.Errorf("%w: that is not one of the audit log's verbs", sitebus.ErrInvalid))
+			return
+		}
+		f.Verb = v
+	}
+	if raw := q.Get("before"); raw != "" {
+		t, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			a.answer(w, r, "", fmt.Errorf("%w: that page of the audit log doesn't exist", sitebus.ErrInvalid))
+			return
+		}
+		f.Before = t
+	}
+
+	// A person with no role anywhere sees nothing, rather than everything:
+	// an empty Sites would narrow nothing.
+	var entries []auditbus.Entry
+	if f.Sites == nil || len(f.Sites) > 0 {
+		var err error
+		if entries, err = a.Audit.List(r.ctx(), f); err != nil {
+			a.fail(w, r.Request, "listing the audit log", err)
+			return
+		}
+	}
+
+	sites, err := a.Sites.Sites(r.ctx(), r.access)
+	if !a.answer(w, r, "listing sites", err) {
+		return
+	}
+	names := make(map[uuid.UUID]string, len(sites))
+	for _, s := range sites {
+		names[s.ID] = s.Name
+	}
+
+	rows := make([]auditRow, 0, len(entries))
+	for _, e := range entries {
+		rows = append(rows, auditRow{Entry: e, SiteName: names[e.SiteID]})
+	}
+
+	v := auditView{Entries: rows, Sites: sites, Verbs: auditbus.Verbs(), SiteID: q.Get("site"), Verb: q.Get("verb")}
+	if len(entries) == f.Limit {
+		next := url.Values{"before": {entries[len(entries)-1].At.Format(time.RFC3339Nano)}}
+		if v.SiteID != "" {
+			next.Set("site", v.SiteID)
+		}
+		if v.Verb != "" {
+			next.Set("verb", v.Verb)
+		}
+		v.NextPage = "/audit?" + next.Encode()
+	}
+
+	a.render(w, r, http.StatusOK, "audit", "Audit log", v)
+}

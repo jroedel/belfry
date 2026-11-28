@@ -1,0 +1,5 @@
+{{define "content"}}
+<h1>Not done</h1>
+<p class="error">{{.Data.Message}}</p>
+{{with .Data.Back}}<p><a href="{{.}}">Go back</a></p>{{else}}<p><a href="/">Sites</a></p>{{end}}
+{{end}}

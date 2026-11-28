@@ -1,0 +1,19 @@
+{{define "content"}}
+<h1>You're invited to {{.Data.SiteName}}</h1>
+<p>This invitation makes {{.Data.Email}} {{if eq (print .Data.Role) "admin"}}an admin{{else}}a viewer{{end}} of {{.Data.SiteName}} in belfry.</p>
+{{if not .Data.SignedIn}}
+<p class="muted">Sign in as {{.Data.Email}} to accept. belfry emails you a six-digit code.</p>
+<form class="stack" method="post" action="/signin">
+  <input type="hidden" name="email" value="{{.Data.Email}}">
+  <input type="hidden" name="next" value="{{.Data.Next}}">
+  <button>Send a code to {{.Data.Email}}</button>
+</form>
+{{else if .Data.Mismatch}}
+<p class="error">You are signed in with another address. Sign out, then follow this link again and sign in as {{.Data.Email}}.</p>
+{{else}}
+<form method="post" action="/invite">
+  <input type="hidden" name="token" value="{{.Data.Token}}">
+  <button>Accept</button>
+</form>
+{{end}}
+{{end}}

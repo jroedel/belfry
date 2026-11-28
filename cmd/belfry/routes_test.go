@@ -15,9 +15,11 @@ import (
 
 	"github.com/jroedel/belfry/app/sdk/mid"
 	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
 	"github.com/jroedel/belfry/business/stores/pg/auditdb"
 	"github.com/jroedel/belfry/business/stores/pg/dbtest"
+	"github.com/jroedel/belfry/business/stores/pg/sitedb"
 	"github.com/jroedel/belfry/business/stores/pg/userdb"
 	"github.com/jroedel/belfry/foundation/mail"
 	"github.com/jroedel/belfry/foundation/pgdb"
@@ -45,13 +47,14 @@ func newServer(t *testing.T, ready func(context.Context) error) server {
 	log := slog.New(slog.DiscardHandler)
 	audit := auditbus.New(auditdb.New(pool))
 	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
+	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool))
 	rec := &mail.Recorder{}
 
 	if ready == nil {
 		ready = func(context.Context) error { return nil }
 	}
 
-	h, err := routes(deps{log: log, ready: ready, users: users, mail: rec, baseURL: testBase, bootstrap: testBootstrap})
+	h, err := routes(deps{log: log, ready: ready, users: users, sites: sites, audit: audit, mail: rec, baseURL: testBase, bootstrap: testBootstrap})
 	if err != nil {
 		t.Fatal(err)
 	}

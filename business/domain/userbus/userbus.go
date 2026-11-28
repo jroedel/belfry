@@ -155,6 +155,10 @@ type Business struct {
 	storer Storer
 	audit  *auditbus.Business
 	inTx   InTx
+
+	// onClaim runs inside the bootstrap claim's transaction; see
+	// OnBootstrapClaim.
+	onClaim func(ctx context.Context, tx pgdb.DB, now time.Time, p Person) error
 }
 
 // New is a Business.
