@@ -65,6 +65,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 		"invitation": "templates/invitation.html",
 		"problem":    "templates/problem.html",
 		"enrolment":  "templates/enrolment.html",
+		"sentinel":   "templates/sentinel.html",
 	} {
 		if err := cfg.Pages.Add(name, templates, file); err != nil {
 			return err
@@ -84,6 +85,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("POST /sites/{site}/members/{person}/role", a.signedIn(a.changeRole))
 	mux.Handle("POST /sites/{site}/members/{person}/remove", a.signedIn(a.removeMember))
 	mux.Handle("POST /sites/{site}/sentinels", a.signedIn(a.addSentinel))
+	mux.Handle("GET /sites/{site}/sentinels/{sentinel}", a.signedIn(a.sentinel))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.retireSentinel))
 	mux.Handle("GET /audit", a.signedIn(a.audit))
 
@@ -221,7 +223,7 @@ func (a app) createSite(w http.ResponseWriter, r request) {
 
 type siteView struct {
 	Site        sitebus.Site
-	Sentinels   []sentinelbus.Sentinel
+	Sentinels   []sentinelRow
 	Profiles    []sentinelbus.Profile
 	People      sitebus.People
 	Invitations []invitationRow
@@ -229,6 +231,11 @@ type siteView struct {
 	Owner       bool
 	Roles       []sitebus.Role
 	Me          uuid.UUID
+}
+
+type sentinelRow struct {
+	sentinelbus.Sentinel
+	Status sentinelbus.Status
 }
 
 type invitationRow struct {
@@ -263,6 +270,12 @@ func (a app) site(w http.ResponseWriter, r request) {
 	}
 
 	now := a.Now()
+
+	sentinelRows := make([]sentinelRow, 0, len(sentinels))
+	for _, sn := range sentinels {
+		sentinelRows = append(sentinelRows, sentinelRow{Sentinel: sn, Status: sn.Status(now)})
+	}
+
 	rows := make([]invitationRow, 0, len(invs))
 	for _, inv := range invs {
 		rows = append(rows, invitationRow{Invitation: inv, State: invitationState(inv, now)})
@@ -270,7 +283,7 @@ func (a app) site(w http.ResponseWriter, r request) {
 
 	a.render(w, r, http.StatusOK, "site", s.Name, siteView{
 		Site:        s,
-		Sentinels:   sentinels,
+		Sentinels:   sentinelRows,
 		Profiles:    sentinelbus.Profiles(),
 		People:      people,
 		Invitations: rows,
@@ -348,6 +361,71 @@ func (a app) addSentinel(w http.ResponseWriter, r request) {
 	a.render(w, r, http.StatusOK, "enrolment", "Add a sentinel", enrolmentView{
 		Site: s, Name: c.Name, Code: code, Hub: hub, Expires: c.ExpiresAt,
 	})
+}
+
+type sentinelView struct {
+	Site     sitebus.Site
+	Sentinel sentinelbus.Sentinel
+	Status   sentinelbus.Status
+	Admin    bool
+	Now      time.Time
+
+	Links   []linkRow
+	Scan    sentinelbus.Scan
+	APs     table
+	Metrics []sentinelbus.Metric
+	Events  []eventRow
+	Logs    []sentinelbus.LogLine
+}
+
+type linkRow struct {
+	sentinelbus.Link
+	Fields []field
+}
+
+type eventRow struct {
+	sentinelbus.Event
+	Body string
+}
+
+func (a app) sentinel(w http.ResponseWriter, r request) {
+	siteID, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+	sentinelID, ok := a.pathID(w, r, "sentinel")
+	if !ok {
+		return
+	}
+
+	site, err := a.Sites.Site(r.ctx(), r.access, siteID)
+	if !a.answer(w, r, "reading a site", err) {
+		return
+	}
+
+	s, err := a.Sentinels.Sentinel(r.ctx(), r.access, siteID, sentinelID)
+	if !a.answer(w, r, "reading a sentinel", err) {
+		return
+	}
+
+	now := a.Now()
+	rep, err := a.Sentinels.Report(r.ctx(), now, s)
+	if !a.answer(w, r, "reading a sentinel's reports", err) {
+		return
+	}
+
+	v := sentinelView{
+		Site: site, Sentinel: s, Status: s.Status(now), Admin: r.access.CanAdmin(siteID), Now: now,
+		Scan: rep.Scan, APs: tabulate(rep.Scan.APs), Metrics: rep.Metrics, Logs: rep.Logs,
+	}
+	for _, l := range rep.Links {
+		v.Links = append(v.Links, linkRow{Link: l, Fields: fields(l.State)})
+	}
+	for _, e := range rep.Events {
+		v.Events = append(v.Events, eventRow{Event: e, Body: compact(e.Body)})
+	}
+
+	a.render(w, r, http.StatusOK, "sentinel", s.Name, v)
 }
 
 func (a app) retireSentinel(w http.ResponseWriter, r request) {

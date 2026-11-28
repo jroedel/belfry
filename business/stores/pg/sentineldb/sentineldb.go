@@ -275,3 +275,91 @@ func (s *Store) EnsureMonth(ctx context.Context, t time.Time) error {
 	}
 	return nil
 }
+
+// Report reads in five queries, each bounded by since so it touches only the
+// partitions that can hold the answer.
+func (s *Store) Report(ctx context.Context, sentinelID uuid.UUID, since time.Time, limit int) (sentinelbus.Report, error) {
+	var r sentinelbus.Report
+
+	links, err := s.db.Query(ctx, `
+		SELECT DISTINCT ON (iface) iface, at, state FROM link
+		WHERE sentinel_id = $1 AND at > $2
+		ORDER BY iface, at DESC, seq DESC`, sentinelID, since)
+	if err != nil {
+		return r, err
+	}
+	r.Links, err = pgx.CollectRows(links, func(row pgx.CollectableRow) (sentinelbus.Link, error) {
+		var (
+			l     sentinelbus.Link
+			state []byte
+		)
+		err := row.Scan(&l.Iface, &l.At, &state)
+		l.At, l.State = l.At.UTC(), state
+		return l, err
+	})
+	if err != nil {
+		return r, err
+	}
+
+	var aps []byte
+	err = s.db.QueryRow(ctx, `
+		SELECT iface, at, aps FROM scan WHERE sentinel_id = $1 AND at > $2
+		ORDER BY at DESC, seq DESC LIMIT 1`, sentinelID, since).Scan(&r.Scan.Iface, &r.Scan.At, &aps)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return r, err
+	default:
+		r.Scan.At, r.Scan.APs = r.Scan.At.UTC(), aps
+	}
+
+	metrics, err := s.db.Query(ctx, `
+		SELECT DISTINCT ON (iface, metric) at, iface, metric, stance, n, min, max, mean, last FROM observation
+		WHERE sentinel_id = $1 AND at > $2
+		ORDER BY iface, metric, at DESC, seq DESC`, sentinelID, since)
+	if err != nil {
+		return r, err
+	}
+	r.Metrics, err = pgx.CollectRows(metrics, func(row pgx.CollectableRow) (sentinelbus.Metric, error) {
+		var m sentinelbus.Metric
+		err := row.Scan(&m.At, &m.Iface, &m.Metric, &m.Stance, &m.N, &m.Min, &m.Max, &m.Mean, &m.Last)
+		m.At = m.At.UTC()
+		return m, err
+	})
+	if err != nil {
+		return r, err
+	}
+
+	events, err := s.db.Query(ctx, `
+		SELECT at, iface, type, body FROM event WHERE sentinel_id = $1 AND at > $2
+		ORDER BY at DESC, seq DESC LIMIT $3`, sentinelID, since, limit)
+	if err != nil {
+		return r, err
+	}
+	r.Events, err = pgx.CollectRows(events, func(row pgx.CollectableRow) (sentinelbus.Event, error) {
+		var (
+			e    sentinelbus.Event
+			body []byte
+		)
+		err := row.Scan(&e.At, &e.Iface, &e.Type, &body)
+		e.At, e.Body = e.At.UTC(), body
+		return e, err
+	})
+	if err != nil {
+		return r, err
+	}
+
+	logs, err := s.db.Query(ctx, `
+		SELECT at, source, line FROM log_line WHERE sentinel_id = $1 AND at > $2
+		ORDER BY at DESC, seq DESC LIMIT $3`, sentinelID, since, limit)
+	if err != nil {
+		return r, err
+	}
+	r.Logs, err = pgx.CollectRows(logs, func(row pgx.CollectableRow) (sentinelbus.LogLine, error) {
+		var l sentinelbus.LogLine
+		err := row.Scan(&l.At, &l.Source, &l.Line)
+		l.At = l.At.UTC()
+		return l, err
+	})
+	return r, err
+}
