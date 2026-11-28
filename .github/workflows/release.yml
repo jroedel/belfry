@@ -1,0 +1,255 @@
+# A sentinel release: build the four targets, sign SHA256SUMS with the
+# release key, prove it, and publish vX.Y.Z, which every sentinel then
+# updates to by itself (docs/11, "Sentinels update themselves" and "Releases
+# and CI"; docs/15-ci-cd.md, "Sentinel releases").
+#
+# Adapted from reconcile-checks' release.yml, which took it from
+# sion-backup: the version worked out here, the checks run again on the
+# commit being released, the gates, a DRAFT that no computer can see until
+# every gate has passed, every built file attached and checked, and then
+# published by PATCH, which is what makes the tag.
+#
+# What differs is the trigger. reconcile-checks releases every merge,
+# because a person opens that program every day and an update is one click
+# away from being noticed. Sentinels update unattended, at sites nobody
+# visits often, so a release here is a separate decision: a person runs this
+# workflow on main (Actions -> Release -> Run workflow) and says which part
+# of the version to raise. Nobody makes a tag by hand; the publish step does.
+# Agents never run it (CLAUDE.md section 6).
+#
+# Actions are pinned by commit, with the version beside it, as in ci.yml.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      part:
+        description: "Which part of the version to raise"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: read
+
+# One release at a time, never cancelled midway: cancelled between the draft
+# and the publish, a run leaves a draft for the next run to clean up, which
+# it does, but cancelled during the publish it leaves no way to tell.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    # The signing key is a secret of the release environment, so only this
+    # job can read it (docs/11: "used only by the release job").
+    environment: release
+
+    permissions:
+      contents: write # draft and publish the release
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Every reason not to release, at once, named. A release from a branch
+      # would be a version nobody reviewed; a release with no key, or no
+      # sentinel, is one that no box could install or that would strand every
+      # box that did.
+      - name: ready to release?
+        env:
+          RELEASE_SIGNING_KEY_B64: ${{ secrets.RELEASE_SIGNING_KEY_B64 }}
+        run: |
+          problems=()
+          [ "$GITHUB_REF" = refs/heads/main ] ||
+            problems+=("this run is on $GITHUB_REF; a release is made from main only")
+          [ -n "$(find cmd/sentinel -name '*.go' 2>/dev/null | head -1)" ] ||
+            problems+=("there is no cmd/sentinel yet, so there is nothing to release")
+          [ -s allowed_signers ] ||
+            problems+=("there is no allowed_signers on main; a person makes the key with make release-keygen and commits allowed_signers by pull request")
+          [ -n "$RELEASE_SIGNING_KEY_B64" ] ||
+            problems+=("the release environment has no RELEASE_SIGNING_KEY_B64 secret; a person runs make release-send-secret")
+
+          if [ "${#problems[@]}" -gt 0 ]; then
+            printf '::error::%s\n' "${problems[@]}"
+            exit 1
+          fi
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The latest published release (GitHub's /latest leaves out drafts and
+      # prereleases, so belfry's build-* prereleases never count). A commit
+      # already released is not released twice.
+      - name: the version
+        id: version
+        run: |
+          # No release yet is a 404, and the first release. Any other failure
+          # stops here: taking a GitHub outage for "no release yet" would
+          # publish v0.1.0 over a later version. (reconcile-checks)
+          if latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name + " " + .target_commitish' 2>"$RUNNER_TEMP/latest.err"); then
+            tag=${latest%% *}
+            target=${latest#* }
+          elif grep -q "Not Found" "$RUNNER_TEMP/latest.err"; then
+            tag=""
+            target=""
+          else
+            cat "$RUNNER_TEMP/latest.err"
+            echo "::error::couldn't ask GitHub for the latest release; re-run this workflow."
+            exit 1
+          fi
+
+          if [ -n "$tag" ] && [ "$target" = "$GITHUB_SHA" ]; then
+            echo "::error::$GITHUB_SHA is already released, as $tag."
+            exit 1
+          fi
+
+          version=$(scripts/release-version "$tag" "${{ inputs.part }}")
+          echo "::notice::releasing $version (after ${tag:-no release}; raising the ${{ inputs.part }} part)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: install the pinned tools
+        run: |
+          make dev-tools
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # The checks again, on the commit being released. CI ran on it when it
+      # merged, but a release is rarer than a merge and worth the minutes.
+      - name: the checks, on the commit being released
+        run: |
+          make lint staticcheck
+          make test-unit
+
+      - name: build every target
+        run: make release-all VERSION=${{ steps.version.outputs.version }}
+
+      - name: checksums, signed
+        env:
+          RELEASE_SIGNING_KEY_B64: ${{ secrets.RELEASE_SIGNING_KEY_B64 }}
+        run: |
+          make checksums
+          scripts/releasekey sign dist/SHA256SUMS
+
+          # Against the committed public half, with the very command docs/11
+          # gives a person: a secret that isn't its pair would publish a
+          # release no sentinel will install.
+          scripts/releasekey verify dist/SHA256SUMS
+
+      # Gate: every binary carries the real key. A build with none, or with
+      # the tests' key, would install and then never update again (docs/11,
+      # "Sentinels update themselves", step 5). (reconcile-checks)
+      - name: gate - the binaries carry the release key
+        run: |
+          version=${{ steps.version.outputs.version }}
+          want=$(scripts/releasekey fingerprint)
+          got=$(dist/sentinel-linux-amd64 version)
+          echo "$got"
+
+          [[ "$got" == "sentinel $version linux/amd64 "*" $want" ]] || {
+            echo "::error::the Linux binary reports \"$got\"; it must be $version with $want"
+            exit 1
+          }
+
+          # The other three can't run here; the key is stamped into each as
+          # the same text.
+          key=$(scripts/releasekey key)
+          for f in dist/sentinel-linux-arm64 dist/sentinel-windows-amd64.exe dist/sentinel-windows-arm64.exe; do
+            grep -q "$key" "$f" || { echo "::error::$f doesn't carry the release key"; exit 1; }
+          done
+
+      # Gates still to come, from reconcile-checks, with foundation/selfupdate:
+      # self-update end to end against a fake GitHub with a throwaway key,
+      # and the previous published release updating itself to this one.
+
+      - name: the release notes
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ## Installing
+
+          A sentinel that is already installed updates itself to this release
+          within about six hours, while it is passive. Nothing to do.
+
+          On a new box, download the file for it, `SHA256SUMS` and
+          `SHA256SUMS.sig`, and verify them before running anything
+          (docs/11, "Verifying a release by hand"):
+
+          ```
+          ssh-keygen -Y verify -f allowed_signers -I release@belfry -n belfry-release \
+            -s SHA256SUMS.sig < SHA256SUMS
+          sha256sum --ignore-missing -c SHA256SUMS
+          ```
+
+          Then follow docs/11, "Installing a sentinel", or, on Windows,
+          docs/13.
+
+          ---
+          NOTES
+
+      # A DRAFT, created only now that every gate has passed, and invisible
+      # to every sentinel until it is published: GitHub leaves drafts out of
+      # /releases/latest, and the sentinel refuses drafts as well.
+      #
+      # A draft has no tag until it is published, so it is found by id and
+      # tag_name, never by tag; and GitHub allows several drafts with one
+      # tag_name, so a re-run deletes the one it left before making another.
+      - name: draft the release
+        run: |
+          version=${{ steps.version.outputs.version }}
+
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$version\") | \"\(.id) \(.draft)\"" |
+          while read -r id draft; do
+            [ -n "$id" ] || continue
+
+            if [ "$draft" = false ]; then
+              echo "::error::$version is already published. Refusing to rebuild a release a sentinel may be running."
+              exit 1
+            fi
+
+            echo "::notice::removing a stale draft for $version (id $id)"
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+
+          # Everything in dist/, not a list of patterns: what the build makes
+          # is what the release carries, and SHA256SUMS covers it all.
+          gh release create "$version" \
+            --draft \
+            --target "$GITHUB_SHA" \
+            --title "$version" \
+            --generate-notes \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            dist/*
+
+      - name: gate - every file built is attached
+        run: |
+          version=${{ steps.version.outputs.version }}
+
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+                 --jq ".[] | select(.tag_name == \"$version\" and .draft) | .id" | head -1)
+
+          [ -n "$id" ] || { echo "::error::no draft for $version"; exit 1; }
+
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets" --paginate --jq '.[].name' | sort > "$RUNNER_TEMP/attached.txt"
+          find dist -maxdepth 1 -type f -printf "%f\n" | sort > "$RUNNER_TEMP/built.txt"
+
+          diff -u "$RUNNER_TEMP/built.txt" "$RUNNER_TEMP/attached.txt" || {
+            echo "::error::the draft does not carry what the build made (- built, + attached)"
+            exit 1
+          }
+
+          echo "id=$id" >> "$GITHUB_ENV"
+
+      # Only now can a sentinel see it. Publishing is what makes the tag.
+      - name: publish
+        run: |
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" \
+            -F draft=false -f tag_name="${{ steps.version.outputs.version }}" >/dev/null
+
+          echo "::notice::published ${{ steps.version.outputs.version }}; sentinels update to it at their next check, while passive."

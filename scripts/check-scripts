@@ -17,7 +17,7 @@
 # loudly elsewhere; here it is simply not a shell script.
 #
 # ShellCheck missing is a failure, never a skip (docs/15-ci-cd.md, principle
-# 7): a check that passes because its tool is absent is the check that says
+# 9): a check that passes because its tool is absent is the check that says
 # green on the day it matters. The version is pinned too, because a newer
 # ShellCheck adds checks, and CI and this machine would then disagree about
 # what is clean.

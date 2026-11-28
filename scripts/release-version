@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+#
+# The version the Release workflow publishes next.
+#
+#     scripts/release-version <latest tag, or empty> <patch|minor|major>
+#     scripts/release-version v0.3.1 minor      # v0.4.0
+#     scripts/release-version "" patch          # v0.1.0, the first release
+#
+# The rule is reconcile-checks' scripts/releaseversion: the latest published
+# release's vX.Y.Z with one part raised, and v0.1.0 when there is none.
+# reconcile-checks reads the part from the merged pull request's labels,
+# because every merge there is a release. Here a person asks for a release
+# by running the workflow, and names the part there.
+#
+# A script of its own rather than a line in the workflow, so the rule has a
+# test (scripts/release-version-test.sh) and the workflow has no arithmetic.
+# A tag that is not a strict vX.Y.Z is refused rather than guessed at:
+# sentinels accept only strict versions (docs/11, "Sentinels update
+# themselves"), so a release built on a malformed one could never install.
+
+set -euo pipefail
+
+latest="${1-}"
+part="${2:-}"
+
+case "$part" in
+patch | minor | major) ;;
+*)
+	echo "release-version: the part to raise is patch, minor or major, not \"$part\"" >&2
+	exit 2
+	;;
+esac
+
+if [ -z "$latest" ]; then
+	echo v0.1.0
+	exit 0
+fi
+
+if ! [[ "$latest" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+	echo "release-version: the latest release is \"$latest\", which is not a strict vX.Y.Z" >&2
+	exit 1
+fi
+
+x="${BASH_REMATCH[1]}" y="${BASH_REMATCH[2]}" z="${BASH_REMATCH[3]}"
+
+case "$part" in
+patch) z=$((z + 1)) ;;
+minor) y=$((y + 1)) z=0 ;;
+major) x=$((x + 1)) y=0 z=0 ;;
+esac
+
+echo "v$x.$y.$z"

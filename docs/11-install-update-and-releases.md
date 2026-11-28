@@ -139,8 +139,12 @@ its staging folder) installs it.
   check for real data ([12](12-threat-model-and-privacy.md)).
 - **belfry**: every merge to `main` deploys (above).
 - **Sentinels**: a release is a tag `vX.Y.Z` made deliberately, not every
-  merge, because sentinels update unattended. The release job builds the
-  four targets, writes `SHA256SUMS`, and signs it.
+  merge, because sentinels update unattended. A person runs the Release
+  workflow on `main` and chooses which part of the version to raise; the
+  workflow makes the tag, and nobody tags by hand. The release job builds
+  the four targets, writes `SHA256SUMS`, and signs it.
+- **How the pipeline does all this**, and which sibling each piece came
+  from: [15](15-ci-cd.md).
 - **The release signing key** is an Ed25519 key whose private half is a
   GitHub Actions secret, used only by the release job. **It is created and
   set by a person, never by an agent.** Its public half is compiled into the

@@ -16,9 +16,24 @@ SENTINEL := ./cmd/sentinel
 # here instead of in a release.
 TARGETS := linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
+# A sentinel release carries its version and the release key's public half,
+# both stamped in at build time (docs/11, "Sentinels update themselves",
+# step 5: "the public key compiled into the binary"). Until a person makes
+# the key and commits allowed_signers, a build has no key, and a sentinel
+# without one never updates itself. The tests pass a key of their own.
+VERSION     ?= v0.0.0-dev
+RELEASE_KEY ?= $(shell scripts/releasekey key 2>/dev/null)
+SENTINEL_LDFLAGS := -s -w -X main.version=$(VERSION) -X main.releaseKey=$(RELEASE_KEY)
+
 # Every Go source, tracked or not, so a new file is checked before it is
 # added. Worktrees under .claude are other checkouts and not ours to judge.
 GOFILES = $(shell find . -name '*.go' -not -path './.git/*' -not -path './.claude/*')
+
+# Until the first command exists, ./... matches no packages and go vet, go
+# test and govulncheck fail on the empty pattern. The targets that need code
+# say so and pass, as CI's steps stay grey (docs/15-ci-cd.md, principle 10).
+NO_CODE = $(if $(wildcard cmd/*/*.go),false,true)
+SKIP_IF_NO_CODE = if $(NO_CODE); then echo "no Go under cmd/ yet: nothing to $@"; exit 0; fi
 
 # Pinned, and bumped on purpose. staticcheck 2026.2 (v0.8.x) is the first
 # release that reads Go 1.27. 2026.1 fails on every package with "export data
@@ -103,13 +118,14 @@ lint: vet fmt-check ## go vet (Linux and Windows) and the gofmt check, on the wh
 
 .PHONY: vet
 vet: ## go vet the whole module, for Linux and for Windows
-	@$(GO) vet ./...
-	@GOOS=windows $(GO) vet ./...
+	@$(SKIP_IF_NO_CODE); \
+	$(GO) vet ./... && GOOS=windows $(GO) vet ./...
 
 .PHONY: staticcheck
 staticcheck: ## staticcheck the whole module (CI runs this; it must stay clean)
-	@command -v staticcheck >/dev/null 2>&1 || { echo "staticcheck is not installed; run make dev-tools" >&2; exit 1; }
-	@staticcheck ./...
+	@$(SKIP_IF_NO_CODE); \
+	command -v staticcheck >/dev/null 2>&1 || { echo "staticcheck is not installed; run make dev-tools" >&2; exit 1; }; \
+	staticcheck ./...
 
 .PHONY: fmt
 fmt: ## Format all Go sources in place
@@ -128,7 +144,8 @@ tidy-check: ## Fail if go.mod or go.sum is not tidy
 
 .PHONY: test-unit
 test-unit: ## The Go tests, with the race detector. No network, no radios
-	@GO=$(GO) scripts/go-test -race ./...
+	@$(SKIP_IF_NO_CODE); \
+	GO=$(GO) scripts/go-test -race ./...
 
 .PHONY: shell-test
 shell-test: ## Every scripts/*-test.sh; a new one runs with nothing to register
@@ -148,16 +165,22 @@ check-workflows: ## The workflows, checked by the pinned actionlint
 
 .PHONY: vuln-check
 vuln-check: ## Dependencies and the standard library against the Go vulnerability database (needs network)
-	@$(GO) tool govulncheck ./...
+	@$(SKIP_IF_NO_CODE); \
+	$(GO) tool govulncheck ./...
+
+.PHONY: secrets-template-check
+secrets-template-check: ## secrets.env.example documents exactly the keys scripts/secrets knows
+	@scripts/secrets template-check
 
 .PHONY: test
-test: lint test-unit shell-test check-scripts check-workflows ## Everything CI runs that needs no network, in CI's order
+test: lint test-unit shell-test check-scripts check-workflows secrets-template-check ## Everything CI runs that needs no network, in CI's order
 
 # ---------------------------------------------------------------- build
 
 .PHONY: cross
 cross: ## Build the whole module for every target system
-	@for t in $(TARGETS); do \
+	@$(SKIP_IF_NO_CODE); \
+	for t in $(TARGETS); do \
 		echo "== $$t"; \
 		CGO_ENABLED=0 GOOS=$${t%/*} GOARCH=$${t#*/} $(GO) build ./... || exit 1; \
 	done
@@ -175,3 +198,112 @@ release: ## belfry's static linux/amd64 binary, as the server runs it, checked s
 	@file belfry-linux-amd64 | grep -q 'statically linked' \
 		|| { echo "belfry-linux-amd64 is not statically linked:"; file belfry-linux-amd64; exit 1; }
 	@echo "built belfry-linux-amd64 ($$(du -h belfry-linux-amd64 | cut -f1))"
+
+# The scripts and template a release carries beside the binary. Exactly these
+# three names: deploy/receive.sh refuses a kit holding anything else.
+.PHONY: deploy-kit
+deploy-kit: ## The deploy kit a belfry build carries (deploy.yml runs this)
+	@tar -czf deploy-kit.tar.gz -C deploy htaccess.template run.sh supervise.sh
+
+# Every sentinel target, static, with the version and the key stamped in.
+# The release workflow runs it; so can a person, to look, but a release is
+# only ever made by the workflow (CLAUDE.md section 6).
+.PHONY: release-all
+release-all: ## Build every sentinel release binary into dist/ (VERSION=vX.Y.Z)
+	@rm -rf dist && mkdir -p dist
+	@for t in $(TARGETS); do \
+		os=$${t%/*}; arch=$${t#*/}; ext=; [ $$os = windows ] && ext=.exe; \
+		echo "== sentinel-$$os-$$arch$$ext"; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath \
+			-ldflags='$(SENTINEL_LDFLAGS)' -o dist/sentinel-$$os-$$arch$$ext $(SENTINEL) || exit 1; \
+	done
+
+.PHONY: checksums
+checksums: ## SHA256SUMS of everything in dist/
+	@cd dist && sha256sum $$(ls | grep -v '^SHA256SUMS') > SHA256SUMS && cat SHA256SUMS
+
+# ---------------------------------------------------------------- secrets, production and the release key
+#
+# For a person at a terminal. .claude/settings.json denies every target below
+# except secrets-check to agents (CLAUDE.md section 6). The first-time order is
+# in deploy/README.md, and for the release key in docs/15-ci-cd.md.
+
+# The commands below that send something from this checkout (prod-install,
+# secrets-install, secrets-push, deploy, release-send-secret) refuse unless it
+# is GitHub's main; this is the fix they name. It never discards uncommitted
+# work.
+.PHONY: sync
+sync: ## Switch to main and fast-forward it to GitHub's (refuses if there are uncommitted changes)
+	@scripts/sync
+
+.PHONY: secrets-check
+secrets-check: ## Is secrets.env complete and private? Names what is missing; shows no value
+	@scripts/secrets check
+
+.PHONY: secrets-keygen
+secrets-keygen: ## Mint the deploy key and pin the server's host key, into secrets.env
+	@scripts/secrets keygen
+
+.PHONY: secrets-push
+secrets-push: ## The deploy secrets and variables to GitHub, read back
+	@scripts/secrets push
+
+.PHONY: secrets-install
+secrets-install: ## config.toml to the server, checked by the live binary, over your own ssh
+	@scripts/secrets install
+
+.PHONY: prod-install
+prod-install: ## Install or reinstall the deploy receiver, and restrict the deploy key to it
+	@scripts/prod install
+
+.PHONY: prod-ports
+prod-ports: ## Free loopback ports on the shared account, to choose APP_PORT
+	@scripts/prod ports
+
+.PHONY: prod-status
+prod-status: ## What is live on the server, and whether it answers
+	@scripts/prod status
+
+.PHONY: prod-logs
+prod-logs: ## The end of belfry's log on the server (LINES=200 for more)
+	@scripts/prod logs
+
+.PHONY: prod-restart
+prod-restart: ## Stop and start belfry on the server
+	@scripts/prod restart
+
+.PHONY: deploy-status
+deploy-status: ## One verdict across this machine, GitHub, the server and the public site
+	@scripts/prod deploy-status
+
+# By hand, through the same receiver and the same supersede check as the
+# workflow. The commit's build must already be published as build-<sha12>,
+# which the workflow does; normally just re-run the workflow instead.
+.PHONY: deploy
+deploy: ## Deploy a published build by hand (make deploy SHA=<40-character commit>)
+	@if [ -z "$(SHA)" ]; then echo "usage: make deploy SHA=<40-character commit>" >&2; exit 2; fi
+	@scripts/prod deploy "$(SHA)"
+
+.PHONY: release-keygen
+release-keygen: ## Make the sentinel release key: private half into secrets.env, public into allowed_signers (once)
+	@scripts/releasekey keygen
+
+.PHONY: release-public-key
+release-public-key: ## Write allowed_signers again from secrets.env
+	@scripts/releasekey public
+
+.PHONY: release-send-secret
+release-send-secret: ## The release key's private half to the GitHub secret, in the release environment
+	@scripts/releasekey send-secret
+
+.PHONY: release-status
+release-status: ## Ready to release? secrets.env matches allowed_signers, and allowed_signers is on main
+	@scripts/releasekey check
+	@echo "fingerprint $$(scripts/releasekey fingerprint)"
+	@git fetch -q origin main && git cat-file -e origin/main:allowed_signers 2>/dev/null \
+		&& git diff --quiet origin/main -- allowed_signers \
+		&& echo "allowed_signers is on main, as it is here" \
+		|| { echo "allowed_signers is not on main as it is here: commit it by pull request" >&2; exit 1; }
+	@gh secret list --env release --json name --jq '.[].name' | grep -qx RELEASE_SIGNING_KEY_B64 \
+		&& echo "the release environment has RELEASE_SIGNING_KEY_B64" \
+		|| { echo "the release environment has no RELEASE_SIGNING_KEY_B64: make release-send-secret" >&2; exit 1; }

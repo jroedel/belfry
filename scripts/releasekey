@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+#
+# The sentinel release signing key: make it, keep it, sign with it, check it.
+# (docs/11-install-update-and-releases.md, "Verifying a release by hand" and
+# "Releases and CI"; docs/15-ci-cd.md, "The release signing key".)
+#
+#     scripts/releasekey keygen        make the pair: the private half into secrets.env, the public into allowed_signers
+#     scripts/releasekey public        write allowed_signers again from secrets.env
+#     scripts/releasekey send-secret   the private half to the GitHub secret, in the release environment
+#     scripts/releasekey check         does secrets.env's key match allowed_signers?
+#     scripts/releasekey sign FILE     sign FILE into FILE.sig, with $RELEASE_SIGNING_KEY_B64 (the release job)
+#     scripts/releasekey verify FILE   check FILE.sig against allowed_signers, exactly as docs/11 tells a person to
+#     scripts/releasekey fingerprint   the public key's SHA256 fingerprint, as `sentinel version` prints it
+#     scripts/releasekey key           the public key's base64, which the release build compiles into the sentinel
+#
+# The role is reconcile-checks' scripts/releasekey. The format is not:
+# reconcile-checks signs with raw Ed25519 from a Go program, and belfry signs
+# in the SSH signature format (`ssh-keygen -Y sign`), as docs/11 decides, so
+# that a fresh Raspberry Pi or Windows PC can verify a download with the
+# ssh-keygen it already has. The sentinel checks the same signature in Go.
+#
+# keygen, public, send-secret and check read secrets.env, so they are a
+# person's, reached through `make release-*` targets that .claude/settings.json
+# denies to agents (CLAUDE.md section 6). The key is made by a person, never by
+# an agent (docs/11). sign reads the key from the environment, where the release
+# job puts the secret, never from secrets.env. verify, fingerprint and key read
+# only the public half.
+
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+# shellcheck source=scripts/env-lib.sh
+source scripts/env-lib.sh
+
+# Overridable for scripts/releasekey-test.sh, which works on throwaway copies.
+SIGNERS="${ALLOWED_SIGNERS:-allowed_signers}"
+
+# The identity and namespace a signature is made and checked under. They are
+# part of what docs/11 tells a person to type, and part of what the sentinel
+# checks, so changing either strands every sentinel already installed.
+PRINCIPAL=release@belfry
+NAMESPACE=belfry-release
+
+KEY_VAR=RELEASE_SIGNING_KEY_B64
+
+say() { printf '%s\n' "$*"; }
+fail() {
+	printf 'releasekey: %s\n' "$*" >&2
+	exit 1
+}
+
+# Global, not local: the EXIT trap runs after the function that made it has
+# returned, and under set -u a local would be gone (sum-app learned this when
+# a copy of its deploy key was left in /tmp).
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+# private_key_from <base64> writes the private half to $tmp/key, mode 600.
+private_key_from() {
+	[ -n "$1" ] || return 1
+	base64 -d <<<"$1" >"$tmp/key" 2>/dev/null || return 1
+	chmod 600 "$tmp/key"
+	ssh-keygen -y -f "$tmp/key" >/dev/null 2>&1
+}
+
+# signers_line <public key line> is the one line allowed_signers holds. The
+# namespaces option means the key is good for release signatures and nothing
+# else, whatever someone later persuades it to sign.
+signers_line() {
+	local type body
+	read -r type body _ <<<"$1"
+	printf '%s namespaces="%s" %s %s %s\n' "$PRINCIPAL" "$NAMESPACE" "$type" "$body" "$PRINCIPAL"
+}
+
+# public_body prints the base64 of the key in allowed_signers.
+public_body() {
+	[ -s "$SIGNERS" ] || fail "there is no $SIGNERS yet; a person makes the key with make release-keygen"
+	awk -v p="$PRINCIPAL" '$1 == p && $3 == "ssh-ed25519" { print $4; exit }' "$SIGNERS"
+}
+
+cmd_keygen() {
+	load_env
+	if [ -n "${ENV[$KEY_VAR]:-}" ] && [ "${FORCE:-}" != 1 ]; then
+		fail "secrets.env already has a release key. A new one strands every installed sentinel until it updates by hand; FORCE=1 if that is what you mean"
+	fi
+
+	ssh-keygen -q -t ed25519 -N '' -C "$PRINCIPAL" -f "$tmp/new"
+	set_env "$KEY_VAR" "$(base64 -w0 "$tmp/new")"
+	signers_line "$(cat "$tmp/new.pub")" >"$SIGNERS"
+
+	say "made the release key: the private half is in $ENV_FILE, the public half in $SIGNERS"
+	say "next: make release-send-secret, then commit $SIGNERS by pull request, then update the vault note"
+	ssh-keygen -lf "$tmp/new.pub"
+}
+
+cmd_public() {
+	load_env
+	private_key_from "${ENV[$KEY_VAR]:-}" || fail "secrets.env has no usable $KEY_VAR"
+	signers_line "$(ssh-keygen -y -f "$tmp/key")" >"$SIGNERS"
+	say "wrote $SIGNERS from secrets.env"
+}
+
+cmd_check() {
+	load_env
+	private_key_from "${ENV[$KEY_VAR]:-}" || fail "secrets.env has no usable $KEY_VAR"
+
+	local want got
+	want="$(ssh-keygen -y -f "$tmp/key" | awk '{ print $2 }')"
+	got="$(public_body)"
+	[ "$want" = "$got" ] || fail "the key in secrets.env is not the one in $SIGNERS; one of them is stale"
+	say "secrets.env's release key matches $SIGNERS"
+}
+
+cmd_send_secret() {
+	on_latest_main || exit 1
+	cmd_check
+	# On standard input, never --body: a value on a command line is in ps,
+	# and a sibling's `--body -` once stored a literal "-" in every secret.
+	printf '%s' "${ENV[$KEY_VAR]}" | gh secret set "$KEY_VAR" --env release
+
+	local _
+	for _ in 1 2 3 4 5; do
+		if gh secret list --env release --json name --jq '.[].name' | grep -qx "$KEY_VAR"; then
+			say "sent: GitHub's release environment has $KEY_VAR. GitHub keeps it write-only."
+			return 0
+		fi
+		sleep 3
+	done
+	fail "GitHub does not list $KEY_VAR in the release environment"
+}
+
+cmd_sign() {
+	local file="${1:-}"
+	[ -f "$file" ] || fail "usage: scripts/releasekey sign FILE"
+	private_key_from "${RELEASE_SIGNING_KEY_B64:-}" ||
+		fail "\$RELEASE_SIGNING_KEY_B64 is not set to a usable key; the release job sets it from the release environment's secret"
+
+	rm -f "$file.sig"
+	ssh-keygen -q -Y sign -f "$tmp/key" -n "$NAMESPACE" "$file"
+	say "signed $file into $file.sig"
+}
+
+# verify runs the very command docs/11 gives a person, so a release that
+# passes here is one a person can verify by hand.
+cmd_verify() {
+	local file="${1:-}"
+	[ -f "$file" ] && [ -f "$file.sig" ] || fail "usage: scripts/releasekey verify FILE (with FILE.sig beside it)"
+	[ -s "$SIGNERS" ] || fail "there is no $SIGNERS"
+	ssh-keygen -Y verify -f "$SIGNERS" -I "$PRINCIPAL" -n "$NAMESPACE" -s "$file.sig" <"$file"
+}
+
+cmd_fingerprint() {
+	local body
+	body="$(public_body)"
+	[ -n "$body" ] || fail "$SIGNERS holds no ssh-ed25519 key for $PRINCIPAL"
+	printf 'ssh-ed25519 %s\n' "$body" | ssh-keygen -lf - | awk '{ print $2 }'
+}
+
+cmd_key() {
+	local body
+	body="$(public_body)"
+	[ -n "$body" ] || fail "$SIGNERS holds no ssh-ed25519 key for $PRINCIPAL"
+	printf '%s\n' "$body"
+}
+
+case "${1:-}" in
+keygen) cmd_keygen ;;
+public) cmd_public ;;
+send-secret) cmd_send_secret ;;
+check) cmd_check ;;
+sign) cmd_sign "${2:-}" ;;
+verify) cmd_verify "${2:-}" ;;
+fingerprint) cmd_fingerprint ;;
+key) cmd_key ;;
+*)
+	echo "usage: scripts/releasekey {keygen|public|send-secret|check|sign FILE|verify FILE|fingerprint|key}" >&2
+	exit 2
+	;;
+esac

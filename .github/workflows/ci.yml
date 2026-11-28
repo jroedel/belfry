@@ -110,6 +110,27 @@ jobs:
       - name: workflows pass actionlint
         run: make check-workflows
 
+      # Not a duplicate of the build the tests did. The server has no Go and
+      # gets one file, so a build that quietly links this runner's glibc is a
+      # deploy that dies on the host; `make release` asserts the result is
+      # statically linked.
+      - name: belfry's release build is static
+        if: hashFiles('cmd/belfry/*.go') != ''
+        run: make release
+
+      # The binary deploy.yml ships: this exact file, from this exact run,
+      # rather than a rebuild (docs/15-ci-cd.md, principle 3). One day is
+      # plenty, because the deploy starts the moment this run ends. Pull
+      # requests upload nothing, since nothing deploys them.
+      - name: keep the binary for the deploy
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('cmd/belfry/*.go') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: belfry-linux-amd64
+          path: belfry-linux-amd64
+          retention-days: 1
+          if-no-files-found: error
+
   # The sentinel on a real Windows machine (GitHub's hosted windows-latest),
   # not a cross-compile: its service, DPAPI and wlanapi packages run there
   # (docs/13-windows-sentinels.md). From reconcile-checks. Each step waits

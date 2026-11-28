@@ -31,11 +31,18 @@ checked out beside this one as `../<name>`: `../sum-app` (push to deploy on
 shared hosting) and `../reconcile-checks` (signed releases that update
 themselves).
 
+**How belfry deploys and sentinels are released** is decided in
+[`docs/11`](docs/11-install-update-and-releases.md), and the pipeline that
+does it is [`docs/15`](docs/15-ci-cd.md), with
+[`deploy/README.md`](deploy/README.md) as the operator's guide.
+
 **How to move around this repository** is sections 1–5. These sections fix
 problems that come from Go and from agents, not from any one repository: a
 compiler diagnostic already knows where the problem is, and gopls already
 knows where a symbol is declared. When one of them stops being useful here,
 delete it rather than keep obeying it out of habit.
+
+**Who does what** is section 6. It is enforced, not just asked for.
 
 ## 0. Touching Go: load the skills, then run the check
 
@@ -148,6 +155,60 @@ A question about *behaviour* starts in `business/domain/…bus`. A question
 about *a status code, a form field or an MCP tool's answer* starts in
 `app/belfry/…app`. A question about *what a sentinel can see* starts in
 `foundation/wifi` and its per-platform packages.
+
+## 6. Who does what
+
+**This section is not negotiable.** Taken from sum-app (production) and
+reconcile-checks (releases).
+
+- **The human in the loop is the pull request, at a minimum.** Everything in
+  `git` is a pull request on a branch. An agent opens it; a person reviews
+  and merges it. Nothing is committed or pushed to `main` directly, and an
+  agent never merges its own pull request. GitHub enforces this: `main` is
+  protected.
+- **Dependency bumps are the one exception, and they exist for security.**
+  `dependabot-merge.yml` merges Dependabot's pull requests and
+  `go-version.yml`'s once they are a day old with every check green, and
+  deploys them. The workflow merges them; no agent does
+  ([`docs/15`](docs/15-ci-cd.md)).
+- **A merge to `main` is a belfry deploy.** CI runs the checks and, if they
+  pass, ships to the server. So the review is the last gate. A pull request
+  description says what the change does to the running belfry and to
+  sentinels' traffic, not only to the code.
+- **A sentinel release is a person's decision.** A person runs the Release
+  workflow. Nobody tags or publishes a release by hand, agents least of
+  all: `git tag`, pushing a tag, `gh release` and `gh workflow run` are not
+  how anything reaches a sentinel.
+- **Agents never touch the production server.** No `ssh`, `scp` or `rsync`
+  to it. No running `scripts/deploy-ci`, `scripts/prod`, `scripts/secrets`
+  or `deploy/*.sh` by hand, and none of the `make deploy*`, `make prod-*`
+  or `make secrets-*` targets except `secrets-check`. Their tests run under
+  `make shell-test`, against a throwaway home, and touch no server. If a
+  task seems to need something from production, such as a log line or the
+  state of the database, say what you need and why, and let the person run
+  the target and paste the answer.
+- **Agents never set GitHub secrets or variables, and never read
+  `secrets.env`.** `DEPLOY_*` are GitHub secrets in the `production`
+  environment; `APP_*` are GitHub variables. The release key's private half
+  is a secret in the `release` environment. Runtime credentials go to the
+  server over ssh from a person's machine, never through GitHub
+  ([`docs/11`](docs/11-install-update-and-releases.md), "Secrets").
+- **The release signing key is made by a person, never by an agent**
+  ([`docs/11`](docs/11-install-update-and-releases.md)). Making it, sending
+  it and checking it are `make release-*` targets, and agents are denied
+  them. Committing `allowed_signers`, its public half, is an ordinary pull
+  request.
+- **Agents never point a sentinel at a real network.** Development and
+  tests use the fixture mode
+  ([`docs/11`](docs/11-install-update-and-releases.md), "Testing without a
+  site"). An active stance, a join loop or a scan on real radios is a
+  person's to run, on a network they are authorized to test. When a task
+  needs one, say what to run and why, and let the person report what came
+  out.
+
+`.claude/settings.json` denies these commands and paths, so the rules hold
+even when they are forgotten. Do not work around a denial; a denied command
+is the answer.
 
 ## Writing documentation
 
