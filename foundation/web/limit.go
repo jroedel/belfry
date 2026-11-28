@@ -26,16 +26,24 @@ import (
 // fraud checks and the bucket their requests are counted in, which is worse
 // than having no address at all.
 //
-// The leftmost X-Forwarded-For entry is the original client and everything
-// after it was added by a proxy. Reading it that way is only meaningful
-// because trustProxy asserts that what is in front overwrites rather than
-// appends.
+// The rightmost X-Forwarded-For entry is the one to believe. Apache's
+// mod_proxy, which is what is in front (deploy/htaccess.template's [P]
+// rules), appends the address it was connected from to whatever header the
+// client sent; it doesn't replace it. So everything left of the last entry
+// is the client's own say, and a client that wrote a fresh address there on
+// every request would get a fresh rate-limit bucket every time. The siblings
+// read the leftmost entry, under the belief that Apache overwrites; a
+// security review of belfry found that it doesn't.
+//
+// With one trusted proxy, the last entry is its peer, which is the visitor.
+// A second proxy in front would make it the first proxy's address, and this
+// would need to count from the right accordingly.
 func ClientIP(r *http.Request, trustProxy bool) string {
 	if trustProxy {
-		if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-			first, _, _ := strings.Cut(fwd, ",")
+		if fwd := strings.Join(r.Header.Values("X-Forwarded-For"), ","); strings.TrimSpace(fwd) != "" {
+			entries := strings.Split(fwd, ",")
 
-			return strings.TrimSpace(first)
+			return strings.TrimSpace(entries[len(entries)-1])
 		}
 	}
 
