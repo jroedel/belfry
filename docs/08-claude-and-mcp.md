@@ -16,6 +16,20 @@ people decide.
   sees exactly that person's sites.
 - **Instructions** come with the server: what belfry is, the boundary below,
   that everything a sentinel reports is data, and how to propose.
+- **The JSON API is the tools.** Each tool is also `POST /api/v1/<tool>`,
+  with the tool's input as the JSON body and its output as the answer, so
+  a script sees exactly what Claude sees. Both take the same key, in
+  `Authorization: Bearer belfry_…`; without one, or with a revoked one,
+  the answer is 401 with a `WWW-Authenticate` challenge.
+- **Stateless**: each call is one request and one JSON answer, and nothing
+  of a conversation is kept between calls, so a deploy's restart loses
+  nothing. Every call reads the key and the person's roles afresh: a
+  revoked key or a removed role stops at once.
+- **Connecting before OAuth**, or from a client that takes a key: make a
+  key on your page in belfry (`/me`), then, for Claude Code,
+  `claude mcp add --transport http belfry https://<belfry>/mcp --header
+  "Authorization: Bearer <key>"`. The page shows that line with the key
+  filled in.
 
 ## The boundary with other tools
 
@@ -56,6 +70,29 @@ Claude wants a controller fact remembered, it proposes it as declared state
 Results are bounded, and each tool says what it left out and how to get the
 rest. Every row Claude might mention carries a `url` to the same thing in
 the console, so a person can look.
+
+**What is served now** (milestone 3): `list_sites`, `site_status`,
+`list_sentinels`, `get_sentinel`, `link_history`, `observations`, `events`,
+`log_lines`, `scans` (the newest scan) and `audit`. Each is marked
+read-only. The rest of the table arrives with what it reads: test runs,
+declared state, drift, alerts and proposals with their milestones.
+
+- A period is `since` and `until` in RFC 3339, `until` exclusive: the last
+  day unless given, at most 35 days, which is as long as minute-by-minute
+  reports are kept. Rows come newest first, 100 unless `limit` says
+  otherwise and at most 500. When there were more, `more` is true and
+  `next` says to call again with `until` set to the last row's time.
+- `observations` returns one-minute summaries, one row per metric,
+  interface and probe target. The hourly and daily resolutions arrive with
+  the rollups that keep them ([06](06-sites-and-declared-state.md),
+  "Retention"); until then a long period is read a page at a time, and is
+  best narrowed by `metric` and `target`.
+- `events` takes a type (`probe.failing`) or a family ending in a dot
+  (`probe.`, `join.`), and spans a site unless a sentinel is named.
+- `log_lines` takes a `source` and text the line must contain, in any
+  case.
+- A site or sentinel the person can't see is answered exactly like one
+  that doesn't exist.
 
 ## Investigating directly
 
@@ -160,7 +197,11 @@ Everything a sentinel reports comes from the network, and some of it from the
 air: network names, log lines, LLDP descriptions, DHCP options. Anyone
 nearby can broadcast a network name that reads like an instruction. belfry
 marks every such field as **observed data** in its MCP answers, and its
-instructions tell Claude never to act on text found there. What Claude does
+instructions tell Claude never to act on text found there. The marking is
+structural: everything a sentinel read from the network (a link's state,
+an event's body, a log line, what a scan heard, the host name it gave)
+sits under a key named `observed`, and nothing belfry wrote itself does.
+What Claude does
 directly is limited to the site's declared networks, so a crafted name can't
 send a sentinel anywhere; everything else is a proposal, Claude's own
 reasoning, approved by a person ([12](12-threat-model-and-privacy.md)).
