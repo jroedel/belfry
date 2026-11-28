@@ -83,7 +83,7 @@ func TestDNS(t *testing.T) {
 		// A stray reply to another query comes first, and is passed over.
 		return [][]byte{answer(t, req, dnsmessage.RCodeSuccess, 1), answer(t, req, dnsmessage.RCodeSuccess, 0)}
 	})
-	if took, err := netprobe.DNS(t.Context(), ok, "example.org"); err != nil || took <= 0 {
+	if took, err := netprobe.DNS(t.Context(), ok, "example.org"); err != nil || took < 0 {
 		t.Errorf("DNS against a good server = %v, %v", took, err)
 	}
 
@@ -134,7 +134,7 @@ func TestDoT(t *testing.T) {
 	}()
 
 	cfg := &tls.Config{RootCAs: pool}
-	if took, err := netprobe.DoT(t.Context(), ln.Addr().String(), "dot.example.org", "example.org", cfg); err != nil || took <= 0 {
+	if took, err := netprobe.DoT(t.Context(), ln.Addr().String(), "dot.example.org", "example.org", cfg); err != nil || took < 0 {
 		t.Errorf("DoT against a good server = %v, %v", took, err)
 	}
 
@@ -180,7 +180,7 @@ func TestHTTP(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	res, err := netprobe.HTTP(t.Context(), nil, srv.URL+"/204")
-	if err != nil || res.Status != http.StatusNoContent || res.Took <= 0 {
+	if err != nil || res.Status != http.StatusNoContent || res.Took < 0 {
 		t.Errorf("HTTP against a 204 = %+v, %v", res, err)
 	}
 
@@ -227,12 +227,15 @@ func TestNTP(t *testing.T) {
 	}
 }
 
+// A loopback answer can come back within the clock's resolution, which on
+// Windows reads as no time at all; so a time is checked for being an
+// answer, not for being more than zero.
 func TestPingLoopback(t *testing.T) {
 	took, err := netprobe.Ping(t.Context(), netip.MustParseAddr("127.0.0.1"))
 	if errors.Is(err, netprobe.ErrNoICMP) {
 		t.Skip("this machine lets the test send no ICMP echo")
 	}
-	if err != nil || took <= 0 {
+	if err != nil || took < 0 {
 		t.Errorf("Ping 127.0.0.1 = %v, %v", took, err)
 	}
 }
