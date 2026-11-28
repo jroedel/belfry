@@ -24,6 +24,11 @@ const (
 	// the minute: long enough to gather the events that come together, like
 	// a disconnect's log lines.
 	hurry = 2 * time.Second
+
+	// commandsEvery is how often a sentinel on the fallback path asks for
+	// commands, rather than holding a long poll open (docs/05, "Reaching
+	// belfry"). Without a tailnet, that is every sentinel.
+	commandsEvery = time.Minute
 )
 
 // Source is something that reports: the fixture replay now, and the real
@@ -43,9 +48,26 @@ type Runner struct {
 	Version string
 	ID      Identity
 
+	// Dir is the state directory, where a new identity is saved when
+	// belfry sends new settings. Empty keeps them in memory only.
+	Dir string
+
 	// Every is how often a batch is sent when nothing hurries it, from the
 	// site's settings unless set.
 	Every time.Duration
+
+	// CommandsEvery is how often belfry is asked for commands; a minute
+	// unless set.
+	CommandsEvery time.Duration
+
+	mu sync.Mutex // guards ID.Settings once Run has started
+}
+
+// Settings is the site's settings as the sentinel has them now.
+func (r *Runner) Settings() wire.Settings {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ID.Settings
 }
 
 // Run runs the sentinel until ctx ends: every source, and the sender. A
@@ -53,11 +75,12 @@ type Runner struct {
 // sending heartbeats whatever its sources do, so belfry can tell a broken
 // source from a dead box.
 func (r *Runner) Run(ctx context.Context) error {
-	if r.Every <= 0 {
-		r.Every = time.Duration(r.ID.Settings.BatchSeconds) * time.Second
+	fixed := r.Every > 0
+	if !fixed {
+		r.Every = batchEvery(r.ID.Settings)
 	}
-	if r.Every <= 0 {
-		r.Every = time.Minute
+	if r.CommandsEvery <= 0 {
+		r.CommandsEvery = commandsEvery
 	}
 
 	if err := r.Client.SyncClock(ctx); err != nil {
@@ -90,6 +113,9 @@ func (r *Runner) Run(ctx context.Context) error {
 		})
 	}
 
+	changed := make(chan struct{}, 1)
+	wg.Go(func() { r.obey(ctx, changed) })
+
 	r.send(ctx)
 
 	tick := time.NewTicker(r.Every)
@@ -111,8 +137,20 @@ func (r *Runner) Run(ctx context.Context) error {
 		case <-tick.C:
 			r.send(ctx)
 			r.prune(ctx)
+		case <-changed:
+			if !fixed {
+				tick.Reset(batchEvery(r.Settings()))
+			}
 		}
 	}
+}
+
+// batchEvery is how often settings say to send, a minute when they don't.
+func batchEvery(s wire.Settings) time.Duration {
+	if s.BatchSeconds <= 0 {
+		return time.Minute
+	}
+	return time.Duration(s.BatchSeconds) * time.Second
 }
 
 // send sends the outbox in batches until it is empty or belfry can't be

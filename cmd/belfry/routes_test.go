@@ -51,6 +51,7 @@ func newServer(t *testing.T, ready func(context.Context) error) server {
 	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
 	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), "https://belfry.example.org")
 	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
+	sites.OnProbesChanged(sentinels.WakeSite)
 	if err := sentinels.KeepPartitions(t.Context(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +91,9 @@ func (s server) do(method, path string, form url.Values, cookie string) (*http.R
 		req.AddCookie(&http.Cookie{Name: mid.CookieName, Value: cookie})
 	}
 
-	client := s.srv.Client()
+	// A copy, so that changing how it follows redirects doesn't touch a
+	// request another goroutine is making with the server's own client.
+	client := *s.srv.Client()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 	resp, err := client.Do(req)

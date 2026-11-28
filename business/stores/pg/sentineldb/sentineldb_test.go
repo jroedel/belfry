@@ -385,3 +385,52 @@ func TestSettingsFollowTheSitesProbeTargets(t *testing.T) {
 		t.Errorf("after a change the settings are %+v, before %+v", after, before)
 	}
 }
+
+func TestASettingsUpdateIsSentUntilAnswered(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	f.enrol(t, "a-office")
+
+	current := func() sentinelbus.Sentinel {
+		t.Helper()
+		list, err := f.sentinels.Sentinels(ctx, f.access, f.site.ID)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("Sentinels = %v, %v", list, err)
+		}
+		return list[0]
+	}
+
+	if cmds, err := f.sentinels.Commands(ctx, current()); err != nil || len(cmds) != 0 {
+		t.Fatalf("a new sentinel's commands = %v, %v; want none", cmds, err)
+	}
+
+	own := sitebus.DefaultProbes("")
+	own.DNS = []string{"192.0.2.53"}
+	if err := f.sites.SetProbes(ctx, f.now, f.owner, f.access, f.site.ID, &own); err != nil {
+		t.Fatal(err)
+	}
+
+	cmds, err := f.sentinels.Commands(ctx, current())
+	if err != nil || len(cmds) != 1 {
+		t.Fatalf("after a change the commands = %v, %v; want one", cmds, err)
+	}
+
+	// Answers it doesn't recognise change nothing; a refusal counts as an
+	// answer, so the same settings aren't sent every minute.
+	if err := f.sentinels.Ack(ctx, current(), []wire.Ack{{ID: "stance-1", Outcome: wire.OutcomeDone}}); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := f.sentinels.Commands(ctx, current()); len(again) != 1 {
+		t.Errorf("after an unrelated answer the commands = %v, want the update still", again)
+	}
+	if err := f.sentinels.Ack(ctx, current(), []wire.Ack{{ID: cmds[0].ID, Outcome: wire.OutcomeRefused, Reason: "test"}}); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := f.sentinels.Commands(ctx, current()); len(after) != 0 {
+		t.Errorf("after a refusal the commands = %v, want none", after)
+	}
+
+	if err := f.sentinels.Ack(ctx, current(), make([]wire.Ack, 101)); !errors.Is(err, sentinelbus.ErrInvalid) {
+		t.Errorf("101 answers = %v, want ErrInvalid", err)
+	}
+}

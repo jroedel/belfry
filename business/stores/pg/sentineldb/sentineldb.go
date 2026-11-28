@@ -91,9 +91,10 @@ func (s *Store) ClaimEnrolmentCode(ctx context.Context, hash []byte, sentinelID 
 
 func (s *Store) InsertSentinel(ctx context.Context, sn sentinelbus.Sentinel) error {
 	_, err := s.db.Exec(ctx, `
-		INSERT INTO sentinel (id, site_id, name, profile, enrolled_at, version, os, arch, hostname)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-		sn.ID, sn.SiteID, sn.Name, sn.Profile.String(), sn.EnrolledAt, sn.Version, sn.OS, sn.Arch, sn.Hostname)
+		INSERT INTO sentinel (id, site_id, name, profile, enrolled_at, version, os, arch, hostname, settings_version)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		sn.ID, sn.SiteID, sn.Name, sn.Profile.String(), sn.EnrolledAt, sn.Version, sn.OS, sn.Arch, sn.Hostname,
+		sn.SettingsVersion)
 
 	if code, constraint := pgCode(err); code == "23505" && constraint == "sentinel_name" {
 		return sentinelbus.ErrNameTaken
@@ -110,7 +111,7 @@ func (s *Store) InsertKey(ctx context.Context, k sentinelbus.Key) error {
 }
 
 const sentinelColumns = `id, site_id, name, profile, enrolled_at, retired_at, version, os, arch, hostname,
-	last_seq, last_seen_at, clock_offset_ms`
+	last_seq, last_seen_at, clock_offset_ms, settings_version`
 
 func scanSentinel(row pgx.Row) (sentinelbus.Sentinel, error) {
 	var (
@@ -119,7 +120,7 @@ func scanSentinel(row pgx.Row) (sentinelbus.Sentinel, error) {
 		retired, seenAt *time.Time
 	)
 	err := row.Scan(&sn.ID, &sn.SiteID, &sn.Name, &profile, &sn.EnrolledAt, &retired, &sn.Version, &sn.OS,
-		&sn.Arch, &sn.Hostname, &sn.LastSeq, &seenAt, &sn.ClockOffsetMS)
+		&sn.Arch, &sn.Hostname, &sn.LastSeq, &seenAt, &sn.ClockOffsetMS, &sn.SettingsVersion)
 	if err != nil {
 		return sn, notFound(err)
 	}
@@ -131,6 +132,12 @@ func scanSentinel(row pgx.Row) (sentinelbus.Sentinel, error) {
 
 func (s *Store) SentinelByID(ctx context.Context, id uuid.UUID) (sentinelbus.Sentinel, error) {
 	return scanSentinel(s.db.QueryRow(ctx, "SELECT "+sentinelColumns+" FROM sentinel WHERE id = $1", id))
+}
+
+// SetSettingsVersion records the settings a sentinel has acknowledged.
+func (s *Store) SetSettingsVersion(ctx context.Context, id uuid.UUID, version string) error {
+	_, err := s.db.Exec(ctx, "UPDATE sentinel SET settings_version = $2 WHERE id = $1", id, version)
+	return err
 }
 
 func (s *Store) LockSentinel(ctx context.Context, id uuid.UUID) (sentinelbus.Sentinel, error) {

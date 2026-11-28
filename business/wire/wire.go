@@ -115,6 +115,43 @@ type Probes struct {
 	NTP []string `json:"ntp"`
 }
 
+// MaxWait is the longest a commands request is held open, in seconds
+// (docs/05, "Commands"): under the 60 seconds a proxy on the way is likely
+// to allow an idle request.
+const MaxWait = 50
+
+// CommandsAnswer is GET /v1/sentinel/commands?wait=N: the commands waiting
+// for the sentinel, or none once N seconds have passed without one.
+type CommandsAnswer struct {
+	Commands []Command `json:"commands"`
+}
+
+// Command is one thing belfry asks of a sentinel. Body's shape depends on
+// Kind.
+type Command struct {
+	// ID is what the sentinel acknowledges. belfry sends a command again
+	// until it is acknowledged, so a sentinel may see one twice and must
+	// treat the second as the first.
+	ID   string         `json:"id"`
+	Kind CommandKind    `json:"kind"`
+	Body jsontext.Value `json:"body"`
+}
+
+// AckRequest is POST /v1/sentinel/ack.
+type AckRequest struct {
+	Acks []Ack `json:"acks"`
+}
+
+// Ack is a sentinel's answer to one command.
+type Ack struct {
+	ID      string  `json:"id"`
+	Outcome Outcome `json:"outcome"`
+
+	// Reason says why a command was refused: no such radio, a stance
+	// already running, not supported by this hardware or this version.
+	Reason string `json:"reason,omitempty"`
+}
+
 // TimeAnswer is GET /v1/time: belfry's clock, for a sentinel whose own can't
 // be trusted.
 type TimeAnswer struct {
