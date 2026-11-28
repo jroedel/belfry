@@ -51,7 +51,33 @@ it is told what to do.
    turns green.
 
 A code that is wrong, used or expired gets one answer: *not valid*. Five
-failures from one source slow it down.
+tries from one source slow it down to one a minute.
+
+**The enrolment call**, `POST /v1/enrol`, unsigned, JSON:
+
+```json
+{"code": "ABCD-EFGH", "sign_key": "<base64, 32 bytes>", "seal_key": "<base64, 32 bytes>",
+ "version": "v0.1.0", "os": "linux", "arch": "arm64", "hostname": "a-office"}
+```
+
+The code may be typed in either case, with or without its hyphen. A good
+code is answered `201` with:
+
+```json
+{"sentinel": "<id>", "site": "<id>", "name": "a-office", "profile": "pi5",
+ "tailnet": {"auth_key": "…", "belfry": "…"},
+ "settings": {"batch_seconds": 60}}
+```
+
+`tailnet` is absent until belfry has a tailnet; the sentinel then reaches
+belfry on the fallback path only. A bad code is `403`; a name another
+sentinel took since the code was made is `409`; keys of the wrong length
+are `400`.
+
+**A sentinel's name** becomes part of its tailnet host name, so it is up
+to 32 lower-case letters, digits and inner hyphens (`a-office`). It is
+unique among a site's sentinels in use and its unused codes; retiring a
+sentinel frees its name.
 
 **Retiring** a sentinel (console, audited) revokes its key in belfry and
 removes its node from the tailnet. It can't send anything after that.
@@ -129,7 +155,18 @@ room, a laptop). Both are supported.
 - **Every request is signed**: an `Authorization` header carrying the
   sentinel id, a timestamp and an Ed25519 signature over the method, path,
   timestamp and body hash. belfry rejects signatures more than 5 minutes
-  off its own clock.
+  off its own clock. Exactly:
+
+  ```
+  Authorization: Belfry-Ed25519 id=<sentinel>,ts=<unix seconds>,sig=<base64url, unpadded>
+  ```
+
+  where `sig` signs the five lines `belfry-request-v1`, the method, the path
+  with its query, the timestamp, and the hex SHA-256 of the body **as
+  sent** (compressed, if it was). belfry checks the signature before it
+  decompresses or parses anything. Any failure is `401` with no reason
+  given; the reason goes to belfry's log. A replay within the five minutes
+  does nothing: batches are deduplicated by sequence number.
 - **The clock comes from belfry when it must.** Every answer from belfry
   carries its time (the `Date` header, and `GET /v1/time`, which needs no
   signature). A sentinel whose request is rejected for its time, or whose
@@ -168,8 +205,20 @@ events:
 - **Sequence numbers** are the sentinel's own, increasing forever. belfry
   stores the highest it has accepted per sentinel and **ignores repeats**,
   so resending after a timeout is always safe.
-- belfry answers with the highest sequence number it has stored. The sentinel
-  deletes up to that point from its outbox.
+- belfry answers with the highest sequence number it has stored
+  (`{"stored": 18290, "time": "…"}`). The sentinel deletes up to that point
+  from its outbox.
+- **What belfry won't keep** it drops and still acknowledges, so the
+  sentinel doesn't send it forever: an item of a kind it doesn't know
+  (and, until test runs exist, `test`), an item stamped more than 35 days
+  ago or more than a day ahead, a log line or JSON body too large (4 KB and
+  64 KB), a JSON body holding a NUL character, an item whose values the
+  database refuses (a number beyond its range). The rest of the batch is
+  kept. belfry logs how many it dropped.
+- **Size**: a batch is at most 1 MB as sent and 16 MB unpacked. Send gzip
+  (`Content-Encoding: gzip`) or plain JSON.
+- **A protocol belfry no longer takes** is answered `426`, and still
+  counts as a heartbeat with its version; its items wait in the outbox.
 - **Heartbeat**: an empty batch at least once a minute. Two minutes of silence
   is a `sentinel.silent` event; five is `sentinel.offline`
   ([07](07-events-and-alerts.md)).

@@ -4,7 +4,40 @@
 <p class="muted">Time zone {{.Data.Site.TimeZone}} · <a href="/audit?site={{.Data.Site.ID}}">Audit log</a></p>
 
 <h2>Sentinels</h2>
-<p class="muted">None yet. Adding a sentinel arrives with enrolment.</p>
+{{with .Data.Sentinels}}
+<table>
+  <thead><tr><th>Sentinel</th><th>Last heard (UTC)</th><th>Version</th>{{if $.Data.Admin}}<th></th>{{end}}</tr></thead>
+  <tbody>
+  {{range .}}
+  <tr>
+    <td>{{.Name}}<br><span class="muted">{{.Profile}}{{with .Hostname}} · {{.}}{{end}}</span></td>
+    <td>{{if .LastSeenAt.IsZero}}<span class="muted">not yet</span>{{else}}{{.LastSeenAt.Format "2006-01-02 15:04:05"}}{{end}}</td>
+    <td>{{.Version}}</td>
+    {{if $.Data.Admin}}<td>
+      <form class="inline" method="post" action="/sites/{{$.Data.Site.ID}}/sentinels/{{.ID}}/retire">
+        <button class="link danger">Retire</button>
+      </form>
+    </td>{{end}}
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<p class="muted">None yet.</p>
+{{end}}
+{{if .Data.Admin}}
+<form class="stack" method="post" action="/sites/{{.Data.Site.ID}}/sentinels">
+  <label>Name
+    <input name="name" maxlength="32" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" placeholder="a-office" required>
+  </label>
+  <label>Hardware
+    <select name="profile">
+      {{range .Data.Profiles}}<option value="{{.}}">{{.}}</option>{{end}}
+    </select>
+  </label>
+  <button>Add a sentinel</button>
+</form>
+{{end}}
 
 <h2>People</h2>
 <table>

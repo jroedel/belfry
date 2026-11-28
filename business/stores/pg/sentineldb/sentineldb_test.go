@@ -1,0 +1,358 @@
+package sentineldb_test
+
+import (
+	"crypto/ed25519"
+	"encoding/json/jsontext"
+	"errors"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/sentinelbus"
+	"github.com/jroedel/belfry/business/domain/sitebus"
+	"github.com/jroedel/belfry/business/domain/userbus"
+	"github.com/jroedel/belfry/business/stores/pg/auditdb"
+	"github.com/jroedel/belfry/business/stores/pg/dbtest"
+	"github.com/jroedel/belfry/business/stores/pg/sentineldb"
+	"github.com/jroedel/belfry/business/stores/pg/sitedb"
+	"github.com/jroedel/belfry/business/stores/pg/userdb"
+	"github.com/jroedel/belfry/business/wire"
+	"github.com/jroedel/belfry/foundation/pgdb"
+)
+
+type fixture struct {
+	pool      *pgxpool.Pool
+	users     *userbus.Business
+	sites     *sitebus.Business
+	sentinels *sentinelbus.Business
+	audit     *auditbus.Business
+	now       time.Time
+	owner     userbus.Person
+	access    sitebus.Access
+	site      sitebus.Site
+}
+
+func setup(t *testing.T) fixture {
+	t.Helper()
+	ctx := t.Context()
+
+	pool := dbtest.Pool(t)
+	log := slog.New(slog.DiscardHandler)
+	audit := auditbus.New(auditdb.New(pool))
+	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
+	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool))
+	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool))
+
+	f := fixture{pool: pool, users: users, sites: sites, sentinels: sentinels, audit: audit,
+		now: time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)}
+
+	const secret = "s"
+	req, err := users.BootstrapRequest(ctx, f.now, secret, secret, "owner@example.org", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.owner, _, _, err = users.SignInWithCode(ctx, f.now, "owner@example.org", req.Code, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := users.ClaimBootstrap(ctx, f.now, secret, secret, f.owner); err != nil {
+		t.Fatal(err)
+	}
+	if f.access, err = sites.Access(ctx, f.owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if f.site, err = sites.CreateSite(ctx, f.now, f.owner, f.access, sitebus.NewSite{Name: "Site A"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sentinels.KeepPartitions(ctx, f.now); err != nil {
+		t.Fatal(err)
+	}
+
+	return f
+}
+
+type box struct {
+	sentinel sentinelbus.Sentinel
+	key      ed25519.PrivateKey
+}
+
+// enrol makes a code for name and enrols a sentinel with it.
+func (f fixture) enrol(t *testing.T, name string) box {
+	t.Helper()
+
+	code, _, err := f.sentinels.NewEnrolmentCode(t.Context(), f.now, f.owner, f.access, f.site.ID, name, sentinelbus.ProfilePi5)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	s, answer, err := f.sentinels.Enrol(t.Context(), f.now, wire.EnrolRequest{
+		Code: code, SignKey: pub, SealKey: make([]byte, 32), Version: "v0.1.0", OS: "linux", Arch: "arm64",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer.Sentinel != s.ID.String() || answer.Name != name || answer.Settings.BatchSeconds == 0 {
+		t.Errorf("the enrolment answer = %+v", answer)
+	}
+	return box{sentinel: s, key: priv}
+}
+
+func (b box) authenticate(t *testing.T, f fixture, body []byte) (sentinelbus.Sentinel, error) {
+	t.Helper()
+	header := wire.Sign(b.key, b.sentinel.ID.String(), f.now, "POST", wire.PathBatch, body)
+	return f.sentinels.Authenticate(t.Context(), f.now, header, "POST", wire.PathBatch, body)
+}
+
+func (f fixture) count(t *testing.T, table string) int {
+	t.Helper()
+	var n int
+	if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestACodeEnrolsOnce(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+
+	code, _, err := f.sentinels.NewEnrolmentCode(ctx, f.now, f.owner, f.access, f.site.ID, "a-office", sentinelbus.ProfilePi5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(code) != 9 || code[4] != '-' {
+		t.Errorf("code %q is not XXXX-XXXX", code)
+	}
+
+	pub, _, _ := ed25519.GenerateKey(nil)
+	req := wire.EnrolRequest{Code: "  " + code[:4] + " " + code[5:] + " ", SignKey: pub, SealKey: make([]byte, 32)}
+
+	// Typed loosely, the code still works.
+	s, _, err := f.sentinels.Enrol(ctx, f.now, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Name != "a-office" || s.SiteID != f.site.ID || s.Profile != sentinelbus.ProfilePi5 {
+		t.Errorf("enrolled %+v", s)
+	}
+
+	if _, _, err := f.sentinels.Enrol(ctx, f.now, req); !errors.Is(err, sentinelbus.ErrCode) {
+		t.Errorf("a used code = %v; want ErrCode", err)
+	}
+	req.Code = "ABCD-EFGH"
+	if _, _, err := f.sentinels.Enrol(ctx, f.now, req); !errors.Is(err, sentinelbus.ErrCode) {
+		t.Errorf("a wrong code = %v; want ErrCode", err)
+	}
+
+	entries, _ := f.audit.List(ctx, auditbus.Filter{Verb: auditbus.SentinelEnrol})
+	if len(entries) != 1 || entries[0].Actor.Kind != auditbus.ActorSentinel {
+		t.Errorf("sentinel.enrol entries = %+v", entries)
+	}
+}
+
+func TestACodeExpiresAfterThirtyMinutes(t *testing.T) {
+	f := setup(t)
+
+	code, _, err := f.sentinels.NewEnrolmentCode(t.Context(), f.now, f.owner, f.access, f.site.ID, "a-hall", sentinelbus.ProfileLinux)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pub, _, _ := ed25519.GenerateKey(nil)
+	_, _, err = f.sentinels.Enrol(t.Context(), f.now.Add(30*time.Minute), wire.EnrolRequest{Code: code, SignKey: pub, SealKey: make([]byte, 32)})
+	if !errors.Is(err, sentinelbus.ErrCode) {
+		t.Errorf("a thirty-minute-old code = %v; want ErrCode", err)
+	}
+}
+
+func TestNamesAndRoles(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	f.enrol(t, "a-office")
+
+	if _, _, err := f.sentinels.NewEnrolmentCode(ctx, f.now, f.owner, f.access, f.site.ID, "a-office", sentinelbus.ProfilePi5); !errors.Is(err, sentinelbus.ErrNameTaken) {
+		t.Errorf("a second a-office = %v; want ErrNameTaken", err)
+	}
+	for _, bad := range []string{"", "A-Office", "-a", "a_b", "a-office-that-is-far-too-long-to-be-a-name"} {
+		if _, _, err := f.sentinels.NewEnrolmentCode(ctx, f.now, f.owner, f.access, f.site.ID, bad, sentinelbus.ProfilePi5); !errors.Is(err, sentinelbus.ErrInvalid) {
+			t.Errorf("name %q = %v; want ErrInvalid", bad, err)
+		}
+	}
+
+	_, token, err := f.sites.Invite(ctx, f.now, f.owner, f.access, f.site.ID, "viewer.a@example.org", sitebus.RoleViewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer, _ := f.users.EnsurePerson(ctx, f.now, "viewer.a@example.org", "")
+	if _, err := f.sites.AcceptInvitation(ctx, f.now, viewer, token); err != nil {
+		t.Fatal(err)
+	}
+	va, _ := f.sites.Access(ctx, viewer.ID)
+
+	if _, _, err := f.sentinels.NewEnrolmentCode(ctx, f.now, viewer, va, f.site.ID, "a-hall", sentinelbus.ProfilePi5); !errors.Is(err, sitebus.ErrForbidden) {
+		t.Errorf("a viewer asking for a code = %v; want ErrForbidden", err)
+	}
+	if list, err := f.sentinels.Sentinels(ctx, va, f.site.ID); err != nil || len(list) != 1 {
+		t.Errorf("a viewer listing sentinels = %d, %v", len(list), err)
+	}
+}
+
+func TestOnlyTheEnrolledKeySigns(t *testing.T) {
+	f := setup(t)
+	b := f.enrol(t, "a-office")
+	body := []byte(`{}`)
+
+	if s, err := b.authenticate(t, f, body); err != nil || s.ID != b.sentinel.ID {
+		t.Fatalf("a good signature: %+v, %v", s, err)
+	}
+
+	_, stranger, _ := ed25519.GenerateKey(nil)
+	forged := box{sentinel: b.sentinel, key: stranger}
+	if _, err := forged.authenticate(t, f, body); !errors.Is(err, sentinelbus.ErrUnauthorized) {
+		t.Errorf("another key = %v; want ErrUnauthorized", err)
+	}
+
+	if err := f.sentinels.Retire(t.Context(), f.now, f.owner, f.access, f.site.ID, b.sentinel.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.authenticate(t, f, body); !errors.Is(err, sentinelbus.ErrUnauthorized) {
+		t.Errorf("a retired sentinel = %v; want ErrUnauthorized", err)
+	}
+
+	// Retiring frees the name.
+	f.enrol(t, "a-office")
+}
+
+func batch(s sentinelbus.Sentinel, items ...wire.Item) wire.Batch {
+	return wire.Batch{Protocol: wire.Protocol, Sentinel: s.ID.String(), Version: "v0.1.1", Items: items}
+}
+
+func TestABatchIsStoredOnce(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	b := f.enrol(t, "a-office")
+	at := f.now.Add(-time.Minute)
+
+	items := []wire.Item{
+		{Seq: 1, Kind: "observation", At: at, Iface: "wlan0", Metric: "wifi.rssi_dbm", Stance: "passive", N: 6, Min: -71, Max: -64, Mean: -67.5, Last: -66},
+		{Seq: 2, Kind: "event", At: at, Iface: "wlan0", Type: "join.disconnected", Body: jsontext.Value(`{"reason":3}`)},
+		{Seq: 3, Kind: "log", At: at, Source: "wpa_supplicant", Line: "wlan0: CTRL-EVENT-DISCONNECTED reason=3\x00"},
+		{Seq: 4, Kind: "link", At: at, Iface: "wlan0", State: jsontext.Value(`{"ssid":"HOME-MAIN"}`)},
+		{Seq: 5, Kind: "scan", At: at, Iface: "wlan0", APs: jsontext.Value(`[]`)},
+		{Seq: 6, Kind: "telepathy", At: at},
+		{Seq: 7, Kind: "event", At: f.now.AddDate(-1, 0, 0), Type: "join.ok"},
+		{Seq: 8, Kind: "event", At: at, Type: "x", Body: jsontext.Value(`{"s":"\u0000"}`)},
+	}
+
+	res, err := f.sentinels.Ingest(ctx, f.now, b.sentinel, batch(b.sentinel, items...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stored != 8 || res.New != 5 || res.Dropped != 3 {
+		t.Errorf("first send = %+v; want stored 8, 5 new, 3 dropped", res)
+	}
+
+	// The same batch again, as after a timeout, changes nothing.
+	res, err = f.sentinels.Ingest(ctx, f.now, b.sentinel, batch(b.sentinel, items...))
+	if err != nil || res.Stored != 8 || res.Repeats != 8 || res.New != 0 {
+		t.Errorf("a resend = %+v, %v; want 8 repeats", res, err)
+	}
+
+	for table, want := range map[string]int{"observation": 1, "event": 1, "log_line": 1, "link": 1, "scan": 1} {
+		if got := f.count(t, table); got != want {
+			t.Errorf("%s has %d rows; want %d", table, got, want)
+		}
+	}
+
+	// A heartbeat is an empty batch, and still records the sentinel as seen.
+	if res, err := f.sentinels.Ingest(ctx, f.now.Add(time.Minute), b.sentinel, batch(b.sentinel)); err != nil || res.Stored != 8 {
+		t.Errorf("a heartbeat = %+v, %v", res, err)
+	}
+
+	list, _ := f.sentinels.Sentinels(ctx, f.access, f.site.ID)
+	if len(list) != 1 || list[0].LastSeq != 8 || list[0].Version != "v0.1.1" || !list[0].LastSeenAt.Equal(f.now.Add(time.Minute)) {
+		t.Errorf("the sentinel after its batches = %+v", list)
+	}
+}
+
+func TestABatchMakesAMissingPartition(t *testing.T) {
+	f := setup(t)
+	b := f.enrol(t, "a-office")
+
+	// Two months on, with nothing having made that month's partitions.
+	later := f.now.AddDate(0, 2, 0)
+	res, err := f.sentinels.Ingest(t.Context(), later, b.sentinel, batch(b.sentinel,
+		wire.Item{Seq: 1, Kind: "log", At: later, Line: "hello"}))
+	if err != nil || res.New != 1 {
+		t.Fatalf("a batch in an unmade month = %+v, %v", res, err)
+	}
+}
+
+func TestABatchMustBeItsSignersOwn(t *testing.T) {
+	f := setup(t)
+	a, other := f.enrol(t, "a-office"), f.enrol(t, "a-hall")
+
+	if _, err := f.sentinels.Ingest(t.Context(), f.now, a.sentinel, batch(other.sentinel)); !errors.Is(err, sentinelbus.ErrInvalid) {
+		t.Errorf("a batch naming another sentinel = %v; want ErrInvalid", err)
+	}
+}
+
+func TestAnOldProtocolIsAHeartbeatOnly(t *testing.T) {
+	f := setup(t)
+	b := f.enrol(t, "a-office")
+
+	old := batch(b.sentinel, wire.Item{Seq: 1, Kind: "log", At: f.now, Line: "hello"})
+	old.Protocol = wire.Protocol - 2
+
+	res, err := f.sentinels.Ingest(t.Context(), f.now, b.sentinel, old)
+	if !errors.Is(err, sentinelbus.ErrProtocol) || res.Stored != 0 {
+		t.Errorf("an old protocol = %+v, %v; want ErrProtocol and nothing stored", res, err)
+	}
+	if f.count(t, "log_line") != 0 {
+		t.Error("an old protocol's items were stored")
+	}
+}
+
+// One item Postgres won't take is dropped and acknowledged; the rest of the
+// batch is kept, so it can't hold up the sentinel's outbox.
+func TestARefusedItemDoesntBlockTheBatch(t *testing.T) {
+	f := setup(t)
+	b := f.enrol(t, "a-office")
+	at := f.now.Add(-time.Minute)
+
+	res, err := f.sentinels.Ingest(t.Context(), f.now, b.sentinel, batch(b.sentinel,
+		wire.Item{Seq: 1, Kind: "log", At: at, Line: "before"},
+		wire.Item{Seq: 2, Kind: "scan", At: at, Iface: "wlan0", APs: jsontext.Value(`[{"signal_dbm":1e999999}]`)},
+		wire.Item{Seq: 3, Kind: "log", At: at, Line: "after"},
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stored != 3 || res.New != 2 || res.Dropped != 1 {
+		t.Errorf("a batch with a number beyond Postgres's range = %+v; want 2 stored, 1 dropped, all acknowledged", res)
+	}
+	if n := f.count(t, "log_line"); n != 2 {
+		t.Errorf("%d log lines; want both", n)
+	}
+}
+
+// A belfry first started early in a month still takes an item stamped late
+// in the month before.
+func TestPartitionsCoverTheMonthBefore(t *testing.T) {
+	f := setup(t)
+	b := f.enrol(t, "a-office")
+
+	start := time.Date(2027, 3, 3, 9, 0, 0, 0, time.UTC)
+	if err := f.sentinels.KeepPartitions(t.Context(), start); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := f.sentinels.Ingest(t.Context(), start, b.sentinel, batch(b.sentinel,
+		wire.Item{Seq: 1, Kind: "log", At: time.Date(2027, 2, 20, 12, 0, 0, 0, time.UTC), Line: "from February"}))
+	if err != nil || res.New != 1 {
+		t.Errorf("an item from 20 February, on 3 March = %+v, %v", res, err)
+	}
+}
