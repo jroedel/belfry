@@ -107,6 +107,13 @@ the Secret Service keyring is an alternative. Both sit behind
 `foundation/keyring`. On Windows it is DPAPI
 ([13](13-windows-sentinels.md)).
 
+**Run by hand**, for development and fixture mode, a sentinel has no
+service around it to hand it credentials. It then keeps its identity and
+keys in `identity.json` in its state directory (`--state`; by default
+`/var/lib/sentinel`, or `C:\ProgramData\belfry-sentinel` on Windows),
+readable only by its owner. `sentinel install` moves them into the
+credential store.
+
 **Its Tailscale node** is `tailscaled`'s on Linux, and embedded in the
 sentinel (`tsnet`) on Windows, where the PC may already belong to another
 tailnet ([13](13-windows-sentinels.md)).

@@ -74,7 +74,7 @@ type TailnetJoin struct {
 // the probes arrive; a sentinel uses its own default for anything absent.
 type Settings struct {
 	// BatchSeconds is how often a batch is sent when nothing hurries it.
-	BatchSeconds int `json:"batch_seconds,omitempty"`
+	BatchSeconds int `json:"batch_seconds,omitzero"`
 }
 
 // TimeAnswer is GET /v1/time: belfry's clock, for a sentinel whose own can't
@@ -93,7 +93,7 @@ type Batch struct {
 	// ClockOffsetMS is how far the sentinel's own clock is from belfry's,
 	// when it has had to sign with belfry's time instead (docs/05,
 	// "Reaching belfry"). Zero when its clock is good.
-	ClockOffsetMS int64 `json:"clock_offset_ms,omitempty"`
+	ClockOffsetMS int64 `json:"clock_offset_ms,omitzero"`
 
 	Items []Item `json:"items"`
 }
@@ -112,11 +112,11 @@ type Item struct {
 	// observation: a one-minute summary of one metric.
 	Metric string  `json:"metric,omitempty"`
 	Stance string  `json:"stance,omitempty"`
-	N      int     `json:"n,omitempty"`
-	Min    float64 `json:"min,omitempty"`
-	Max    float64 `json:"max,omitempty"`
-	Mean   float64 `json:"mean,omitempty"`
-	Last   float64 `json:"last,omitempty"`
+	N      int     `json:"n,omitzero"`
+	Min    float64 `json:"min,omitzero"`
+	Max    float64 `json:"max,omitzero"`
+	Mean   float64 `json:"mean,omitzero"`
+	Last   float64 `json:"last,omitzero"`
 
 	// event: something discrete, typed, with a body.
 	Type string         `json:"type,omitempty"`
