@@ -108,7 +108,7 @@ would run a stranger's code with this repository's secrets), by pushes to
 | `go.mod` tidy | `make tidy-check` | |
 | `go vet` for Linux and Windows, gofmt | `make lint` | The Windows packages sit behind build tags a Linux vet never opens |
 | staticcheck, pinned | `make staticcheck` | [11](11-install-update-and-releases.md) |
-| Unit tests with the race detector | `make test-unit` | No network, no radios: the sentinel's fixture mode stands in. Store tests reach a real Postgres 17 (a service container in CI, `make db-up` locally), each in a schema of its own; in CI a database that doesn't answer is a failure, not a skip |
+| Unit tests with the race detector | `make test-unit` | No network, no radios: the sentinel's fixture mode stands in. Store tests reach a real Postgres 15, the host's major version (a service container in CI, `make db-up` locally), each in a schema of its own; in CI a database that doesn't answer is a failure, not a skip |
 | Every target system builds | `make cross` | linux/amd64, linux/arm64, windows/amd64, windows/arm64 |
 | Shell tests | `make shell-test` | Runs every `scripts/*-test.sh`, so a new test needs no registration: the receiver end to end, the supersede check, the release key, the version rule, the workflows' names |
 | Scripts | `make check-scripts` | Each script parsed by its own shell, then pinned ShellCheck |
