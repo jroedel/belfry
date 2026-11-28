@@ -1,0 +1,12 @@
+# a-hall, a Pi on Wi-Fi in a hallway, for fixture mode (docs/11, "Testing
+# without a site"). Invented: the names, addresses and MACs are docs/README's
+# placeholders. Replayed from the top every minute or so.
+{"after_ms": 200, "item": {"kind": "link", "iface": "wlan0", "state": {"ssid": "HOME-MAIN", "bssid": "00:00:5e:00:53:1a", "band": "5", "channel": 36, "width_mhz": 80, "security": "wpa3-sae", "address": "192.0.2.41/24", "gateway": "192.0.2.1", "dns": ["192.0.2.1"]}}}
+{"after_ms": 200, "item": {"kind": "link", "iface": "eth0", "state": {"carrier": false}}}
+{"after_ms": 500, "item": {"kind": "scan", "iface": "wlan0", "aps": [{"bssid": "00:00:5e:00:53:1a", "ssid": "HOME-MAIN", "channel": 36, "signal_dbm": -61, "security": "wpa3-sae"}, {"bssid": "00:00:5e:00:53:1b", "ssid": "HOME-IOT", "channel": 6, "signal_dbm": -55, "security": "wpa2-psk"}, {"bssid": "00:00:5e:00:53:2a", "ssid": "GUEST", "channel": 149, "signal_dbm": -74, "security": "open"}]}}
+{"after_ms": 15000, "item": {"kind": "observation", "iface": "wlan0", "metric": "wifi.rssi_dbm", "stance": "passive", "n": 6, "min": -66, "max": -60, "mean": -62.5, "last": -61}}
+{"after_ms": 100, "item": {"kind": "observation", "iface": "wlan0", "metric": "probe.gateway.ms", "stance": "passive", "n": 6, "min": 1.8, "max": 9.4, "mean": 3.1, "last": 2.2}}
+{"after_ms": 15000, "item": {"kind": "log", "source": "wpa_supplicant", "line": "wlan0: CTRL-EVENT-DISCONNECTED bssid=00:00:5e:00:53:1a reason=3 locally_generated=0"}}
+{"after_ms": 50, "item": {"kind": "event", "iface": "wlan0", "type": "join.disconnected", "body": {"bssid": "00:00:5e:00:53:1a", "reason": 3, "phase": "post_handshake", "locally_generated": false}}}
+{"after_ms": 1800, "item": {"kind": "event", "iface": "wlan0", "type": "join.ok", "body": {"bssid": "00:00:5e:00:53:1a", "after_ms": 1750}}}
+{"after_ms": 25000, "item": {"kind": "observation", "iface": "wlan0", "metric": "wifi.rssi_dbm", "stance": "passive", "n": 6, "min": -67, "max": -61, "mean": -63.0, "last": -62}}

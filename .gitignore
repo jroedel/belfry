@@ -64,3 +64,6 @@ id_ed25519
 # tracked on purpose: they are how the project is built. The rest is not.
 .claude/worktrees/
 .claude/settings.local.json
+
+# A sentinel run by hand keeps its identity and outbox here (docs/11).
+/sentinel-state/

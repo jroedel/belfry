@@ -152,7 +152,28 @@ its staging folder) installs it.
 - **Testing without a site**: the sentinel has a **fixture mode** that replays
   recorded link, scan, log and port events (invented ones, in the
   repository) instead of reading real interfaces, so CI and development can
-  exercise everything up to belfry without radios.
+  exercise everything up to belfry without radios. Against a belfry on
+  this machine (`make db-up`, `make dev`), with a code from *Add a
+  sentinel* on a site's page:
+
+  ```
+  go run ./cmd/sentinel enrol --hub http://localhost:8470 --state ./sentinel-state ABCD-EFGH
+  go run ./cmd/sentinel run --state ./sentinel-state --fixture testdata/fixtures/a-hall.jsonl --every 10s
+  ```
+
+  The site's page then lists `a-hall` as heard from, and its reports are in
+  belfry's tables. A fixture file is JSON lines, each an item as the
+  protocol carries it ([05](05-sentinel-protocol.md)) without `seq` or
+  `at`, and how long to wait after it:
+  `{"after_ms": 1000, "item": {"kind": "event", "iface": "wlan0", "type": "join.ok"}}`.
+  Lines starting with `#` are comments. The file replays from the top when
+  it ends. `--hub` takes plain `http://` only for this machine; anywhere else
+  it is `https`. Until the real interfaces' readers exist, `sentinel run`
+  without `--fixture` says so and stops.
+- **`sentinel version`** prints one line, which the release workflow's gate
+  reads: `sentinel v0.1.0 linux/arm64 release-key SHA256:…`, the last word
+  being the compiled-in release key's fingerprint as `ssh-keygen -l` prints
+  it, or `none` for a build without one.
 
 ## Open questions
 
