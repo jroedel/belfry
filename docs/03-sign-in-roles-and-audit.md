@@ -83,7 +83,8 @@ There are no passwords.
   invitation can be withdrawn until it is used. A link that is used,
   withdrawn or expired says only that, whichever it was.
 - **The last admin.** A site keeps at least one admin: a site admin can't
-  demote or remove the site's last admin, themselves included. An owner
+  demote or remove the site's last admin, themselves included, whether by
+  changing the role or by accepting an invitation to a lesser one. An owner
   can, since an owner can always act at the site.
 - Archiving a site (owners) takes it off every list and frees its name. Its
   memberships and audit entries stay.

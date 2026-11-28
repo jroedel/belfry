@@ -309,3 +309,30 @@ func TestPeopleListsMembersAndOwners(t *testing.T) {
 		t.Errorf("owners = %+v", people.Owners)
 	}
 }
+
+// An admin can't step down to viewer by inviting their own address either:
+// the last-admin rule holds on every path to a role.
+func TestTheLastAdminCantInviteThemselvesDown(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	s := f.site(t, "Site A")
+	admin := f.join(t, s, "admin.a@example.org", sitebus.RoleAdmin)
+	aa := f.access(t, admin)
+
+	_, token, err := f.sites.Invite(ctx, f.now, admin, aa, s.ID, "admin.a@example.org", sitebus.RoleViewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.sites.AcceptInvitation(ctx, f.now, admin, token); !errors.Is(err, sitebus.ErrLastAdmin) {
+		t.Errorf("the last admin accepting a viewer invitation = %v; want ErrLastAdmin", err)
+	}
+	if a := f.access(t, admin); !a.CanAdmin(s.ID) {
+		t.Error("the site lost its last admin")
+	}
+
+	// With a second admin, the same step is allowed.
+	f.join(t, s, "admin.b@example.org", sitebus.RoleAdmin)
+	if _, err := f.sites.AcceptInvitation(ctx, f.now, admin, token); err != nil {
+		t.Errorf("stepping down with another admin there: %v", err)
+	}
+}

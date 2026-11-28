@@ -539,8 +539,18 @@ func (b *Business) AcceptInvitation(ctx context.Context, now time.Time, p userbu
 			Reason:     "accepted invitation " + inv.ID.String(),
 		}
 
+		// The last-admin rule holds here too: a site's only admin who
+		// invites their own address as a viewer and accepts would
+		// otherwise leave it with none, which ChangeRole refuses.
+		admins, err := store.LockAdmins(ctx, inv.SiteID)
+		if err != nil {
+			return err
+		}
+
 		before, err := store.Membership(ctx, p.ID, inv.SiteID)
 		switch {
+		case err == nil && before.Role == RoleAdmin && inv.Role != RoleAdmin && len(admins) <= 1:
+			return ErrLastAdmin
 		case err == nil:
 			entry.Verb = auditbus.MembershipChange
 			entry.Before = auditbus.JSON(map[string]string{"role": before.Role.String()})
