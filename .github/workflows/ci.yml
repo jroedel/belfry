@@ -1,0 +1,151 @@
+# Every pull request, and main. This workflow touches nothing outside GitHub:
+# deploy.yml follows it by name, once it succeeds on main, and ships belfry
+# (docs/15-ci-cd.md). From sum-app, with reconcile-checks' Windows job for
+# the sentinel.
+#
+# THE NAME IS LOAD-BEARING. deploy.yml is triggered by `workflow_run` on the
+# workflow called "CI". Rename this one and every deploy silently stops, with
+# no red anywhere. scripts/workflow-names-test.sh checks that the two agree.
+#
+# The trigger is `pull_request`, never `pull_request_target`. This repository
+# is public, so a pull request can come from anybody's fork, and
+# `pull_request_target` would run that fork's code with this repository's
+# token and secrets. Under `pull_request` a fork gets a read-only token and no
+# secrets, and this workflow needs neither.
+#
+# The checks are separate steps rather than one `make test`, so a red run
+# names what failed on its own line.
+#
+# Actions are pinned to a commit, with the version in a comment. A tag is a
+# moving pointer its owner can repoint, and a third-party action runs with
+# this workflow's token. Dependabot moves the pin and the comment together.
+# The SHAs are the siblings'.
+name: CI
+
+on:
+  # A pull request that changes only prose skips CI: no Markdown file is
+  # built into either binary or read by a test. GitHub skips only when EVERY
+  # changed file matches, so a pull request that also touches anything else
+  # runs in full.
+  pull_request:
+    paths-ignore:
+      - "**/*.md"
+
+  # No filter here, on purpose. A deploy that sees a newer commit on main
+  # stands down and leaves its change to that commit's deploy (scripts/
+  # deploy-ci, superseded). If a docs-only merge skipped CI, it would start no
+  # deploy, and a code change merged just before it would never reach the
+  # server, with nothing red to say so. A docs-only merge costs one redundant
+  # deploy instead.
+  push:
+    branches: [main]
+
+  # For go-version.yml: a pull request opened with the repository's token
+  # starts no workflow, so that workflow starts this one on its branch.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the older run. On main this is the
+# first layer of superseding: an overtaken commit usually never reaches the
+# deploy at all, because its CI never finishes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          # From go.mod, so there is no second place to bump the toolchain.
+          go-version-file: go.mod
+          cache: true
+
+      # The pinned ShellCheck and staticcheck, installed explicitly. The
+      # runner image has its own ShellCheck, of whatever version the image
+      # ships, and check-scripts refuses any but the pinned one rather than
+      # passing on a different opinion.
+      - name: install the pinned tools
+        run: |
+          make tools dev-tools
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: go.mod and go.sum are tidy
+        run: make tidy-check
+
+      # The Go steps turn themselves on with the first command under cmd/, so
+      # a step can never be red for want of code. (Not '**/*.go': the
+      # receiver's fake app under scripts/testdata is Go, and ./... never
+      # sees it.)
+      - name: lint (vet for Linux and Windows, gofmt)
+        if: hashFiles('cmd/**/*.go') != ''
+        run: make lint
+
+      - name: staticcheck
+        if: hashFiles('cmd/**/*.go') != ''
+        run: make staticcheck
+
+      - name: unit tests, with the race detector
+        if: hashFiles('cmd/**/*.go') != ''
+        run: make test-unit
+
+      - name: every target system builds
+        if: hashFiles('cmd/**/*.go') != ''
+        run: make cross
+
+      - name: shell tests
+        run: make shell-test
+
+      - name: scripts parse and pass ShellCheck
+        run: make check-scripts
+
+      - name: workflows pass actionlint
+        run: make check-workflows
+
+  # The sentinel on a real Windows machine (GitHub's hosted windows-latest),
+  # not a cross-compile: its service, DPAPI and wlanapi packages run there
+  # (docs/13-windows-sentinels.md). From reconcile-checks. Each step waits
+  # for the sentinel's first command, because hashFiles can't be used in a
+  # job's own `if`.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    # Git Bash, so scripts/go-test runs as it does on Linux. make is not on
+    # the runner, so the steps call go directly.
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: hashFiles('cmd/sentinel/*.go') != ''
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: vet
+        if: hashFiles('cmd/sentinel/*.go') != ''
+        run: go vet ./...
+
+      - name: unit tests, with the race detector
+        if: hashFiles('cmd/sentinel/*.go') != ''
+        run: GO=go scripts/go-test -race ./...
+
+      - name: the sentinel builds and answers version
+        if: hashFiles('cmd/sentinel/*.go') != ''
+        run: |
+          go build -trimpath -ldflags='-s -w -X main.version=v0.0.0-ci' -o sentinel.exe ./cmd/sentinel
+          out=$(./sentinel.exe version)
+          echo "$out"
+          [[ "$out" == "sentinel v0.0.0-ci windows/amd64"* ]] || { echo "the sentinel did not print its version"; exit 1; }

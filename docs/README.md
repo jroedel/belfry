@@ -30,6 +30,7 @@ read controllers (see [01](01-overview.md), "What it is not").
 | **Operations** | | |
 | [10 Remote access](10-remote-access.md) | The tailnet, tags and policy, SSH sessions granted for a time and taken back | drafting |
 | [11 Install, update and releases](11-install-update-and-releases.md) | Deploying belfry, installing a sentinel, sentinels updating themselves, CI, the signing key | drafting |
+| [15 CI and CD](15-ci-cd.md) | How the pipeline does what 11 decides: the checks, dependency and Go bumps, and where each piece came from in the sibling repositories | drafting |
 | [12 Threat model and privacy](12-threat-model-and-privacy.md) | What is protected, from whom, the controls, the safety of active stances, monitor mode and privacy | drafting |
 | **Platforms** | | |
 | [13 Windows sentinels](13-windows-sentinels.md) | Dedicated and shared PCs, what Windows can and can't report, the embedded tailnet node, the service, DPAPI, install, update and remote access | drafting |

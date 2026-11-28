@@ -1,2 +1,66 @@
-.DS_Store
+# Adapted from sum-app and reconcile-checks, before any code exists, so that
+# nothing private can reach this public repository by accident
+# (docs/12-threat-model-and-privacy.md).
+
+# Compiled binaries and release output, named after the commands.
+/belfry
+/sentinel
+/belfry-linux-amd64
+/sentinel-*
+/dist/
+/deploy-kit.tar.gz
+/SHA256SUMS
+/SHA256SUMS.sig
+*.exe
+*.test
+*.out
+*.prof
+coverage.*
+
+# Storage. A local database holds whatever was typed or observed into it:
+# belfry's dumps, a sentinel's outbox.
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.dump
+*.sql.gz
+/backups/
+
+# What a sentinel saw at a real site never belongs here. Fixtures are
+# invented and live under testdata/, written by hand.
+*.pcap
+*.pcapng
+*.cap
+
+# Configuration that carries a secret. The example files are tracked and are
+# the documentation; the real ones never are.
+config.toml
+*.env
+*.env.bak
+*.env.tmp
+.env*
+!config.example.toml
+!secrets.env.example
+
+# Keys of any kind. The release key's public half is allowed_signers, which
+# is tracked on purpose (docs/11-install-update-and-releases.md).
+*.key
+*.pem
+id_rsa
+id_ecdsa
+id_ed25519
+*_ed25519
+
+# Local tooling and editor state
+/tools/
+.idea/
+.vscode/
 *.swp
+.DS_Store
+
+# Claude Code working state. CLAUDE.md, settings.json and the skills are
+# tracked on purpose: they are how the project is built. The rest is not.
+.claude/worktrees/
+.claude/settings.local.json
