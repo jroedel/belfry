@@ -110,3 +110,7 @@ table.fields th { width: 35%; }
   .status.reporting { color: #7fd18a; }
   .status.silent { color: #f0b860; }
 }
+a.who { text-decoration: none; }
+a.who:hover { text-decoration: underline; }
+.notice { border: 1px solid var(--accent); border-radius: 6px; padding: 4px 16px; margin: 16px 0; }
+pre { overflow-x: auto; }

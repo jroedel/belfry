@@ -187,3 +187,34 @@ func TestAnAdminChangesTheProbeTargets(t *testing.T) {
 		t.Error("after resetting, the page doesn't show the defaults")
 	}
 }
+
+var shownKey = regexp.MustCompile(`<pre><code>(belfry_[^<]+)</code></pre>`)
+
+func TestAPersonMakesAndRevokesAKey(t *testing.T) {
+	s := newServer(t, nil)
+	owner := s.owner()
+
+	resp, body := s.do("POST", "/me/keys", url.Values{"name": {"Claude Code"}}, owner)
+	m := shownKey.FindStringSubmatch(body)
+	if resp.StatusCode != http.StatusOK || m == nil || !strings.Contains(body, "claude mcp add --transport http belfry https://belfry.example.org/mcp") {
+		t.Fatalf("making a key = %d:\n%s", resp.StatusCode, body)
+	}
+
+	// The key is shown once; the page lists it without it.
+	_, body = s.do("GET", "/me", nil, owner)
+	if strings.Contains(body, m[1]) || !strings.Contains(body, "Claude Code") {
+		t.Errorf("the page after making a key:\n%s", body)
+	}
+
+	_, body = s.do("GET", "/me", nil, owner)
+	id := regexp.MustCompile(`/me/keys/([0-9a-f-]{36})/revoke`).FindStringSubmatch(body)
+	if id == nil {
+		t.Fatalf("no revoke button:\n%s", body)
+	}
+	if resp, _ := s.do("POST", "/me/keys/"+id[1]+"/revoke", url.Values{}, owner); resp.StatusCode != http.StatusSeeOther {
+		t.Errorf("revoking = %d", resp.StatusCode)
+	}
+	if _, body := s.do("GET", "/me", nil, owner); !strings.Contains(body, "revoked") {
+		t.Errorf("the page doesn't show the key revoked:\n%s", body)
+	}
+}

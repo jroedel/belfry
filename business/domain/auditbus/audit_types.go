@@ -75,6 +75,8 @@ var (
 	InvitationCreate   = newVerb("invitation.create")
 	InvitationWithdraw = newVerb("invitation.withdraw")
 	SessionRevoke      = newVerb("session.revoke")
+	KeyCreate          = newVerb("key.create")
+	KeyRevoke          = newVerb("key.revoke")
 	SentinelEnrol      = newVerb("sentinel.enrol")
 	SentinelRetire     = newVerb("sentinel.retire")
 	EnrolmentCode      = newVerb("enrolment.code")
