@@ -39,3 +39,11 @@ func InTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) err
 
 	return nil
 }
+
+// Transactor is InTx bound to pool, as a function a bus can hold without
+// knowing about pools: the bus runs fn on the transaction as a DB.
+func Transactor(pool *pgxpool.Pool) func(ctx context.Context, fn func(tx DB) error) error {
+	return func(ctx context.Context, fn func(tx DB) error) error {
+		return InTx(ctx, pool, func(tx pgx.Tx) error { return fn(tx) })
+	}
+}

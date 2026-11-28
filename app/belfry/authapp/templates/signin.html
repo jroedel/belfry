@@ -1,0 +1,12 @@
+{{define "content"}}
+<h1>Sign in</h1>
+<p class="muted">belfry emails you a six-digit code. There is no password.</p>
+{{with .Data.Problem}}<p class="error">{{.}}</p>{{end}}
+<form class="stack" method="post" action="/signin">
+  <label>Email address
+    <input type="email" name="email" value="{{.Data.Email}}" autocomplete="email" autofocus required>
+  </label>
+  <input type="hidden" name="next" value="{{.Data.Next}}">
+  <button>Send me a code</button>
+</form>
+{{end}}

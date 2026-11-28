@@ -26,6 +26,22 @@ url = "postgres://belfry:belfry@127.0.0.1:5433/belfry?sslmode=disable"
 # The pool's size. Shared hosting limits connections per account.
 # max_conns = 4
 
+[mail]
+# The authenticated SMTP relay sign-in codes go through. Left out, mail is
+# written to the log instead, which belfry allows only when base_url is this
+# machine. On the server these come from secrets.env (SMTP_*, MAIL_FROM).
+# host = "mail.example.org"
+# port = 587
+# user = ""
+# password = ""
+# from = "belfry@example.org"
+# from_name = "belfry"
+
+[bootstrap]
+# A one-time secret that makes the first owner at /bootstrap (docs/03). Once
+# someone has used it, the page closes for good. Empty turns the page off.
+secret = "local-bootstrap-secret"
+
 [log]
 # debug, info, warn or error.
 level = "info"

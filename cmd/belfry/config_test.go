@@ -25,6 +25,11 @@ const goodConfig = `
 [db]
 url = "postgres://belfry:s3cret@db.example.org:5432/belfry"
 
+[mail]
+host = "mail.example.org"
+from = "belfry@example.org"
+password = "mailpass"
+
 [server]
 addr = "127.0.0.1:8470"
 base_url = "https://belfry.example.org/"
@@ -78,7 +83,7 @@ func TestSummaryNeverShowsTheDatabase(t *testing.T) {
 	}
 
 	got := cfg.summary("abc123")
-	for _, secret := range []string{"s3cret", "db.example.org", "postgres://"} {
+	for _, secret := range []string{"s3cret", "db.example.org", "postgres://", "mailpass", "mail.example.org"} {
 		if strings.Contains(got, secret) {
 			t.Errorf("summary shows %q:\n%s", secret, got)
 		}
@@ -95,8 +100,9 @@ func TestLoadConfigRefuses(t *testing.T) {
 		want string
 	}{
 		{"an unknown key", goodConfig + "\n[nope]\npath = \"x.db\"\n", "nope.path. Check them for a typo"},
+		{"no relay for a public address", "[db]\nurl = \"postgres://x@127.0.0.1/x\"\n[server]\naddr = \"127.0.0.1:8470\"\nbase_url = \"https://belfry.example.org\"\n", "needs [mail] host"},
 		{"no database", "[server]\naddr = \"127.0.0.1:8470\"\nbase_url = \"https://belfry.example.org\"\n", "needs [db] url"},
-		{"a negative pool", strings.Replace(goodConfig, "[server]", "max_conns = -1\n\n[server]", 1), "[db] max_conns -1"},
+		{"a negative pool", strings.Replace(goodConfig, "[mail]", "max_conns = -1\n\n[mail]", 1), "[db] max_conns -1"},
 		{"no addr", "[server]\nbase_url = \"https://belfry.example.org\"\n", "needs [server] addr"},
 		{"an addr on every interface", "[server]\naddr = \":8470\"\nbase_url = \"https://belfry.example.org\"\n", "loopback only"},
 		{"a public addr", "[server]\naddr = \"0.0.0.0:8470\"\nbase_url = \"https://belfry.example.org\"\n", "loopback only"},
