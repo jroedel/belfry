@@ -242,8 +242,10 @@ There are two databases, and they follow different rules
   applied in order under an advisory lock. **Migrations only add**, so the
   previous binary still runs on the new schema, and that is what makes the
   deploy's rollback safe. A destructive change takes two releases, and its
-  second migration is marked breaking. `belfry -check` refuses a binary
-  whose migrations would fail.
+  second migration starts with `-- migrate: breaking`. `belfry -check`
+  refuses a binary whose migrations would fail. Tests reach a real
+  Postgres through `foundation/pgdb/pgtest`, each in a schema of its own:
+  `make db-up` starts one in Docker, and CI runs one as a service.
 - **The sentinel's SQLite**: the siblings' rules apply, because each one
   was learned the hard way. Each store owns idempotent
   `CREATE TABLE IF NOT EXISTS … STRICT` DDL. A later column arrives as an
