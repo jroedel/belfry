@@ -184,6 +184,12 @@ type Item struct {
 	At    time.Time `json:"at"`
 	Iface string    `json:"iface,omitempty"`
 
+	// Target is the server a probe's observation or event is about, as the
+	// site's settings name it (an address, a host name or a URL), or
+	// "gateway" for the link's own. Empty when the item is about no one
+	// server.
+	Target string `json:"target,omitempty"`
+
 	// observation: a one-minute summary of one metric.
 	Metric string  `json:"metric,omitempty"`
 	Stance string  `json:"stance,omitempty"`

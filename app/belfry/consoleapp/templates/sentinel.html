@@ -27,7 +27,7 @@
   <tbody>
   {{range .}}
   <tr>
-    <td>{{.Metric}}{{with .Iface}} <span class="muted">{{.}}</span>{{end}}</td>
+    <td>{{.Metric}}{{with .Target}} {{.}}{{end}}{{with .Iface}} <span class="muted">{{.}}</span>{{end}}</td>
     <td>{{printf "%g" .Last}}</td><td>{{printf "%.1f" .Mean}}</td><td>{{printf "%g" .Min}} – {{printf "%g" .Max}}</td>
     <td>{{.At.Format "15:04"}}</td>
   </tr>
@@ -57,7 +57,7 @@
   <thead><tr><th>At (UTC)</th><th>Event</th></tr></thead>
   <tbody>
   {{range .}}
-  <tr><td>{{.At.Format "01-02 15:04:05"}}</td><td>{{.Type}}{{with .Iface}} <span class="muted">{{.}}</span>{{end}}{{with .Body}}<br><code>{{.}}</code>{{end}}</td></tr>
+  <tr><td>{{.At.Format "01-02 15:04:05"}}</td><td>{{.Type}}{{with .Target}} {{.}}{{end}}{{with .Iface}} <span class="muted">{{.}}</span>{{end}}{{with .Body}}<br><code>{{.}}</code>{{end}}</td></tr>
   {{end}}
   </tbody>
 </table>

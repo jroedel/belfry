@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/jroedel/belfry/app/sentinel"
 )
 
 // The release workflow's gate matches this line with
@@ -31,10 +34,12 @@ func TestVersionLine(t *testing.T) {
 	}
 }
 
-func TestRunWithoutAFixtureSaysWhy(t *testing.T) {
+// Without a fixture, run starts the real probes, which only an enrolled
+// sentinel does; this one never gets that far, so nothing is probed.
+func TestRunBeforeEnrolmentSaysSo(t *testing.T) {
 	var out bytes.Buffer
 	err := run([]string{"run", "--state", t.TempDir()}, &out, &out)
-	if _, ok := err.(usageError); !ok || !strings.Contains(err.Error(), "--fixture") {
-		t.Errorf("run with no fixture = %v", err)
+	if !errors.Is(err, sentinel.ErrNotEnrolled) {
+		t.Errorf("run before enrolment = %v, want ErrNotEnrolled", err)
 	}
 }

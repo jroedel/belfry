@@ -244,14 +244,14 @@ func (s *Store) insertItem(ctx context.Context, sn sentinelbus.Sentinel, kind wi
 	switch kind {
 	case wire.KindObservation:
 		_, err = s.db.Exec(ctx, `
-			INSERT INTO observation (sentinel_id, site_id, at, seq, iface, metric, stance, n, min, max, mean, last)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-			sn.ID, sn.SiteID, it.At, it.Seq, it.Iface, it.Metric, it.Stance, it.N, it.Min, it.Max, it.Mean, it.Last)
+			INSERT INTO observation (sentinel_id, site_id, at, seq, iface, target, metric, stance, n, min, max, mean, last)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+			sn.ID, sn.SiteID, it.At, it.Seq, it.Iface, it.Target, it.Metric, it.Stance, it.N, it.Min, it.Max, it.Mean, it.Last)
 	case wire.KindEvent:
 		_, err = s.db.Exec(ctx, `
-			INSERT INTO event (sentinel_id, site_id, at, seq, iface, type, body)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			sn.ID, sn.SiteID, it.At, it.Seq, it.Iface, it.Type, jsonb(it.Body))
+			INSERT INTO event (sentinel_id, site_id, at, seq, iface, target, type, body)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			sn.ID, sn.SiteID, it.At, it.Seq, it.Iface, it.Target, it.Type, jsonb(it.Body))
 	case wire.KindLog:
 		_, err = s.db.Exec(ctx, `
 			INSERT INTO log_line (sentinel_id, site_id, at, seq, source, line)
@@ -321,15 +321,15 @@ func (s *Store) Report(ctx context.Context, sentinelID uuid.UUID, since time.Tim
 	}
 
 	metrics, err := s.db.Query(ctx, `
-		SELECT DISTINCT ON (iface, metric) at, iface, metric, stance, n, min, max, mean, last FROM observation
+		SELECT DISTINCT ON (iface, metric, target) at, iface, target, metric, stance, n, min, max, mean, last FROM observation
 		WHERE sentinel_id = $1 AND at > $2
-		ORDER BY iface, metric, at DESC, seq DESC`, sentinelID, since)
+		ORDER BY iface, metric, target, at DESC, seq DESC`, sentinelID, since)
 	if err != nil {
 		return r, err
 	}
 	r.Metrics, err = pgx.CollectRows(metrics, func(row pgx.CollectableRow) (sentinelbus.Metric, error) {
 		var m sentinelbus.Metric
-		err := row.Scan(&m.At, &m.Iface, &m.Metric, &m.Stance, &m.N, &m.Min, &m.Max, &m.Mean, &m.Last)
+		err := row.Scan(&m.At, &m.Iface, &m.Target, &m.Metric, &m.Stance, &m.N, &m.Min, &m.Max, &m.Mean, &m.Last)
 		m.At = m.At.UTC()
 		return m, err
 	})
@@ -338,7 +338,7 @@ func (s *Store) Report(ctx context.Context, sentinelID uuid.UUID, since time.Tim
 	}
 
 	events, err := s.db.Query(ctx, `
-		SELECT at, iface, type, body FROM event WHERE sentinel_id = $1 AND at > $2
+		SELECT at, iface, target, type, body FROM event WHERE sentinel_id = $1 AND at > $2
 		ORDER BY at DESC, seq DESC LIMIT $3`, sentinelID, since, limit)
 	if err != nil {
 		return r, err
@@ -348,7 +348,7 @@ func (s *Store) Report(ctx context.Context, sentinelID uuid.UUID, since time.Tim
 			e    sentinelbus.Event
 			body []byte
 		)
-		err := row.Scan(&e.At, &e.Iface, &e.Type, &body)
+		err := row.Scan(&e.At, &e.Iface, &e.Target, &e.Type, &body)
 		e.At, e.Body = e.At.UTC(), body
 		return e, err
 	})
