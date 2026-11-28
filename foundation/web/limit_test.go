@@ -134,9 +134,19 @@ func TestTheForwardedHeaderIsBelievedOnlyWhenSomethingIsInFront(t *testing.T) {
 	r.RemoteAddr = "127.0.0.1:5001"
 	r.Header.Set("X-Forwarded-For", "203.0.113.9, 10.0.0.1")
 
-	if got := web.ClientIP(r, true); got != "203.0.113.9" {
-		t.Errorf("behind a proxy the address is %q, want the leftmost entry", got)
+	// Apache appends the address it was connected from; anything to its
+	// left is what the client sent, and the client can write anything.
+	if got := web.ClientIP(r, true); got != "10.0.0.1" {
+		t.Errorf("behind a proxy the address is %q, want the rightmost entry, the one Apache added", got)
 	}
+
+	// Sent as two header lines, the last line's last entry is still Apache's.
+	r.Header.Set("X-Forwarded-For", "198.51.100.7")
+	r.Header.Add("X-Forwarded-For", "203.0.113.9")
+	if got := web.ClientIP(r, true); got != "203.0.113.9" {
+		t.Errorf("with two header lines the address is %q, want the last one's", got)
+	}
+	r.Header.Set("X-Forwarded-For", "203.0.113.9, 10.0.0.1")
 
 	// With nothing in front, the header is a string a stranger sent us.
 	if got := web.ClientIP(r, false); got != "127.0.0.1" {
