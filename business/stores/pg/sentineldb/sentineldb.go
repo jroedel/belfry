@@ -1,0 +1,243 @@
+// Package sentineldb keeps sentinelbus's sentinels, their keys and codes,
+// and what they report, in Postgres (migration 0005_sentinels).
+package sentineldb
+
+import (
+	"context"
+	"errors"
+	"time"
+	"uuid"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jroedel/belfry/business/domain/sentinelbus"
+	"github.com/jroedel/belfry/business/wire"
+	"github.com/jroedel/belfry/foundation/pgdb"
+)
+
+// Store is sentinelbus.Storer on Postgres.
+type Store struct {
+	db pgdb.DB
+}
+
+// New is a Store on db, a pool or a transaction.
+func New(db pgdb.DB) *Store { return &Store{db: db} }
+
+// WithTx is this Store writing inside tx.
+func (s *Store) WithTx(tx pgdb.DB) sentinelbus.Storer { return &Store{db: tx} }
+
+func notFound(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sentinelbus.ErrNotFound
+	}
+	return err
+}
+
+func pgCode(err error) (string, string) {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return pgErr.Code, pgErr.ConstraintName
+	}
+	return "", ""
+}
+
+func orZeroTime(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return t.UTC()
+}
+
+func (s *Store) InsertEnrolmentCode(ctx context.Context, c sentinelbus.EnrolmentCode) error {
+	_, err := s.db.Exec(ctx, `
+		INSERT INTO enrolment_code (id, site_id, hash, name, profile, created_by, created_at, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		c.ID, c.SiteID, c.Hash, c.Name, c.Profile.String(), c.CreatedBy, c.CreatedAt, c.ExpiresAt)
+	return err
+}
+
+func (s *Store) NameInUse(ctx context.Context, siteID uuid.UUID, name string, now time.Time) (bool, error) {
+	var taken bool
+	err := s.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM sentinel WHERE site_id = $1 AND name = $2 AND retired_at IS NULL)
+		    OR EXISTS (SELECT 1 FROM enrolment_code WHERE site_id = $1 AND name = $2 AND used_at IS NULL AND expires_at > $3)`,
+		siteID, name, now).Scan(&taken)
+	return taken, err
+}
+
+func (s *Store) ClaimEnrolmentCode(ctx context.Context, hash []byte, sentinelID uuid.UUID, now time.Time) (sentinelbus.EnrolmentCode, error) {
+	var (
+		c       sentinelbus.EnrolmentCode
+		profile string
+	)
+	err := s.db.QueryRow(ctx, `
+		UPDATE enrolment_code SET used_at = $3, sentinel_id = $2
+		WHERE hash = $1 AND used_at IS NULL AND expires_at > $3
+		RETURNING id, site_id, name, profile, created_by, created_at, expires_at`,
+		hash, sentinelID, now).
+		Scan(&c.ID, &c.SiteID, &c.Name, &profile, &c.CreatedBy, &c.CreatedAt, &c.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, sentinelbus.ErrCode
+	}
+	if err != nil {
+		return c, err
+	}
+
+	c.Profile, err = sentinelbus.ParseProfile(profile)
+	c.Hash, c.UsedAt, c.SentinelID = hash, now, sentinelID
+	return c, err
+}
+
+func (s *Store) InsertSentinel(ctx context.Context, sn sentinelbus.Sentinel) error {
+	_, err := s.db.Exec(ctx, `
+		INSERT INTO sentinel (id, site_id, name, profile, enrolled_at, version, os, arch, hostname)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		sn.ID, sn.SiteID, sn.Name, sn.Profile.String(), sn.EnrolledAt, sn.Version, sn.OS, sn.Arch, sn.Hostname)
+
+	if code, constraint := pgCode(err); code == "23505" && constraint == "sentinel_name" {
+		return sentinelbus.ErrNameTaken
+	}
+	return err
+}
+
+func (s *Store) InsertKey(ctx context.Context, k sentinelbus.Key) error {
+	_, err := s.db.Exec(ctx, `
+		INSERT INTO sentinel_key (id, sentinel_id, sign_key, seal_key, created_at)
+		VALUES ($1, $2, $3, $4, $5)`,
+		k.ID, k.SentinelID, []byte(k.SignKey), k.SealKey, k.CreatedAt)
+	return err
+}
+
+const sentinelColumns = `id, site_id, name, profile, enrolled_at, retired_at, version, os, arch, hostname,
+	last_seq, last_seen_at, clock_offset_ms`
+
+func scanSentinel(row pgx.Row) (sentinelbus.Sentinel, error) {
+	var (
+		sn              sentinelbus.Sentinel
+		profile         string
+		retired, seenAt *time.Time
+	)
+	err := row.Scan(&sn.ID, &sn.SiteID, &sn.Name, &profile, &sn.EnrolledAt, &retired, &sn.Version, &sn.OS,
+		&sn.Arch, &sn.Hostname, &sn.LastSeq, &seenAt, &sn.ClockOffsetMS)
+	if err != nil {
+		return sn, notFound(err)
+	}
+
+	sn.Profile, err = sentinelbus.ParseProfile(profile)
+	sn.EnrolledAt, sn.RetiredAt, sn.LastSeenAt = sn.EnrolledAt.UTC(), orZeroTime(retired), orZeroTime(seenAt)
+	return sn, err
+}
+
+func (s *Store) SentinelByID(ctx context.Context, id uuid.UUID) (sentinelbus.Sentinel, error) {
+	return scanSentinel(s.db.QueryRow(ctx, "SELECT "+sentinelColumns+" FROM sentinel WHERE id = $1", id))
+}
+
+func (s *Store) LockSentinel(ctx context.Context, id uuid.UUID) (sentinelbus.Sentinel, error) {
+	return scanSentinel(s.db.QueryRow(ctx, "SELECT "+sentinelColumns+" FROM sentinel WHERE id = $1 FOR UPDATE", id))
+}
+
+func (s *Store) LiveKey(ctx context.Context, sentinelID uuid.UUID) (sentinelbus.Key, error) {
+	var (
+		k    sentinelbus.Key
+		sign []byte
+	)
+	err := s.db.QueryRow(ctx, `
+		SELECT id, sentinel_id, sign_key, seal_key, created_at
+		FROM sentinel_key WHERE sentinel_id = $1 AND revoked_at IS NULL`, sentinelID).
+		Scan(&k.ID, &k.SentinelID, &sign, &k.SealKey, &k.CreatedAt)
+	k.SignKey = sign
+	return k, notFound(err)
+}
+
+func (s *Store) Sentinels(ctx context.Context, siteID uuid.UUID) ([]sentinelbus.Sentinel, error) {
+	rows, err := s.db.Query(ctx,
+		"SELECT "+sentinelColumns+" FROM sentinel WHERE site_id = $1 AND retired_at IS NULL ORDER BY name", siteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []sentinelbus.Sentinel
+	for rows.Next() {
+		sn, err := scanSentinel(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sn)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) Retire(ctx context.Context, id uuid.UUID, now time.Time) (bool, error) {
+	tag, err := s.db.Exec(ctx, "UPDATE sentinel SET retired_at = $2 WHERE id = $1 AND retired_at IS NULL", id, now)
+	if err != nil || tag.RowsAffected() == 0 {
+		return false, err
+	}
+
+	_, err = s.db.Exec(ctx, "UPDATE sentinel_key SET revoked_at = $2 WHERE sentinel_id = $1 AND revoked_at IS NULL", id, now)
+	return err == nil, err
+}
+
+func (s *Store) Seen(ctx context.Context, sn sentinelbus.Sentinel) error {
+	_, err := s.db.Exec(ctx, `
+		UPDATE sentinel SET last_seq = $2, last_seen_at = $3, version = $4, clock_offset_ms = $5
+		WHERE id = $1`,
+		sn.ID, sn.LastSeq, sn.LastSeenAt, sn.Version, sn.ClockOffsetMS)
+	return err
+}
+
+// jsonb is a jsonb column's value: NULL for no JSON.
+func jsonb(v []byte) any {
+	if len(v) == 0 {
+		return nil
+	}
+	return string(v)
+}
+
+func (s *Store) InsertItem(ctx context.Context, sn sentinelbus.Sentinel, kind wire.Kind, it wire.Item) error {
+	var err error
+
+	switch kind {
+	case wire.KindObservation:
+		_, err = s.db.Exec(ctx, `
+			INSERT INTO observation (sentinel_id, site_id, at, seq, iface, metric, stance, n, min, max, mean, last)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+			sn.ID, sn.SiteID, it.At, it.Seq, it.Iface, it.Metric, it.Stance, it.N, it.Min, it.Max, it.Mean, it.Last)
+	case wire.KindEvent:
+		_, err = s.db.Exec(ctx, `
+			INSERT INTO event (sentinel_id, site_id, at, seq, iface, type, body)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			sn.ID, sn.SiteID, it.At, it.Seq, it.Iface, it.Type, jsonb(it.Body))
+	case wire.KindLog:
+		_, err = s.db.Exec(ctx, `
+			INSERT INTO log_line (sentinel_id, site_id, at, seq, source, line)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
+			sn.ID, sn.SiteID, it.At, it.Seq, it.Source, it.Line)
+	case wire.KindLink:
+		_, err = s.db.Exec(ctx, `
+			INSERT INTO link (sentinel_id, site_id, at, seq, iface, state)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
+			sn.ID, sn.SiteID, it.At, it.Seq, it.Iface, jsonb(it.State))
+	case wire.KindScan:
+		_, err = s.db.Exec(ctx, `
+			INSERT INTO scan (sentinel_id, site_id, at, seq, iface, aps)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
+			sn.ID, sn.SiteID, it.At, it.Seq, it.Iface, jsonb(it.APs))
+	default:
+		return errors.New("no table for item kind " + kind.String())
+	}
+
+	// 23514: no partition of the table holds the row's time.
+	if code, _ := pgCode(err); code == "23514" {
+		return sentinelbus.ErrNoPartition
+	}
+	return err
+}
+
+func (s *Store) EnsureMonth(ctx context.Context, t time.Time) error {
+	for _, table := range sentinelbus.Tables {
+		if err := pgdb.EnsureMonth(ctx, s.db, table, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}

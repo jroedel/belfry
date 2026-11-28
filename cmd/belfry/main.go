@@ -21,14 +21,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jroedel/belfry/app/belfry/authapp"
 	"github.com/jroedel/belfry/app/belfry/consoleapp"
+	"github.com/jroedel/belfry/app/belfry/ingestapp"
 	"github.com/jroedel/belfry/app/sdk/health"
 	"github.com/jroedel/belfry/app/sdk/mid"
 	"github.com/jroedel/belfry/app/sdk/page"
 	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
 	"github.com/jroedel/belfry/business/stores/pg"
 	"github.com/jroedel/belfry/business/stores/pg/auditdb"
+	"github.com/jroedel/belfry/business/stores/pg/sentineldb"
 	"github.com/jroedel/belfry/business/stores/pg/sitedb"
 	"github.com/jroedel/belfry/business/stores/pg/userdb"
 	"github.com/jroedel/belfry/foundation/build"
@@ -104,12 +107,22 @@ func run() error {
 
 	audit := auditbus.New(auditdb.New(pool))
 	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
+	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool))
+
+	// The partitions sentinels' reports go in are made before serving, so
+	// the first batch never waits on DDL, and then every hour, so a new
+	// month's are there long before it starts.
+	if err := sentinels.KeepPartitions(ctx, time.Now()); err != nil {
+		return err
+	}
+	go keepPartitions(ctx, log, sentinels)
 
 	handler, err := routes(deps{
 		log:       log,
 		ready:     func(ctx context.Context) error { return migrator.Verify(ctx, pool) },
 		users:     users,
 		sites:     sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool)),
+		sentinels: sentinels,
 		audit:     audit,
 		mail:      sender,
 		baseURL:   cfg.Server.BaseURL,
@@ -120,6 +133,25 @@ func run() error {
 	}
 
 	return web.Serve(ctx, log, cfg.Server.ShutdownGrace.Duration, cfg.Server.Addr, handler)
+}
+
+// keepPartitions runs KeepPartitions every hour until ctx ends. A failure is
+// logged and tried again next hour; a batch that meets a missing partition
+// makes it itself, so nothing is lost meanwhile.
+func keepPartitions(ctx context.Context, log *slog.Logger, sentinels *sentinelbus.Business) {
+	tick := time.NewTicker(time.Hour)
+	defer tick.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-tick.C:
+			if err := sentinels.KeepPartitions(ctx, now); err != nil && ctx.Err() == nil {
+				log.Error("making next month's partitions", "err", err)
+			}
+		}
+	}
 }
 
 // mailer is the relay, or the log when none is configured (which loadConfig
@@ -191,41 +223,48 @@ func runCheck(cfg config, migrator pgdb.Migrator) error {
 	return nil
 }
 
-// routes is every route the app answers, inside the middleware every request
-// passes through. The order of the chain is the order it is read in: the
-// request id first, so the request line and a panic line share it; logging
-// outside panics, so a panic still gets its request line; headers before
-// anything can write a body.
+// routes is every route the app answers: the console's, and the sentinel
+// protocol's under /v1/, each inside its own chain.
 //
-// Then the gates. SameOriginOnly refuses a write no page of this site made,
-// before anything acts on it; MaxBody caps every body, since nothing belfry
-// takes from a browser is large; Authenticate reads the session cookie and
-// refuses nobody, so the sign-in pages live in the same chain as what they
-// protect, and mid.Require on a route does the refusing.
+// The order of a chain is the order it is read in: the request id first, so
+// the request line and a panic line share it; logging outside panics, so a
+// panic still gets its request line; headers before anything can write a
+// body.
+//
+// Then the console's gates. SameOriginOnly refuses a write no page of this
+// site made, before anything acts on it; MaxBody caps every body, since
+// nothing belfry takes from a browser is large; Authenticate reads the
+// session cookie and refuses nobody, so the sign-in pages live in the same
+// chain as what they protect, and mid.Require on a route does the refusing.
+//
+// The protocol's chain has none of those: a sentinel has no session and no
+// Origin, and a batch is larger than 64 KB. Each of its routes caps its own
+// body, and the signature on it is the gate.
 func routes(d deps) (http.Handler, error) {
-	mux := http.NewServeMux()
+	console := http.NewServeMux()
 
 	pages, err := page.NewRenderer(d.log)
 	if err != nil {
 		return nil, err
 	}
 
-	mux.Handle("GET /healthz", health.Handler(d.log, build.Commit(), d.ready))
-	page.Static(mux)
+	console.Handle("GET /healthz", health.Handler(d.log, build.Commit(), d.ready))
+	page.Static(console)
 
-	err = consoleapp.Routes(mux, consoleapp.Config{
-		Log:     d.log,
-		Sites:   d.sites,
-		Audit:   d.audit,
-		Mail:    d.mail,
-		Pages:   pages,
-		BaseURL: d.baseURL,
+	err = consoleapp.Routes(console, consoleapp.Config{
+		Log:       d.log,
+		Sites:     d.sites,
+		Sentinels: d.sentinels,
+		Audit:     d.audit,
+		Mail:      d.mail,
+		Pages:     pages,
+		BaseURL:   d.baseURL,
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	err = authapp.Routes(mux, authapp.Config{
+	err = authapp.Routes(console, authapp.Config{
 		Log:             d.log,
 		Users:           d.users,
 		Mail:            d.mail,
@@ -236,14 +275,22 @@ func routes(d deps) (http.Handler, error) {
 		return nil, err
 	}
 
+	protocol := http.NewServeMux()
+	ingestapp.Routes(protocol, ingestapp.Config{Log: d.log, Sentinels: d.sentinels})
+
+	mux := http.NewServeMux()
+	mux.Handle("/", web.Wrap(console,
+		web.SameOriginOnly(d.baseURL),
+		web.MaxBody(maxBody),
+		mid.Authenticate(d.log, d.users, time.Now),
+	))
+	mux.Handle("/v1/", protocol)
+
 	return web.Wrap(mux,
 		web.RequestID(),
 		web.Logging(d.log),
 		web.Panics(d.log),
 		web.SecureHeaders(page.Policy()),
-		web.SameOriginOnly(d.baseURL),
-		web.MaxBody(maxBody),
-		mid.Authenticate(d.log, d.users, time.Now),
 	), nil
 }
 
@@ -257,6 +304,7 @@ type deps struct {
 	ready     func(context.Context) error
 	users     *userbus.Business
 	sites     *sitebus.Business
+	sentinels *sentinelbus.Business
 	audit     *auditbus.Business
 	mail      mail.Sender
 	baseURL   string

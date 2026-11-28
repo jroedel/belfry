@@ -15,10 +15,12 @@ import (
 
 	"github.com/jroedel/belfry/app/sdk/mid"
 	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
 	"github.com/jroedel/belfry/business/stores/pg/auditdb"
 	"github.com/jroedel/belfry/business/stores/pg/dbtest"
+	"github.com/jroedel/belfry/business/stores/pg/sentineldb"
 	"github.com/jroedel/belfry/business/stores/pg/sitedb"
 	"github.com/jroedel/belfry/business/stores/pg/userdb"
 	"github.com/jroedel/belfry/foundation/mail"
@@ -48,13 +50,17 @@ func newServer(t *testing.T, ready func(context.Context) error) server {
 	audit := auditbus.New(auditdb.New(pool))
 	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
 	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool))
+	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool))
+	if err := sentinels.KeepPartitions(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	rec := &mail.Recorder{}
 
 	if ready == nil {
 		ready = func(context.Context) error { return nil }
 	}
 
-	h, err := routes(deps{log: log, ready: ready, users: users, sites: sites, audit: audit, mail: rec, baseURL: testBase, bootstrap: testBootstrap})
+	h, err := routes(deps{log: log, ready: ready, users: users, sites: sites, sentinels: sentinels, audit: audit, mail: rec, baseURL: testBase, bootstrap: testBootstrap})
 	if err != nil {
 		t.Fatal(err)
 	}

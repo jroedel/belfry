@@ -172,7 +172,11 @@ Around these sit the records that run belfry rather than describe sites:
 - **Time series**: `observation`, `event`, `log_line`, `scan`, `link` and
   `test_sample` are partitioned by month. Retention drops whole partitions, and rollups are
   written to `observation_hourly` and `observation_daily`
-  ([06](06-sites-and-declared-state.md), "Retention").
+  ([06](06-sites-and-declared-state.md), "Retention"). The partitions are
+  named `<table>_YYYY_MM` and made by belfry itself, not by a migration: at
+  start and every hour, for every month an item may be stamped with (35
+  days back to a month ahead). A batch that meets a missing one makes it and
+  tries again.
 - **Volume, roughly**: a sentinel in its passive stance sends about 60 metric
   summaries a minute, about 86,000 rows a day. Ten sentinels for 90 days is
   under 80 million rows in monthly partitions: comfortable for Postgres, and

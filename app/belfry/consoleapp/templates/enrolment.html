@@ -1,0 +1,8 @@
+{{define "content"}}
+<p><a href="/sites/{{.Data.Site.ID}}">{{.Data.Site.Name}}</a></p>
+<h1>Add {{.Data.Name}}</h1>
+<p>On the sentinel, once it is installed, run:</p>
+<pre><code>sudo sentinel enrol --hub {{.Data.Hub}} {{.Data.Code}}</code></pre>
+<p class="muted">The code works once, until {{.Data.Expires.Format "15:04"}} UTC (30 minutes). It isn't shown again: if it runs out, add the sentinel again for a new one.</p>
+<p><a href="/sites/{{.Data.Site.ID}}">Back to {{.Data.Site.Name}}</a></p>
+{{end}}

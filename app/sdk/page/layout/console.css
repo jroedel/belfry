@@ -94,3 +94,5 @@ form.filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; marg
 button.danger { background: var(--bad); }
 button.link.danger { background: none; color: var(--bad); }
 code { font-size: .85rem; overflow-wrap: anywhere; }
+pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px; overflow-x: auto; }
+pre code { font-size: 1rem; }

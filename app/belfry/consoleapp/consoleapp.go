@@ -24,6 +24,7 @@ import (
 	"github.com/jroedel/belfry/app/sdk/mid"
 	"github.com/jroedel/belfry/app/sdk/page"
 	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
 	"github.com/jroedel/belfry/foundation/mail"
@@ -35,11 +36,12 @@ var templates embed.FS
 
 // Config is what the console needs.
 type Config struct {
-	Log   *slog.Logger
-	Sites *sitebus.Business
-	Audit *auditbus.Business
-	Mail  mail.Sender
-	Pages *page.Renderer
+	Log       *slog.Logger
+	Sites     *sitebus.Business
+	Sentinels *sentinelbus.Business
+	Audit     *auditbus.Business
+	Mail      mail.Sender
+	Pages     *page.Renderer
 
 	// BaseURL is the address people reach belfry at, for invitation links.
 	BaseURL string
@@ -62,6 +64,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 		"audit":      "templates/audit.html",
 		"invitation": "templates/invitation.html",
 		"problem":    "templates/problem.html",
+		"enrolment":  "templates/enrolment.html",
 	} {
 		if err := cfg.Pages.Add(name, templates, file); err != nil {
 			return err
@@ -80,6 +83,8 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("POST /sites/{site}/invitations/{inv}/withdraw", a.signedIn(a.withdraw))
 	mux.Handle("POST /sites/{site}/members/{person}/role", a.signedIn(a.changeRole))
 	mux.Handle("POST /sites/{site}/members/{person}/remove", a.signedIn(a.removeMember))
+	mux.Handle("POST /sites/{site}/sentinels", a.signedIn(a.addSentinel))
+	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.retireSentinel))
 	mux.Handle("GET /audit", a.signedIn(a.audit))
 
 	// The invitation page is open to anyone holding the link: it shows
@@ -138,8 +143,10 @@ func (a app) answer(w http.ResponseWriter, r request, doing string, err error) b
 		status, msg = http.StatusConflict, "A site already has that name. Choose another."
 	case errors.Is(err, sitebus.ErrWrongPerson):
 		status, msg = http.StatusForbidden, "This invitation was sent to another address. Sign out, then sign in with the address it was sent to."
-	case errors.Is(err, sitebus.ErrInvalid):
+	case errors.Is(err, sitebus.ErrInvalid), errors.Is(err, sentinelbus.ErrInvalid):
 		status, msg = http.StatusUnprocessableEntity, invalidMessage(err)
+	case errors.Is(err, sentinelbus.ErrNameTaken):
+		status, msg = http.StatusConflict, "A sentinel at this site already has that name, or an unused code was made for it. Choose another name."
 	default:
 		a.fail(w, r.Request, doing, err)
 		return false
@@ -149,10 +156,10 @@ func (a app) answer(w http.ResponseWriter, r request, doing string, err error) b
 	return false
 }
 
-// invalidMessage is the person-facing half of an ErrInvalid: the bus wraps it
-// as "invalid: <what to do>".
+// invalidMessage is the person-facing half of an ErrInvalid: each bus wraps
+// it as "invalid: <what to do>".
 func invalidMessage(err error) string {
-	if _, rest, found := strings.Cut(err.Error(), sitebus.ErrInvalid.Error()+": "); found {
+	if _, rest, found := strings.Cut(err.Error(), "invalid: "); found {
 		return rest
 	}
 	return "Something in the form isn't right. Check it and try again."
@@ -214,6 +221,8 @@ func (a app) createSite(w http.ResponseWriter, r request) {
 
 type siteView struct {
 	Site        sitebus.Site
+	Sentinels   []sentinelbus.Sentinel
+	Profiles    []sentinelbus.Profile
 	People      sitebus.People
 	Invitations []invitationRow
 	Admin       bool
@@ -248,6 +257,11 @@ func (a app) site(w http.ResponseWriter, r request) {
 		return
 	}
 
+	sentinels, err := a.Sentinels.Sentinels(r.ctx(), r.access, id)
+	if !a.answer(w, r, "listing sentinels", err) {
+		return
+	}
+
 	now := a.Now()
 	rows := make([]invitationRow, 0, len(invs))
 	for _, inv := range invs {
@@ -256,6 +270,8 @@ func (a app) site(w http.ResponseWriter, r request) {
 
 	a.render(w, r, http.StatusOK, "site", s.Name, siteView{
 		Site:        s,
+		Sentinels:   sentinels,
+		Profiles:    sentinelbus.Profiles(),
 		People:      people,
 		Invitations: rows,
 		Admin:       r.access.CanAdmin(id),
@@ -288,6 +304,67 @@ func (a app) archiveSite(w http.ResponseWriter, r request) {
 	}
 
 	see(w, r, "/")
+}
+
+// Sentinels ----------------------------------------------------------------
+
+type enrolmentView struct {
+	Site    sitebus.Site
+	Name    string
+	Code    string
+	Hub     string
+	Expires time.Time
+}
+
+// addSentinel makes an enrolment code and shows it once. It is not stored
+// anywhere it could be shown again: reloading makes a new one.
+func (a app) addSentinel(w http.ResponseWriter, r request) {
+	id, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+
+	s, err := a.Sites.Site(r.ctx(), r.access, id)
+	if !a.answer(w, r, "reading a site", err) {
+		return
+	}
+
+	profile, err := sentinelbus.ParseProfile(r.PostFormValue("profile"))
+	if err != nil {
+		a.answer(w, r, "", fmt.Errorf("%w: choose the sentinel's hardware profile", sentinelbus.ErrInvalid))
+		return
+	}
+
+	code, c, err := a.Sentinels.NewEnrolmentCode(r.ctx(), a.Now(), r.person, r.access, id, r.PostFormValue("name"), profile)
+	if !a.answer(w, r, "making an enrolment code", err) {
+		return
+	}
+
+	hub := a.BaseURL
+	if u, err := url.Parse(a.BaseURL); err == nil {
+		hub = u.Host
+	}
+
+	a.render(w, r, http.StatusOK, "enrolment", "Add a sentinel", enrolmentView{
+		Site: s, Name: c.Name, Code: code, Hub: hub, Expires: c.ExpiresAt,
+	})
+}
+
+func (a app) retireSentinel(w http.ResponseWriter, r request) {
+	siteID, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+	sentinelID, ok := a.pathID(w, r, "sentinel")
+	if !ok {
+		return
+	}
+
+	if !a.answer(w, r, "retiring a sentinel", a.Sentinels.Retire(r.ctx(), a.Now(), r.person, r.access, siteID, sentinelID)) {
+		return
+	}
+
+	see(w, r, "/sites/"+siteID.String())
 }
 
 // People and invitations -------------------------------------------------

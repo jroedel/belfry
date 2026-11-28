@@ -1,0 +1,547 @@
+// Package sentinelbus is sentinels: how one is enrolled and retired, how its
+// requests are checked, and what it reports (docs/05).
+//
+// Access to a site's sentinels is sitebus's rule, asked through Access:
+// viewers list them, admins enrol and retire them.
+package sentinelbus
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+	"uuid"
+
+	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/sitebus"
+	"github.com/jroedel/belfry/business/domain/userbus"
+	"github.com/jroedel/belfry/business/wire"
+	"github.com/jroedel/belfry/foundation/pgdb"
+)
+
+// docs/05's numbers, and the limits it leaves to the code.
+const (
+	// codeLife is how long an enrolment code works.
+	codeLife = 30 * time.Minute
+
+	// acceptPast and acceptFuture bound an item's time. Outside them an item
+	// is dropped (and acknowledged, so the sentinel doesn't send it
+	// forever): its clock is wrong beyond what docs/05's correction
+	// covers, or it was held offline longer than the outbox keeps. The
+	// partitions kept ahead cover the whole window.
+	acceptPast   = 35 * 24 * time.Hour
+	acceptFuture = 24 * time.Hour
+
+	// maxLine and maxJSON cap one item's text and one item's JSON.
+	maxLine = 4 << 10
+	maxJSON = 64 << 10
+
+	// batchSeconds is how often a sentinel sends when nothing hurries it.
+	batchSeconds = 60
+)
+
+// Tables is every table partitioned by month that KeepPartitions keeps.
+var Tables = []string{"observation", "event", "log_line", "link", "scan"}
+
+// Errors a caller can tell apart.
+var (
+	ErrNotFound = errors.New("not found")
+	ErrInvalid  = errors.New("invalid")
+	// ErrCode covers every way an enrolment code can fail: wrong, used or
+	// expired get one answer (docs/05).
+	ErrCode = errors.New("that enrolment code is not valid")
+	// ErrNameTaken means a sentinel in use at the site already has the
+	// name.
+	ErrNameTaken = errors.New("a sentinel at this site already has that name")
+	// ErrUnauthorized covers every way a sentinel's request can fail its
+	// check. Which way is logged, never answered.
+	ErrUnauthorized = errors.New("the request is not from an enrolled sentinel")
+	// ErrProtocol means the sentinel speaks a protocol this belfry no longer
+	// accepts.
+	ErrProtocol = errors.New("this sentinel is too old for belfry; update it")
+	// ErrNoPartition means an item's month has no partition yet.
+	ErrNoPartition = errors.New("no partition for that month")
+)
+
+// Sentinel is one enrolled box.
+type Sentinel struct {
+	ID            uuid.UUID
+	SiteID        uuid.UUID
+	Name          string
+	Profile       Profile
+	EnrolledAt    time.Time
+	RetiredAt     time.Time // zero while in use
+	Version       string
+	OS, Arch      string
+	Hostname      string
+	LastSeq       int64
+	LastSeenAt    time.Time // zero until its first batch
+	ClockOffsetMS int64
+}
+
+// Key is a sentinel's public keys.
+type Key struct {
+	ID         uuid.UUID
+	SentinelID uuid.UUID
+	SignKey    ed25519.PublicKey
+	SealKey    []byte
+	CreatedAt  time.Time
+	RevokedAt  time.Time
+}
+
+// EnrolmentCode is a code's record. The code itself is not in it.
+type EnrolmentCode struct {
+	ID         uuid.UUID
+	SiteID     uuid.UUID
+	Hash       []byte
+	Name       string
+	Profile    Profile
+	CreatedBy  uuid.UUID
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	UsedAt     time.Time
+	SentinelID uuid.UUID
+}
+
+// Storer is where sentinels and what they report are kept. sentineldb is the
+// Postgres one.
+type Storer interface {
+	WithTx(tx pgdb.DB) Storer
+
+	InsertEnrolmentCode(ctx context.Context, c EnrolmentCode) error
+	// NameInUse reports whether a sentinel in use, or an open code, at the
+	// site has the name.
+	NameInUse(ctx context.Context, siteID uuid.UUID, name string, now time.Time) (bool, error)
+	// ClaimEnrolmentCode spends an open code in one statement and records
+	// the sentinel it made, or returns ErrCode.
+	ClaimEnrolmentCode(ctx context.Context, hash []byte, sentinelID uuid.UUID, now time.Time) (EnrolmentCode, error)
+
+	// InsertSentinel returns ErrNameTaken when the name is in use.
+	InsertSentinel(ctx context.Context, s Sentinel) error
+	InsertKey(ctx context.Context, k Key) error
+	SentinelByID(ctx context.Context, id uuid.UUID) (Sentinel, error)
+	// LiveKey is the sentinel's key that is not revoked.
+	LiveKey(ctx context.Context, sentinelID uuid.UUID) (Key, error)
+	// Sentinels lists a site's sentinels in use, by name.
+	Sentinels(ctx context.Context, siteID uuid.UUID) ([]Sentinel, error)
+	// Retire retires the sentinel and revokes its keys, and reports false
+	// when it was already retired.
+	Retire(ctx context.Context, id uuid.UUID, now time.Time) (bool, error)
+
+	// LockSentinel reads the sentinel and holds its row until the
+	// transaction ends, so two batches from one sentinel are stored one
+	// after the other.
+	LockSentinel(ctx context.Context, id uuid.UUID) (Sentinel, error)
+	// Seen records a batch's arrival and the highest sequence stored.
+	Seen(ctx context.Context, s Sentinel) error
+	// InsertItem stores one item, or returns ErrNoPartition.
+	InsertItem(ctx context.Context, s Sentinel, kind wire.Kind, item wire.Item) error
+
+	// EnsureMonth makes every partitioned table's partition for t's month.
+	EnsureMonth(ctx context.Context, t time.Time) error
+}
+
+// InTx runs fn inside one transaction. pgdb.Transactor makes one from a pool.
+type InTx func(ctx context.Context, fn func(tx pgdb.DB) error) error
+
+// Business keeps sentinels.
+type Business struct {
+	log    *slog.Logger
+	storer Storer
+	audit  *auditbus.Business
+	inTx   InTx
+}
+
+// New is a Business.
+func New(log *slog.Logger, storer Storer, audit *auditbus.Business, inTx InTx) *Business {
+	return &Business{log: log, storer: storer, audit: audit, inTx: inTx}
+}
+
+func personActor(p userbus.Person) auditbus.Actor {
+	return auditbus.Actor{Kind: auditbus.ActorPerson, ID: p.ID.String(), Label: p.Label()}
+}
+
+// nameRule is a sentinel's name: it becomes part of a tailnet host name
+// (sentinel-<site>-<name>), so lower-case letters, digits and inner hyphens.
+var nameRule = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
+
+// NewEnrolmentCode makes a code for a sentinel called name at a site, and
+// returns it as shown (XXXX-XXXX). Only the site's admins and owners may.
+func (b *Business) NewEnrolmentCode(ctx context.Context, now time.Time, actor userbus.Person, a sitebus.Access, siteID uuid.UUID, name string, profile Profile) (string, EnrolmentCode, error) {
+	name = strings.TrimSpace(name)
+
+	switch {
+	case !a.CanView(siteID):
+		return "", EnrolmentCode{}, sitebus.ErrNotFound
+	case !a.CanAdmin(siteID):
+		return "", EnrolmentCode{}, sitebus.ErrForbidden
+	case !nameRule.MatchString(name):
+		return "", EnrolmentCode{}, fmt.Errorf("%w: a sentinel's name is up to 32 lower-case letters, digits and hyphens, like a-office", ErrInvalid)
+	case profile.IsZero():
+		return "", EnrolmentCode{}, fmt.Errorf("%w: choose the sentinel's hardware profile", ErrInvalid)
+	}
+
+	taken, err := b.storer.NameInUse(ctx, siteID, name, now)
+	switch {
+	case err != nil:
+		return "", EnrolmentCode{}, fmt.Errorf("checking the name: %w", err)
+	case taken:
+		return "", EnrolmentCode{}, ErrNameTaken
+	}
+
+	code := mintCode()
+	c := EnrolmentCode{
+		ID:        uuid.NewV7(),
+		SiteID:    siteID,
+		Hash:      codeHash(code),
+		Name:      name,
+		Profile:   profile,
+		CreatedBy: actor.ID,
+		CreatedAt: now,
+		ExpiresAt: now.Add(codeLife),
+	}
+
+	err = b.inTx(ctx, func(tx pgdb.DB) error {
+		if err := b.storer.WithTx(tx).InsertEnrolmentCode(ctx, c); err != nil {
+			return err
+		}
+
+		return b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
+			Actor:      personActor(actor),
+			Verb:       auditbus.EnrolmentCode,
+			SiteID:     siteID,
+			ObjectType: "enrolment_code",
+			ObjectID:   c.ID.String(),
+			After:      auditbus.JSON(map[string]string{"name": name, "profile": profile.String()}),
+		})
+	})
+	if err != nil {
+		return "", EnrolmentCode{}, fmt.Errorf("making an enrolment code: %w", err)
+	}
+
+	return code, c, nil
+}
+
+// Enrol turns a good code into a sentinel with the keys it presented, with
+// its audit entry, in one transaction.
+func (b *Business) Enrol(ctx context.Context, now time.Time, req wire.EnrolRequest) (Sentinel, wire.EnrolAnswer, error) {
+	switch {
+	case len(req.SignKey) != ed25519.PublicKeySize:
+		return Sentinel{}, wire.EnrolAnswer{}, fmt.Errorf("%w: sign_key must be a 32-byte Ed25519 public key", ErrInvalid)
+	case len(req.SealKey) != 32:
+		return Sentinel{}, wire.EnrolAnswer{}, fmt.Errorf("%w: seal_key must be a 32-byte X25519 public key", ErrInvalid)
+	case len(normaliseCode(req.Code)) != 8:
+		return Sentinel{}, wire.EnrolAnswer{}, ErrCode
+	}
+
+	s := Sentinel{
+		ID:         uuid.NewV7(),
+		EnrolledAt: now,
+		Version:    clip(req.Version, 64),
+		OS:         clip(req.OS, 32),
+		Arch:       clip(req.Arch, 32),
+		Hostname:   clip(req.Hostname, 255),
+	}
+
+	err := b.inTx(ctx, func(tx pgdb.DB) error {
+		store := b.storer.WithTx(tx)
+
+		code, err := store.ClaimEnrolmentCode(ctx, codeHash(req.Code), s.ID, now)
+		if err != nil {
+			return err
+		}
+		s.SiteID, s.Name, s.Profile = code.SiteID, code.Name, code.Profile
+
+		if err := store.InsertSentinel(ctx, s); err != nil {
+			return err
+		}
+
+		err = store.InsertKey(ctx, Key{
+			ID:         uuid.NewV7(),
+			SentinelID: s.ID,
+			SignKey:    ed25519.PublicKey(req.SignKey),
+			SealKey:    req.SealKey,
+			CreatedAt:  now,
+		})
+		if err != nil {
+			return err
+		}
+
+		return b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
+			Actor:      auditbus.Actor{Kind: auditbus.ActorSentinel, ID: s.ID.String(), Label: s.Name},
+			Verb:       auditbus.SentinelEnrol,
+			SiteID:     s.SiteID,
+			ObjectType: "sentinel",
+			ObjectID:   s.ID.String(),
+			After: auditbus.JSON(map[string]string{
+				"name": s.Name, "profile": s.Profile.String(), "version": s.Version,
+				"os": s.OS, "arch": s.Arch, "hostname": s.Hostname,
+			}),
+			Reason: "enrolment code " + code.ID.String(),
+		})
+	})
+	if err != nil {
+		return Sentinel{}, wire.EnrolAnswer{}, fmt.Errorf("enrolling: %w", err)
+	}
+
+	return s, wire.EnrolAnswer{
+		Sentinel: s.ID.String(),
+		Site:     s.SiteID.String(),
+		Name:     s.Name,
+		Profile:  s.Profile.String(),
+		Settings: wire.Settings{BatchSeconds: batchSeconds},
+	}, nil
+}
+
+// clip keeps s to n bytes of valid UTF-8 with no NUL, which Postgres text
+// can't hold.
+func clip(s string, n int) string {
+	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "�")
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// Sentinels lists a site's sentinels in use.
+func (b *Business) Sentinels(ctx context.Context, a sitebus.Access, siteID uuid.UUID) ([]Sentinel, error) {
+	if !a.CanView(siteID) {
+		return nil, sitebus.ErrNotFound
+	}
+
+	ss, err := b.storer.Sentinels(ctx, siteID)
+	if err != nil {
+		return nil, fmt.Errorf("listing sentinels: %w", err)
+	}
+	return ss, nil
+}
+
+// Retire stops a sentinel: its key is revoked and nothing it sends is taken
+// (docs/05). Only the site's admins and owners may.
+func (b *Business) Retire(ctx context.Context, now time.Time, actor userbus.Person, a sitebus.Access, siteID, sentinelID uuid.UUID) error {
+	switch {
+	case !a.CanView(siteID):
+		return sitebus.ErrNotFound
+	case !a.CanAdmin(siteID):
+		return sitebus.ErrForbidden
+	}
+
+	s, err := b.storer.SentinelByID(ctx, sentinelID)
+	switch {
+	case errors.Is(err, ErrNotFound) || (err == nil && s.SiteID != siteID):
+		return sitebus.ErrNotFound
+	case err != nil:
+		return fmt.Errorf("reading a sentinel: %w", err)
+	}
+
+	err = b.inTx(ctx, func(tx pgdb.DB) error {
+		retired, err := b.storer.WithTx(tx).Retire(ctx, sentinelID, now)
+		if err != nil || !retired {
+			return err
+		}
+
+		return b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
+			Actor:      personActor(actor),
+			Verb:       auditbus.SentinelRetire,
+			SiteID:     siteID,
+			ObjectType: "sentinel",
+			ObjectID:   sentinelID.String(),
+			Before:     auditbus.JSON(map[string]string{"name": s.Name}),
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("retiring a sentinel: %w", err)
+	}
+
+	return nil
+}
+
+// Authenticate checks a signed request and returns the sentinel that made
+// it. Every failure is ErrUnauthorized, wrapping the reason for the log.
+func (b *Business) Authenticate(ctx context.Context, now time.Time, header, method, pathQuery string, body []byte) (Sentinel, error) {
+	sig, err := wire.ParseAuthorization(header)
+	if err != nil {
+		return Sentinel{}, fmt.Errorf("%w: %w", ErrUnauthorized, err)
+	}
+
+	id, err := uuid.Parse(sig.ID)
+	if err != nil {
+		return Sentinel{}, fmt.Errorf("%w: %q is not a sentinel id", ErrUnauthorized, sig.ID)
+	}
+
+	key, err := b.storer.LiveKey(ctx, id)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return Sentinel{}, fmt.Errorf("%w: sentinel %s has no live key", ErrUnauthorized, id)
+	case err != nil:
+		return Sentinel{}, fmt.Errorf("reading a sentinel's key: %w", err)
+	}
+
+	if err := sig.Verify(key.SignKey, now, method, pathQuery, body); err != nil {
+		return Sentinel{}, fmt.Errorf("%w: sentinel %s: %w", ErrUnauthorized, id, err)
+	}
+
+	s, err := b.storer.SentinelByID(ctx, id)
+	switch {
+	case err != nil:
+		return Sentinel{}, fmt.Errorf("reading a sentinel: %w", err)
+	case !s.RetiredAt.IsZero():
+		return Sentinel{}, fmt.Errorf("%w: sentinel %s is retired", ErrUnauthorized, id)
+	}
+
+	return s, nil
+}
+
+// IngestResult is what Ingest did with a batch.
+type IngestResult struct {
+	// Stored is the highest sequence number belfry has for the sentinel,
+	// which is the answer the sentinel acts on.
+	Stored int64
+
+	// New, Repeats and Dropped count the batch's items: stored now, stored
+	// before, and refused (an unknown kind, a time out of range, too big).
+	New, Repeats, Dropped int
+}
+
+// Ingest stores a batch from s (docs/05, "What is sent"): every item past
+// the highest sequence number already stored, in one transaction, and the
+// new highest. A repeat is ignored, so a sentinel resending after a timeout
+// is always safe. A dropped item is still acknowledged: a sentinel that
+// resent it would only be refused again.
+func (b *Business) Ingest(ctx context.Context, now time.Time, s Sentinel, batch wire.Batch) (IngestResult, error) {
+	if batch.Sentinel != s.ID.String() {
+		return IngestResult{}, fmt.Errorf("%w: the batch names sentinel %q, but %s signed it", ErrInvalid, batch.Sentinel, s.ID)
+	}
+
+	res, err := b.ingest(ctx, now, s, batch)
+	if errors.Is(err, ErrNoPartition) {
+		// The timer that makes partitions ahead of time hasn't run, or
+		// failed. Make this month's and next month's, and try once more.
+		if err := b.KeepPartitions(ctx, now); err != nil {
+			return IngestResult{}, err
+		}
+		res, err = b.ingest(ctx, now, s, batch)
+	}
+	if err != nil {
+		return IngestResult{}, fmt.Errorf("storing a batch: %w", err)
+	}
+
+	if batch.Protocol != wire.Protocol && batch.Protocol != wire.Protocol-1 {
+		return res, ErrProtocol
+	}
+
+	return res, nil
+}
+
+func (b *Business) ingest(ctx context.Context, now time.Time, s Sentinel, batch wire.Batch) (IngestResult, error) {
+	var res IngestResult
+
+	err := b.inTx(ctx, func(tx pgdb.DB) error {
+		res = IngestResult{}
+		store := b.storer.WithTx(tx)
+
+		cur, err := store.LockSentinel(ctx, s.ID)
+		if err != nil {
+			return err
+		}
+
+		highest := cur.LastSeq
+		supported := batch.Protocol == wire.Protocol || batch.Protocol == wire.Protocol-1
+
+		// An unsupported protocol still counts as a heartbeat, with its
+		// version, so belfry can say "needs update" rather than "offline"
+		// (docs/05, "Versions"). Its items wait in the sentinel's outbox.
+		for _, item := range batch.Items {
+			if !supported {
+				break
+			}
+
+			switch {
+			case item.Seq <= cur.LastSeq:
+				res.Repeats++
+				continue
+			case item.Seq > highest:
+				highest = item.Seq
+			}
+
+			kind, ok := acceptable(now, item)
+			if !ok {
+				res.Dropped++
+				continue
+			}
+
+			item.Iface, item.Metric, item.Stance = clip(item.Iface, 32), clip(item.Metric, 64), clip(item.Stance, 32)
+			item.Type, item.Source, item.Line = clip(item.Type, 64), clip(item.Source, 64), clip(item.Line, maxLine)
+
+			if err := store.InsertItem(ctx, cur, kind, item); err != nil {
+				return err
+			}
+			res.New++
+		}
+
+		cur.LastSeq, cur.LastSeenAt = highest, now
+		cur.Version, cur.ClockOffsetMS = clip(batch.Version, 64), batch.ClockOffsetMS
+		res.Stored = highest
+
+		return store.Seen(ctx, cur)
+	})
+
+	return res, err
+}
+
+// acceptable reports whether an item can be stored, and its kind.
+func acceptable(now time.Time, item wire.Item) (wire.Kind, bool) {
+	kind, ok := item.KindOf()
+
+	switch {
+	case !ok, kind == wire.KindTest:
+		// Test results arrive with test runs.
+		return wire.Kind{}, false
+	case item.At.Before(now.Add(-acceptPast)), item.At.After(now.Add(acceptFuture)):
+		return wire.Kind{}, false
+	}
+
+	var doc []byte
+	switch kind {
+	case wire.KindObservation:
+		return kind, item.Metric != "" && item.N > 0
+	case wire.KindEvent:
+		if item.Type == "" {
+			return wire.Kind{}, false
+		}
+		doc = item.Body
+	case wire.KindLink:
+		doc = item.State
+	case wire.KindScan:
+		doc = item.APs
+	case wire.KindLog:
+		return kind, item.Line != ""
+	}
+
+	// jsonb can't hold a NUL character, and one item's JSON is capped.
+	if (kind != wire.KindEvent && len(doc) == 0) || len(doc) > maxJSON || bytes.Contains(doc, []byte(`\u0000`)) {
+		return wire.Kind{}, false
+	}
+	return kind, true
+}
+
+// KeepPartitions makes the partitions this month's and next month's items
+// go in. belfry runs it at start and then every hour, so a month's
+// partitions exist well before its first item.
+func (b *Business) KeepPartitions(ctx context.Context, now time.Time) error {
+	for _, t := range []time.Time{now.AddDate(0, 0, -int(acceptPast/(24*time.Hour))), now, now.Add(acceptFuture), now.AddDate(0, 1, 0)} {
+		if err := b.storer.EnsureMonth(ctx, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
