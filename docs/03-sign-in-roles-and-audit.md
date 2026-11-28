@@ -80,11 +80,16 @@ An entry holds:
 
 - **who**: a person; *Claude on behalf of* a person; a sentinel (for what it
   does by itself, such as reverting a stance); or belfry itself (retention,
-  expiring a session);
-- **what**: a verb from a fixed list (`site.create`, `membership.grant`,
-  `sentinel.enrol`, `stance.switch`, `proposal.create`,
-  `proposal.approve`, `ssh.grant`, `ssh.revoke`, `declared.approve`,
-  `alert_rule.update`, …);
+  expiring a session). The actor's label at the time (an email address, a
+  sentinel's name) is kept with it, so an entry stays readable after its
+  actor is gone;
+- **what**: a verb from a fixed list (`owner.bootstrap`, `site.create`,
+  `site.update`, `site.archive`, `membership.grant`, `membership.change`,
+  `membership.revoke`, `invitation.create`, `invitation.withdraw`,
+  `session.revoke`, `enrolment.code`, `sentinel.enrol`, `sentinel.retire`,
+  `stance.switch`, `proposal.create`, `proposal.approve`, `ssh.grant`,
+  `ssh.revoke`, `declared.approve`, `alert_rule.update`). The list lives in
+  `business/domain/auditbus`; a new kind of change adds its verb there;
 - **which**: the site and the object;
 - **before and after**, where something changed, as JSON;
 - **why**: the reason given (a proposal's reasoning, the reason Claude gave
@@ -98,7 +103,18 @@ Claude can read them too, which is how it answers "who changed this and why?".
 
 **Reading what was seen is not audited** by default, only changes. Signing
 in, signing out and failed sign-ins are recorded in a separate security
-log, kept for a year.
+log, kept for a year. Each security event holds:
+
+- the kind: `signin.requested`, `signin.ok`, `signin.failed`,
+  `signin.throttled` or `signout`;
+- the person, when the address belongs to one;
+- the address that was tried, as typed;
+- the source IP address;
+- a short detail, such as "wrong code" or "code expired";
+- when, in UTC.
+
+Both logs live in Postgres with no foreign keys, so an entry outlives
+whatever it names.
 
 ## Open questions
 
