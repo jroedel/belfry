@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/ed25519"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
 	"net/http"
@@ -79,12 +80,15 @@ func TestASentinelEnrolsAndReports(t *testing.T) {
 
 	batch, _ := json.Marshal(wire.Batch{
 		Protocol: wire.Protocol, Sentinel: enrolled.Sentinel, Version: "v0.1.0",
-		Items: []wire.Item{{Seq: 1, Kind: "log", At: time.Now(), Source: "kernel", Line: "wlan0: associated"}},
+		Items: []wire.Item{
+			{Seq: 1, Kind: "log", At: time.Now(), Source: "kernel", Line: "wlan0: associated"},
+			{Seq: 2, Kind: "link", At: time.Now(), Iface: "wlan0", State: jsontext.Value(`{"ssid":"<b>HOME-MAIN</b>","channel":36}`)},
+		},
 	})
 
 	resp, body = s.call("POST", wire.PathBatch, batch, true, enrolled.Sentinel, priv)
 	var stored wire.BatchAnswer
-	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &stored) != nil || stored.Stored != 1 {
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &stored) != nil || stored.Stored != 2 {
 		t.Fatalf("POST %s = %d: %s", wire.PathBatch, resp.StatusCode, body)
 	}
 
@@ -96,8 +100,20 @@ func TestASentinelEnrolsAndReports(t *testing.T) {
 		t.Errorf("an unsigned batch = %d; want 401", resp.StatusCode)
 	}
 
-	if _, page := s.do("GET", site, nil, owner); !strings.Contains(page, "a-office") || strings.Contains(page, "not yet") {
-		t.Errorf("the site page doesn't show a-office as heard from:\n%s", page)
+	if _, page := s.do("GET", site, nil, owner); !strings.Contains(page, "a-office") || !strings.Contains(page, "reporting") {
+		t.Errorf("the site page doesn't show a-office reporting:\n%s", page)
+	}
+
+	// Its page shows what it sent, as text: a network name is observed
+	// data, and markup in one is shown, not obeyed.
+	resp, page = s.do("GET", site+"/sentinels/"+enrolled.Sentinel, nil, owner)
+	for _, want := range []string{"wlan0: associated", "&lt;b&gt;HOME-MAIN&lt;/b&gt;", "36", "reporting"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the sentinel page (%d) lacks %q", resp.StatusCode, want)
+		}
+	}
+	if strings.Contains(page, "<b>HOME-MAIN") {
+		t.Error("the sentinel page put a network name's markup on the page")
 	}
 
 	resp, body = s.call("GET", wire.PathTime, nil, false, "", nil)

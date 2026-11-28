@@ -96,3 +96,14 @@ button.link.danger { background: none; color: var(--bad); }
 code { font-size: .85rem; overflow-wrap: anywhere; }
 pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px; overflow-x: auto; }
 pre code { font-size: 1rem; }
+h3 { font-size: 1rem; margin: 1.25rem 0 .25rem; }
+table.fields th { width: 35%; }
+.wide { overflow-x: auto; }
+.status { font-weight: 600; }
+.status.reporting { color: #2f7d32; }
+.status.silent { color: #b26a00; }
+.status.offline { color: var(--bad); }
+@media (prefers-color-scheme: dark) {
+  .status.reporting { color: #7fd18a; }
+  .status.silent { color: #f0b860; }
+}

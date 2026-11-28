@@ -1,0 +1,89 @@
+{{define "content"}}
+{{$d := .Data}}
+<p><a href="/sites/{{$d.Site.ID}}">{{$d.Site.Name}}</a></p>
+<h1>{{$d.Sentinel.Name}}</h1>
+<p><span class="status {{$d.Status}}">{{$d.Status}}</span>
+  {{if not $d.Sentinel.LastSeenAt.IsZero}}<span class="muted">· last heard {{$d.Sentinel.LastSeenAt.Format "2006-01-02 15:04:05"}} UTC</span>{{end}}</p>
+<p class="muted">{{$d.Sentinel.Profile}}{{with $d.Sentinel.Version}} · {{.}}{{end}}{{with $d.Sentinel.OS}} · {{.}}/{{$d.Sentinel.Arch}}{{end}}{{with $d.Sentinel.Hostname}} · host {{.}}{{end}}
+  · enrolled {{$d.Sentinel.EnrolledAt.Format "2006-01-02"}}
+  {{if $d.Sentinel.ClockOffsetMS}}· <span class="error">its clock is {{$d.Sentinel.ClockOffsetMS}} ms off belfry's</span>{{end}}
+  {{if not $d.Sentinel.RetiredAt.IsZero}}· <span class="error">retired {{$d.Sentinel.RetiredAt.Format "2006-01-02"}}</span>{{end}}</p>
+<p class="muted">Everything below is what the sentinel reported, shown as it sent it.</p>
+
+<h2>Links</h2>
+{{range $d.Links}}
+<h3>{{.Iface}} <span class="muted">since {{.At.Format "15:04:05"}} UTC</span></h3>
+<table class="fields">
+  {{range .Fields}}<tr><th>{{.Key}}</th><td>{{.Value}}</td></tr>{{end}}
+</table>
+{{else}}
+<p class="muted">None reported in the last week.</p>
+{{end}}
+
+<h2>Metrics</h2>
+{{with $d.Metrics}}
+<table>
+  <thead><tr><th>Metric</th><th>Last</th><th>Mean</th><th>Min–max</th><th>At (UTC)</th></tr></thead>
+  <tbody>
+  {{range .}}
+  <tr>
+    <td>{{.Metric}}{{with .Iface}} <span class="muted">{{.}}</span>{{end}}</td>
+    <td>{{printf "%g" .Last}}</td><td>{{printf "%.1f" .Mean}}</td><td>{{printf "%g" .Min}} – {{printf "%g" .Max}}</td>
+    <td>{{.At.Format "15:04"}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<p class="muted">None reported in the last week.</p>
+{{end}}
+
+<h2>Latest scan</h2>
+{{if $d.Scan.At.IsZero}}
+<p class="muted">None reported in the last week.</p>
+{{else}}
+<p class="muted">{{$d.Scan.Iface}} at {{$d.Scan.At.Format "2006-01-02 15:04:05"}} UTC, {{len $d.APs.Rows}} access points</p>
+<div class="wide">
+<table>
+  <thead><tr>{{range $d.APs.Columns}}<th>{{.}}</th>{{end}}</tr></thead>
+  <tbody>{{range $d.APs.Rows}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody>
+</table>
+</div>
+{{end}}
+
+<h2>Events</h2>
+{{with $d.Events}}
+<table>
+  <thead><tr><th>At (UTC)</th><th>Event</th></tr></thead>
+  <tbody>
+  {{range .}}
+  <tr><td>{{.At.Format "01-02 15:04:05"}}</td><td>{{.Type}}{{with .Iface}} <span class="muted">{{.}}</span>{{end}}{{with .Body}}<br><code>{{.}}</code>{{end}}</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<p class="muted">None in the last week.</p>
+{{end}}
+
+<h2>Log lines</h2>
+{{with $d.Logs}}
+<table>
+  <thead><tr><th>At (UTC)</th><th>Line</th></tr></thead>
+  <tbody>
+  {{range .}}
+  <tr><td>{{.At.Format "01-02 15:04:05"}}</td><td><span class="muted">{{.Source}}</span><br><code>{{.Line}}</code></td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<p class="muted">None in the last week.</p>
+{{end}}
+
+{{if and $d.Admin $d.Sentinel.RetiredAt.IsZero}}
+<h2>Retire</h2>
+<p class="muted">Retiring revokes its key: it can send nothing more. Its reports stay.</p>
+<form method="post" action="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/retire">
+  <button class="danger">Retire {{$d.Sentinel.Name}}</button>
+</form>
+{{end}}
+{{end}}
