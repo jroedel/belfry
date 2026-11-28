@@ -98,6 +98,16 @@ func (s server) do(method, path string, form url.Values, cookie string) (*http.R
 	return resp, string(b)
 }
 
+// awaitMail waits for the message after the first before ones: sign-in codes
+// are sent in the background.
+func (s server) awaitMail(before int) (mail.Message, bool) {
+	s.t.Helper()
+
+	ctx, cancel := context.WithTimeout(s.t.Context(), 5*time.Second)
+	defer cancel()
+	return s.mail.Await(ctx, before+1)
+}
+
 func sessionFrom(resp *http.Response) string {
 	for _, c := range resp.Cookies() {
 		if c.Name == mid.CookieName && c.Value != "" {
@@ -114,12 +124,13 @@ var sixDigits = regexp.MustCompile(`\b\d{6}\b`)
 func (s server) signIn(email string) string {
 	s.t.Helper()
 
+	before := s.mail.Len()
 	resp, _ := s.do("POST", "/signin", url.Values{"email": {email}}, "")
 	if resp.StatusCode != http.StatusOK {
 		s.t.Fatalf("POST /signin = %d", resp.StatusCode)
 	}
 
-	m, ok := s.mail.Last()
+	m, ok := s.awaitMail(before)
 	if !ok || m.To != email {
 		s.t.Fatalf("no code was mailed to %s", email)
 	}
@@ -212,10 +223,10 @@ func TestSignInSaysNothingAboutWhoHasAnAccount(t *testing.T) {
 	}
 
 	_, known := s.do("POST", "/signin", url.Values{"email": {"known@example.org"}}, "")
-	sent := len(s.mail.Sent)
+	sent := s.mail.Len()
 	_, stranger := s.do("POST", "/signin", url.Values{"email": {"stranger@example.org"}}, "")
 
-	if len(s.mail.Sent) != sent {
+	if s.mail.Len() != sent {
 		t.Error("a code was mailed to a stranger")
 	}
 	if strings.ReplaceAll(known, "known@", "X@") != strings.ReplaceAll(stranger, "stranger@", "X@") {
@@ -261,8 +272,8 @@ func TestBootstrapMakesTheFirstOwnerOnce(t *testing.T) {
 	}
 
 	resp, _ := s.do("POST", "/bootstrap", url.Values{"secret": {"wrong"}, "email": {"owner@example.org"}}, "")
-	if resp.StatusCode != http.StatusUnprocessableEntity || len(s.mail.Sent) != 0 {
-		t.Fatalf("a wrong secret = %d, %d mails", resp.StatusCode, len(s.mail.Sent))
+	if resp.StatusCode != http.StatusUnprocessableEntity || s.mail.Len() != 0 {
+		t.Fatalf("a wrong secret = %d, %d mails", resp.StatusCode, s.mail.Len())
 	}
 
 	resp, body := s.do("POST", "/bootstrap", url.Values{"secret": {testBootstrap}, "email": {"owner@example.org"}, "name": {"Owner"}}, "")
@@ -270,7 +281,7 @@ func TestBootstrapMakesTheFirstOwnerOnce(t *testing.T) {
 		t.Fatalf("POST /bootstrap = %d", resp.StatusCode)
 	}
 
-	m, _ := s.mail.Last()
+	m, _ := s.awaitMail(0)
 	resp, _ = s.do("POST", "/signin/code", url.Values{
 		"email": {"owner@example.org"}, "code": {sixDigits.FindString(m.Text)}, "bootstrap": {testBootstrap},
 	}, "")

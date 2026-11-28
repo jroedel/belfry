@@ -3,6 +3,8 @@ package userdb_test
 import (
 	"errors"
 	"log/slog"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -287,5 +289,57 @@ func TestEnsurePersonIsOnePerAddress(t *testing.T) {
 	b := f.person(t, "a@EXAMPLE.org")
 	if a.ID != b.ID {
 		t.Errorf("two people for one address: %v and %v", a.ID, b.ID)
+	}
+}
+
+// A session's identifier alone ends nothing: signing out checks the secret
+// as signing in does.
+func TestSignOutNeedsTheWholeCredential(t *testing.T) {
+	f := setup(t)
+	f.person(t, "a@example.org")
+
+	_, cred, _, err := f.users.SignInWithCode(t.Context(), f.now, "a@example.org", f.code(t, "a@example.org", f.now), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	id, _, _ := strings.Cut(cred, ".")
+	if err := f.users.SignOut(t.Context(), id+".AAAAAAAAAAAAAAAAAAAAAAAAAA", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := f.users.Authenticate(t.Context(), f.now, cred); err != nil {
+		t.Errorf("a forged sign-out ended the session: %v", err)
+	}
+}
+
+// Requests arriving together are counted one after another: an hour's five
+// codes stay five however many ask at once.
+func TestFiveCodesAnHourHoldsInParallel(t *testing.T) {
+	f := setup(t)
+	f.person(t, "a@example.org")
+
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		sent int
+	)
+	for i := range 12 {
+		wg.Go(func() {
+			req, err := f.users.RequestSignIn(t.Context(), f.now.Add(time.Duration(i)*time.Millisecond), "a@example.org", "")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if req.Sendable() {
+				mu.Lock()
+				sent++
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+
+	if sent != 5 {
+		t.Errorf("%d codes sent to twelve parallel requests; want 5", sent)
 	}
 }
