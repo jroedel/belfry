@@ -158,6 +158,8 @@ type Storer interface {
 	// lines since a time, at most rows of events and of log lines.
 	Report(ctx context.Context, sentinelID uuid.UUID, since time.Time, rows int) (Report, error)
 
+	HistoryStorer
+
 	// EnsureMonth makes every partitioned table's partition for t's month.
 	EnsureMonth(ctx context.Context, t time.Time) error
 }

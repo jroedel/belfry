@@ -45,9 +45,10 @@ func (s Sentinel) Status(now time.Time) Status {
 
 // Link is what one interface was last attached to.
 type Link struct {
-	Iface string
-	At    time.Time
-	State jsontext.Value
+	SentinelID uuid.UUID
+	Iface      string
+	At         time.Time
+	State      jsontext.Value
 }
 
 // Scan is one scan's access points.
@@ -59,32 +60,35 @@ type Scan struct {
 
 // Event is one event a sentinel reported.
 type Event struct {
-	At     time.Time
-	Iface  string
-	Target string
-	Type   string
-	Body   jsontext.Value
+	SentinelID uuid.UUID
+	At         time.Time
+	Iface      string
+	Target     string
+	Type       string
+	Body       jsontext.Value
 }
 
 // LogLine is one line from a sentinel's own logs.
 type LogLine struct {
-	At     time.Time
-	Source string
-	Line   string
+	SentinelID uuid.UUID
+	At         time.Time
+	Source     string
+	Line       string
 }
 
 // Metric is the newest one-minute summary of one metric on one interface.
 type Metric struct {
-	At     time.Time
-	Iface  string
-	Target string
-	Metric string
-	Stance string
-	N      int
-	Min    float64
-	Max    float64
-	Mean   float64
-	Last   float64
+	SentinelID uuid.UUID
+	At         time.Time
+	Iface      string
+	Target     string
+	Metric     string
+	Stance     string
+	N          int
+	Min        float64
+	Max        float64
+	Mean       float64
+	Last       float64
 }
 
 // Report is what a sentinel's page shows: what it reported most recently.

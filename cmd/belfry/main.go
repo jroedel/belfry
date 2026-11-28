@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jroedel/belfry/app/belfry/apiapp"
 	"github.com/jroedel/belfry/app/belfry/authapp"
 	"github.com/jroedel/belfry/app/belfry/consoleapp"
 	"github.com/jroedel/belfry/app/belfry/ingestapp"
@@ -281,7 +282,28 @@ func routes(d deps) (http.Handler, error) {
 	protocol := http.NewServeMux()
 	ingestapp.Routes(protocol, ingestapp.Config{Log: d.log, Sentinels: d.sentinels})
 
+	// Claude's: the MCP server and the JSON API its tools are, behind an
+	// MCP key rather than a session. No same-origin check: the callers are
+	// MCP clients, not pages, and the key is the gate.
+	claude := http.NewServeMux()
+	err = apiapp.Routes(claude, apiapp.Config{
+		Log:       d.log,
+		Sites:     d.sites,
+		Sentinels: d.sentinels,
+		Audit:     d.audit,
+		BaseURL:   d.baseURL,
+	})
+	if err != nil {
+		return nil, err
+	}
+	keyed := web.Wrap(claude,
+		web.MaxBody(maxBody),
+		mid.Bearer(d.log, d.users, time.Now, `Bearer realm="belfry"`),
+	)
+
 	mux := http.NewServeMux()
+	mux.Handle("/mcp", keyed)
+	mux.Handle("/api/", keyed)
 	mux.Handle("/", web.Wrap(console,
 		web.SameOriginOnly(d.baseURL),
 		web.MaxBody(maxBody),
