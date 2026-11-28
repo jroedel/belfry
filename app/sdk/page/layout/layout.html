@@ -1,0 +1,23 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>{{if .Title}}{{.Title}} · {{end}}belfry</title>
+<link rel="stylesheet" href="/console.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="/">belfry</a>
+  {{with .Person}}
+  <span class="who">{{.Label}}</span>
+  <form method="post" action="/signout"><button class="link">Sign out</button></form>
+  {{end}}
+</header>
+<main>
+{{template "content" .}}
+</main>
+</body>
+</html>
+{{end}}

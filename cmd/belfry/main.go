@@ -19,12 +19,19 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jroedel/belfry/app/belfry/authapp"
 	"github.com/jroedel/belfry/app/belfry/homeapp"
 	"github.com/jroedel/belfry/app/sdk/health"
+	"github.com/jroedel/belfry/app/sdk/mid"
 	"github.com/jroedel/belfry/app/sdk/page"
+	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/userbus"
 	"github.com/jroedel/belfry/business/stores/pg"
+	"github.com/jroedel/belfry/business/stores/pg/auditdb"
+	"github.com/jroedel/belfry/business/stores/pg/userdb"
 	"github.com/jroedel/belfry/foundation/build"
 	"github.com/jroedel/belfry/foundation/logger"
+	"github.com/jroedel/belfry/foundation/mail"
 	"github.com/jroedel/belfry/foundation/pgdb"
 	"github.com/jroedel/belfry/foundation/web"
 )
@@ -88,9 +95,44 @@ func run() error {
 	}
 	defer pool.Close()
 
-	ready := func(ctx context.Context) error { return migrator.Verify(ctx, pool) }
+	sender, err := mailer(cfg, log)
+	if err != nil {
+		return err
+	}
 
-	return web.Serve(ctx, log, cfg.Server.ShutdownGrace.Duration, cfg.Server.Addr, routes(log, ready))
+	audit := auditbus.New(auditdb.New(pool))
+
+	handler, err := routes(deps{
+		log:       log,
+		ready:     func(ctx context.Context) error { return migrator.Verify(ctx, pool) },
+		users:     userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool)),
+		mail:      sender,
+		baseURL:   cfg.Server.BaseURL,
+		bootstrap: cfg.Bootstrap.Secret,
+	})
+	if err != nil {
+		return err
+	}
+
+	return web.Serve(ctx, log, cfg.Server.ShutdownGrace.Duration, cfg.Server.Addr, handler)
+}
+
+// mailer is the relay, or the log when none is configured (which loadConfig
+// allows only on this machine).
+func mailer(cfg config, log *slog.Logger) (mail.Sender, error) {
+	if cfg.devMail() {
+		log.Warn("no [mail] relay: sign-in codes are written to this log")
+		return mail.LogSender{Log: log}, nil
+	}
+
+	return mail.NewSMTP(mail.Config{
+		Host:     cfg.Mail.Host,
+		Port:     cfg.Mail.Port,
+		User:     cfg.Mail.User,
+		Password: cfg.Mail.Password,
+		From:     cfg.Mail.From,
+		FromName: cfg.Mail.FromName,
+	})
 }
 
 // openAndMigrate connects and applies pending migrations, under the advisory
@@ -149,16 +191,59 @@ func runCheck(cfg config, migrator pgdb.Migrator) error {
 // request id first, so the request line and a panic line share it; logging
 // outside panics, so a panic still gets its request line; headers before
 // anything can write a body.
-func routes(log *slog.Logger, ready func(context.Context) error) http.Handler {
+//
+// Then the gates. SameOriginOnly refuses a write no page of this site made,
+// before anything acts on it; MaxBody caps every body, since nothing belfry
+// takes from a browser is large; Authenticate reads the session cookie and
+// refuses nobody, so the sign-in pages live in the same chain as what they
+// protect, and mid.Require on a route does the refusing.
+func routes(d deps) (http.Handler, error) {
 	mux := http.NewServeMux()
 
-	mux.Handle("GET /healthz", health.Handler(log, build.Commit(), ready))
-	homeapp.Routes(mux)
+	pages, err := page.NewRenderer(d.log)
+	if err != nil {
+		return nil, err
+	}
+
+	mux.Handle("GET /healthz", health.Handler(d.log, build.Commit(), d.ready))
+	page.Static(mux)
+
+	if err := homeapp.Routes(mux, pages); err != nil {
+		return nil, err
+	}
+
+	err = authapp.Routes(mux, authapp.Config{
+		Log:             d.log,
+		Users:           d.users,
+		Mail:            d.mail,
+		Pages:           pages,
+		BootstrapSecret: d.bootstrap,
+	})
+	if err != nil {
+		return nil, err
+	}
 
 	return web.Wrap(mux,
 		web.RequestID(),
-		web.Logging(log),
-		web.Panics(log),
+		web.Logging(d.log),
+		web.Panics(d.log),
 		web.SecureHeaders(page.Policy()),
-	)
+		web.SameOriginOnly(d.baseURL),
+		web.MaxBody(maxBody),
+		mid.Authenticate(d.log, d.users, time.Now),
+	), nil
+}
+
+// maxBody is the largest request body belfry takes from a browser. The
+// sentinel ingest has its own, larger cap.
+const maxBody = 64 << 10
+
+// deps is what the routes are built from.
+type deps struct {
+	log       *slog.Logger
+	ready     func(context.Context) error
+	users     *userbus.Business
+	mail      mail.Sender
+	baseURL   string
+	bootstrap string
 }
