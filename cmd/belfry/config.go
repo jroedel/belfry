@@ -40,11 +40,24 @@ type config struct {
 		ShutdownGrace duration `toml:"shutdown_grace"`
 	} `toml:"server"`
 
+	DB struct {
+		// URL is the Postgres connection URL. A secret: it carries the
+		// password, so -check never prints it.
+		URL string `toml:"url"`
+
+		// MaxConns caps the pool. Shared hosting limits connections per
+		// account (docs/02), so the default is small.
+		MaxConns int32 `toml:"max_conns"`
+	} `toml:"db"`
+
 	Log struct {
 		Level string `toml:"level"`
 		File  string `toml:"file"`
 	} `toml:"log"`
 }
+
+// defaultMaxConns is the pool's size when [db] max_conns is unset.
+const defaultMaxConns = 4
 
 // minPort is the lowest port an ordinary account may listen on. Below it,
 // Linux lets only root (or a process granted CAP_NET_BIND_SERVICE) bind, and
@@ -127,6 +140,15 @@ func loadConfig(path string) (config, error) {
 
 	cfg.Server.BaseURL = base.Scheme + "://" + base.Host
 
+	switch {
+	case cfg.DB.URL == "":
+		return cfg, fmt.Errorf("%s needs [db] url, the Postgres database, such as postgres://belfry:password@127.0.0.1:5432/belfry", path)
+	case cfg.DB.MaxConns < 0:
+		return cfg, fmt.Errorf("%s has [db] max_conns %d; leave it out for %d, or write a positive number", path, cfg.DB.MaxConns, defaultMaxConns)
+	case cfg.DB.MaxConns == 0:
+		cfg.DB.MaxConns = defaultMaxConns
+	}
+
 	if cfg.Server.ShutdownGrace.Duration == 0 {
 		cfg.Server.ShutdownGrace.Duration = 15 * time.Second
 	}
@@ -149,6 +171,7 @@ func (c config) summary(commit string) string {
 	fmt.Fprintf(&b, "log level      %s\n", orElse(c.Log.Level, "info"))
 	fmt.Fprintf(&b, "log file       %s\n", orElse(c.Log.File, "(stderr)"))
 	fmt.Fprintf(&b, "shutdown grace %s\n", c.Server.ShutdownGrace.Duration)
+	fmt.Fprintf(&b, "database pool  %d connections\n", c.DB.MaxConns)
 	fmt.Fprintf(&b, "commit         %s\n", commit)
 
 	return b.String()

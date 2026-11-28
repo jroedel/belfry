@@ -59,6 +59,30 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
+    # A real Postgres, because what the store tests check is SQL only
+    # Postgres runs (foundation/pgdb/pgtest). REQUIRE_TEST_DATABASE makes a
+    # database that does not answer a failure here, never a skip
+    # (docs/15-ci-cd.md, principle 9). The major version is the one the host
+    # is checked against (make prod-probe).
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: belfry
+          POSTGRES_PASSWORD: belfry
+          POSTGRES_DB: belfry
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U belfry"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      TEST_DATABASE_URL: postgres://belfry:belfry@127.0.0.1:5432/belfry?sslmode=disable
+      REQUIRE_TEST_DATABASE: "1"
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

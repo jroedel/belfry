@@ -17,6 +17,15 @@ base_url = "http://localhost:8470"
 # How long in-flight requests get to finish when the process is stopped.
 # shutdown_grace = "15s"
 
+[db]
+# Postgres. Locally, make db-up starts one in Docker that answers here. On the
+# server it is the account's database, and its URL is a secret: it comes from
+# secrets.env (DATABASE_URL), and -check never prints it.
+url = "postgres://belfry:belfry@127.0.0.1:5433/belfry?sslmode=disable"
+
+# The pool's size. Shared hosting limits connections per account.
+# max_conns = 4
+
 [log]
 # debug, info, warn or error.
 level = "info"

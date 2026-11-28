@@ -19,11 +19,18 @@ func writeConfig(t *testing.T, body string) string {
 	return path
 }
 
+// The [db] table comes first so that a test can append a [server] key to
+// goodConfig and have it land in [server].
 const goodConfig = `
+[db]
+url = "postgres://belfry:s3cret@db.example.org:5432/belfry"
+
 [server]
 addr = "127.0.0.1:8470"
 base_url = "https://belfry.example.org/"
 `
+
+const dbOnly = "[db]\nurl = \"postgres://belfry@127.0.0.1/belfry\"\n"
 
 func TestLoadConfigAcceptsAndNormalises(t *testing.T) {
 	cfg, err := loadConfig(writeConfig(t, goodConfig))
@@ -40,7 +47,7 @@ func TestLoadConfigAcceptsAndNormalises(t *testing.T) {
 	}
 }
 
-// The deploy's pre-flight reads these two lines exactly. If this test has to
+// The deploy's pre-flight reads these three lines exactly. If this test has to
 // change, deploy/receive.sh changes with it.
 func TestSummaryLinesTheDeployReads(t *testing.T) {
 	cfg, err := loadConfig(writeConfig(t, goodConfig))
@@ -61,13 +68,35 @@ func TestSummaryLinesTheDeployReads(t *testing.T) {
 	}
 }
 
+// -check's output is printed by the deploy into a public GitHub Actions log,
+// so the database URL, which carries the password and names the account,
+// never appears in it.
+func TestSummaryNeverShowsTheDatabase(t *testing.T) {
+	cfg, err := loadConfig(writeConfig(t, goodConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := cfg.summary("abc123")
+	for _, secret := range []string{"s3cret", "db.example.org", "postgres://"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("summary shows %q:\n%s", secret, got)
+		}
+	}
+	if !strings.Contains(got, "database pool  4 connections") {
+		t.Errorf("summary does not show the default pool:\n%s", got)
+	}
+}
+
 func TestLoadConfigRefuses(t *testing.T) {
 	tests := []struct {
 		name string
 		body string
 		want string
 	}{
-		{"an unknown key", goodConfig + "\n[db]\npath = \"x.db\"\n", "db.path. Check them for a typo"},
+		{"an unknown key", goodConfig + "\n[nope]\npath = \"x.db\"\n", "nope.path. Check them for a typo"},
+		{"no database", "[server]\naddr = \"127.0.0.1:8470\"\nbase_url = \"https://belfry.example.org\"\n", "needs [db] url"},
+		{"a negative pool", strings.Replace(goodConfig, "[server]", "max_conns = -1\n\n[server]", 1), "[db] max_conns -1"},
 		{"no addr", "[server]\nbase_url = \"https://belfry.example.org\"\n", "needs [server] addr"},
 		{"an addr on every interface", "[server]\naddr = \":8470\"\nbase_url = \"https://belfry.example.org\"\n", "loopback only"},
 		{"a public addr", "[server]\naddr = \"0.0.0.0:8470\"\nbase_url = \"https://belfry.example.org\"\n", "loopback only"},
@@ -92,7 +121,7 @@ func TestLoadConfigRefuses(t *testing.T) {
 }
 
 func TestLoadConfigAllowsHTTPOnThisMachine(t *testing.T) {
-	_, err := loadConfig(writeConfig(t, "[server]\naddr = \"127.0.0.1:8470\"\nbase_url = \"http://localhost:8470\"\n"))
+	_, err := loadConfig(writeConfig(t, dbOnly+"[server]\naddr = \"127.0.0.1:8470\"\nbase_url = \"http://localhost:8470\"\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
