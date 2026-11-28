@@ -1,6 +1,8 @@
 package userdb_test
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/userbus"
+	"github.com/jroedel/belfry/foundation/oauth"
 )
 
 func TestAKeyWorksUntilRevoked(t *testing.T) {
@@ -63,5 +66,40 @@ func TestAKeyWorksUntilRevoked(t *testing.T) {
 
 	if _, _, err := f.users.CreateKey(ctx, f.now, a, " ", ""); !errors.Is(err, userbus.ErrInvalid) {
 		t.Errorf("a key with no name = %v, want ErrInvalid", err)
+	}
+}
+
+func TestACodeIsSpentEvenWhenPresentedWrongly(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	p, _ := f.users.EnsurePerson(ctx, f.now, "admin.a@example.org", "Admin A")
+
+	verifier := "a-verifier-of-at-least-forty-three-characters-0123456789"
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+	client := oauth.Client{ClientID: "https://client.example.org/c.json", ClientName: "Claude"}
+	const redirect = "https://client.example.org/cb"
+
+	code, err := f.users.IssueCode(ctx, f.now, p, client, redirect, challenge)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := f.users.RedeemCode(ctx, f.now, code, client.ClientID, redirect, verifier+"x"); !errors.Is(err, userbus.ErrGrant) {
+		t.Fatalf("a wrong verifier = %v, want ErrGrant", err)
+	}
+	if _, _, err := f.users.RedeemCode(ctx, f.now, code, client.ClientID, redirect, verifier); !errors.Is(err, userbus.ErrGrant) {
+		t.Errorf("the right verifier after a wrong one = %v, want ErrGrant: the code is spent", err)
+	}
+
+	// A fresh one works, within its five minutes and not after.
+	code, _ = f.users.IssueCode(ctx, f.now, p, client, redirect, challenge)
+	if _, _, err := f.users.RedeemCode(ctx, f.now.Add(6*time.Minute), code, client.ClientID, redirect, verifier); !errors.Is(err, userbus.ErrGrant) {
+		t.Errorf("a code after six minutes = %v, want ErrGrant", err)
+	}
+	code, _ = f.users.IssueCode(ctx, f.now, p, client, redirect, challenge)
+	k, key, err := f.users.RedeemCode(ctx, f.now.Add(time.Minute), code, client.ClientID, redirect, verifier)
+	if err != nil || k.Name != "Claude, for Admin A <admin.a@example.org>" || k.ClientID != client.ClientID || !strings.HasPrefix(key, userbus.KeyPrefix) {
+		t.Errorf("RedeemCode = %+v, %q, %v", k, key, err)
 	}
 }

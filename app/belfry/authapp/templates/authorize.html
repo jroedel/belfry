@@ -1,0 +1,19 @@
+{{define "content"}}
+{{with .Data.Problem}}
+<h1>This client can't connect</h1>
+<p class="error">{{.}}</p>
+<p class="muted">Nothing was sent to it. If you were setting up Claude, start the connection again from Claude.</p>
+{{else}}
+<h1>Connect {{.Data.Client.ClientName}}?</h1>
+<p><strong>{{.Data.Client.ClientName}}</strong> <span class="muted">({{.Data.Host}})</span> asks to read belfry as you, {{.Person.Label}}: every site you can see, and nothing more. It can't approve proposals, change roles, enrol sentinels or open remote sessions.</p>
+<p class="muted">It gets a key, which appears on <a href="/me">your page</a>, where you can revoke it at any time.</p>
+<form class="stack" method="post" action="/oauth/authorize">
+  {{range $k, $vs := .Data.Params}}{{range $vs}}<input type="hidden" name="{{$k}}" value="{{.}}">
+  {{end}}{{end}}
+  <div class="actions">
+    <button name="decision" value="approve">Connect</button>
+    <button class="link" name="decision" value="deny">Cancel</button>
+  </div>
+</form>
+{{end}}
+{{end}}

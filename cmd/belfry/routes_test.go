@@ -24,6 +24,7 @@ import (
 	"github.com/jroedel/belfry/business/stores/pg/sitedb"
 	"github.com/jroedel/belfry/business/stores/pg/userdb"
 	"github.com/jroedel/belfry/foundation/mail"
+	"github.com/jroedel/belfry/foundation/oauth"
 	"github.com/jroedel/belfry/foundation/pgdb"
 )
 
@@ -44,6 +45,13 @@ type server struct {
 
 func newServer(t *testing.T, ready func(context.Context) error) server {
 	t.Helper()
+	return newServerWith(t, ready, oauth.Fetcher{})
+}
+
+// newServerWith is newServer whose OAuth fetcher is f, for a test that
+// serves a client's document itself.
+func newServerWith(t *testing.T, ready func(context.Context) error, f oauth.Fetcher) server {
+	t.Helper()
 
 	pool := dbtest.Pool(t)
 	log := slog.New(slog.DiscardHandler)
@@ -61,7 +69,7 @@ func newServer(t *testing.T, ready func(context.Context) error) server {
 		ready = func(context.Context) error { return nil }
 	}
 
-	h, err := routes(deps{log: log, ready: ready, users: users, sites: sites, sentinels: sentinels, audit: audit, mail: rec, baseURL: testBase, bootstrap: testBootstrap})
+	h, err := routes(deps{log: log, ready: ready, users: users, sites: sites, sentinels: sentinels, audit: audit, mail: rec, baseURL: testBase, bootstrap: testBootstrap, fetcher: f})
 	if err != nil {
 		t.Fatal(err)
 	}

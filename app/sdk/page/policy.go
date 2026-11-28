@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jroedel/belfry/foundation/oauth"
 	"github.com/jroedel/belfry/foundation/web"
 )
 
@@ -39,7 +40,18 @@ func Policy() web.PolicyFor {
 		StrictTransport:       hsts,
 	}
 
-	return func(*http.Request) web.Policy {
+	return func(r *http.Request) web.Policy {
+		// The page where a person approves an MCP client answers the
+		// client by redirecting to it after its form is sent, and
+		// form-action governs that redirect too. That one page may
+		// send its form's answer to the client's own redirect URI.
+		if r.Method == http.MethodGet && r.URL.Path == "/oauth/authorize" {
+			if origin := oauth.Origin(r.URL.Query().Get("redirect_uri")); origin != "" {
+				p := app
+				p.ContentSecurityPolicy = csp("form-action 'self' " + origin)
+				return p
+			}
+		}
 		return app
 	}
 }

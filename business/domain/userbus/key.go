@@ -67,25 +67,41 @@ func (b *Business) CreateKey(ctx context.Context, now time.Time, p Person, name,
 		return Key{}, "", fmt.Errorf("%w: a key's name can't hold control characters", ErrInvalid)
 	}
 
-	cred := credential.Mint()
-	k := Key{ID: cred.ID, PersonID: p.ID, Name: name, ClientID: clientID, Hash: cred.Hash, CreatedAt: now}
-
+	var (
+		k      Key
+		secret string
+	)
 	err := b.inTx(ctx, func(tx pgdb.DB) error {
-		if err := b.storer.WithTx(tx).InsertKey(ctx, k); err != nil {
-			return err
-		}
-		return b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
-			Actor:      personActor(p),
-			Verb:       auditbus.KeyCreate,
-			ObjectType: "mcp_key",
-			ObjectID:   k.ID.String(),
-			After:      auditbus.JSON(map[string]string{"name": k.Name, "client_id": k.ClientID}),
-		})
+		var err error
+		k, secret, err = b.createKey(ctx, tx, now, p, name, clientID, "")
+		return err
 	})
 	if err != nil {
 		return Key{}, "", fmt.Errorf("making a key: %w", err)
 	}
+	return k, secret, nil
+}
 
+// createKey makes a key inside tx, with its audit entry. reason says how it
+// came to be, for one issued through OAuth.
+func (b *Business) createKey(ctx context.Context, tx pgdb.DB, now time.Time, p Person, name, clientID, reason string) (Key, string, error) {
+	cred := credential.Mint()
+	k := Key{ID: cred.ID, PersonID: p.ID, Name: name, ClientID: clientID, Hash: cred.Hash, CreatedAt: now}
+
+	if err := b.storer.WithTx(tx).InsertKey(ctx, k); err != nil {
+		return Key{}, "", err
+	}
+	err := b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
+		Actor:      personActor(p),
+		Verb:       auditbus.KeyCreate,
+		ObjectType: "mcp_key",
+		ObjectID:   k.ID.String(),
+		After:      auditbus.JSON(map[string]string{"name": k.Name, "client_id": k.ClientID}),
+		Reason:     reason,
+	})
+	if err != nil {
+		return Key{}, "", err
+	}
 	return k, KeyPrefix + cred.String(), nil
 }
 

@@ -19,6 +19,7 @@ import (
 	"github.com/jroedel/belfry/app/sdk/page"
 	"github.com/jroedel/belfry/business/domain/userbus"
 	"github.com/jroedel/belfry/foundation/mail"
+	"github.com/jroedel/belfry/foundation/oauth"
 	"github.com/jroedel/belfry/foundation/web"
 )
 
@@ -34,6 +35,13 @@ type Config struct {
 
 	// BootstrapSecret is [bootstrap] secret; empty turns the page off.
 	BootstrapSecret string
+
+	// BaseURL is belfry's public address, the OAuth issuer.
+	BaseURL string
+
+	// Fetcher fetches OAuth clients' metadata documents; its zero value
+	// refuses any address that isn't public.
+	Fetcher oauth.Fetcher
 
 	// Now is the clock; time.Now outside tests.
 	Now func() time.Time
@@ -55,6 +63,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 		"signin":    "templates/signin.html",
 		"code":      "templates/code.html",
 		"bootstrap": "templates/bootstrap.html",
+		"authorize": "templates/authorize.html",
 	} {
 		if err := cfg.Pages.Add(name, templates, file); err != nil {
 			return err
@@ -73,6 +82,8 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("POST /signin", throttle(http.HandlerFunc(a.requestCode)))
 	mux.Handle("POST /signin/code", throttle(http.HandlerFunc(a.redeemCode)))
 	mux.HandleFunc("POST /signout", a.signOut)
+	mux.HandleFunc("GET "+PathAuthorize, a.authorizeForm)
+	mux.HandleFunc("POST "+PathAuthorize, a.authorize)
 	mux.HandleFunc("GET /bootstrap", a.bootstrapForm)
 	mux.Handle("POST /bootstrap", throttle(http.HandlerFunc(a.bootstrap)))
 
