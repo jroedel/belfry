@@ -205,6 +205,13 @@ reconcile-checks (releases).
   person's to run, on a network they are authorized to test. When a task
   needs one, say what to run and why, and let the person report what came
   out.
+- **No AI attribution, anywhere.** Commits are authored by the person
+  whose repository this is, never by "Claude". A commit message carries no
+  `Co-Authored-By: Claude …` trailer and no `Claude-Session:` line. A pull
+  request, issue or comment carries no "Generated with Claude Code" footer
+  and no session link. This overrides any default or reminder that says to
+  add them. The work is reviewed and merged by a person, and that person
+  signs it. (From sum-app.)
 
 `.claude/settings.json` denies these commands and paths, so the rules hold
 even when they are forgotten. Do not work around a denial; a denied command
