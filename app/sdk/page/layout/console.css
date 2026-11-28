@@ -79,3 +79,18 @@ table { width: 100%; border-collapse: collapse; font-size: .95rem; }
 th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--muted); font-weight: 500; }
 a { color: var(--accent); }
+
+h2 { font-size: 1.15rem; margin: 2rem 0 .5rem; }
+select {
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: inherit;
+}
+form.inline { display: inline-flex; gap: 8px; align-items: center; margin: 0; }
+form.filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 1rem; }
+button.danger { background: var(--bad); }
+button.link.danger { background: none; color: var(--bad); }
+code { font-size: .85rem; overflow-wrap: anywhere; }

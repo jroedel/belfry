@@ -216,9 +216,6 @@ Each milestone is useful on its own, and is one or more pull requests.
 
 ## Open questions
 
-- Is "owner" a separate role, or simply a site admin of every site plus the
-  right to create sites? [03](03-sign-in-roles-and-audit.md) assumes a
-  separate role.
 - Should a viewer be able to tag places during a walkabout (a resident
   carrying the sentinel while an admin watches remotely)?
 - Is the first non-UniFi network close enough to matter for the first set of

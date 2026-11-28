@@ -1,0 +1,85 @@
+{{define "content"}}
+<p><a href="/">Sites</a></p>
+<h1>{{.Data.Site.Name}}</h1>
+<p class="muted">Time zone {{.Data.Site.TimeZone}} · <a href="/audit?site={{.Data.Site.ID}}">Audit log</a></p>
+
+<h2>Sentinels</h2>
+<p class="muted">None yet. Adding a sentinel arrives with enrolment.</p>
+
+<h2>People</h2>
+<table>
+  <thead><tr><th>Person</th><th>Role</th>{{if .Data.Admin}}<th></th>{{end}}</tr></thead>
+  <tbody>
+  {{range .Data.People.Members}}
+  <tr>
+    <td>{{.Person.Label}}{{if eq .Person.ID $.Data.Me}} <span class="muted">(you)</span>{{end}}</td>
+    {{if $.Data.Admin}}
+    <td>
+      <form class="inline" method="post" action="/sites/{{$.Data.Site.ID}}/members/{{.Person.ID}}/role">
+        <select name="role" aria-label="Role">
+          {{$role := .Role}}{{range $.Data.Roles}}<option value="{{.}}"{{if eq . $role}} selected{{end}}>{{.}}</option>{{end}}
+        </select>
+        <button class="link">Change</button>
+      </form>
+    </td>
+    <td>
+      <form class="inline" method="post" action="/sites/{{$.Data.Site.ID}}/members/{{.Person.ID}}/remove">
+        <button class="link danger">Remove</button>
+      </form>
+    </td>
+    {{else}}
+    <td>{{.Role}}</td>
+    {{end}}
+  </tr>
+  {{else}}
+  <tr><td colspan="3" class="muted">Nobody holds a role here yet.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{with .Data.People.Owners}}
+<p class="muted">Owners, who can do everything at every site: {{range $i, $o := .}}{{if $i}}, {{end}}{{$o.Person.Label}}{{end}}.</p>
+{{end}}
+
+{{if .Data.Admin}}
+<h2>Invite someone</h2>
+<form class="stack" method="post" action="/sites/{{.Data.Site.ID}}/invitations">
+  <label>Email address
+    <input type="email" name="email" autocomplete="off" required>
+  </label>
+  <label>Role
+    <select name="role">
+      <option value="viewer">viewer: reads everything here, changes nothing</option>
+      <option value="admin">admin: everything at this site, including inviting</option>
+    </select>
+  </label>
+  <button>Send the invitation</button>
+</form>
+<p class="muted">The link works once, for 7 days.</p>
+{{end}}
+
+{{with .Data.Invitations}}
+<h2>Invitations</h2>
+<table>
+  <thead><tr><th>To</th><th>Role</th><th>State</th>{{if $.Data.Admin}}<th></th>{{end}}</tr></thead>
+  <tbody>
+  {{range .}}
+  <tr>
+    <td>{{.Email}}</td><td>{{.Role}}</td><td>{{.State}}</td>
+    {{if $.Data.Admin}}<td>{{if eq .State "open"}}
+      <form class="inline" method="post" action="/sites/{{$.Data.Site.ID}}/invitations/{{.ID}}/withdraw">
+        <button class="link">Withdraw</button>
+      </form>{{end}}</td>{{end}}
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}
+
+{{if .Data.Owner}}
+<h2>Archive</h2>
+<p class="muted">Archiving takes the site off every list. Its history stays in the audit log.</p>
+<form method="post" action="/sites/{{.Data.Site.ID}}/archive">
+  <button class="danger">Archive {{.Data.Site.Name}}</button>
+</form>
+{{end}}
+{{end}}

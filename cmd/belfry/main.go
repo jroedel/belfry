@@ -20,14 +20,16 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jroedel/belfry/app/belfry/authapp"
-	"github.com/jroedel/belfry/app/belfry/homeapp"
+	"github.com/jroedel/belfry/app/belfry/consoleapp"
 	"github.com/jroedel/belfry/app/sdk/health"
 	"github.com/jroedel/belfry/app/sdk/mid"
 	"github.com/jroedel/belfry/app/sdk/page"
 	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
 	"github.com/jroedel/belfry/business/stores/pg"
 	"github.com/jroedel/belfry/business/stores/pg/auditdb"
+	"github.com/jroedel/belfry/business/stores/pg/sitedb"
 	"github.com/jroedel/belfry/business/stores/pg/userdb"
 	"github.com/jroedel/belfry/foundation/build"
 	"github.com/jroedel/belfry/foundation/logger"
@@ -101,11 +103,14 @@ func run() error {
 	}
 
 	audit := auditbus.New(auditdb.New(pool))
+	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
 
 	handler, err := routes(deps{
 		log:       log,
 		ready:     func(ctx context.Context) error { return migrator.Verify(ctx, pool) },
-		users:     userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool)),
+		users:     users,
+		sites:     sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool)),
+		audit:     audit,
 		mail:      sender,
 		baseURL:   cfg.Server.BaseURL,
 		bootstrap: cfg.Bootstrap.Secret,
@@ -208,7 +213,15 @@ func routes(d deps) (http.Handler, error) {
 	mux.Handle("GET /healthz", health.Handler(d.log, build.Commit(), d.ready))
 	page.Static(mux)
 
-	if err := homeapp.Routes(mux, pages); err != nil {
+	err = consoleapp.Routes(mux, consoleapp.Config{
+		Log:     d.log,
+		Sites:   d.sites,
+		Audit:   d.audit,
+		Mail:    d.mail,
+		Pages:   pages,
+		BaseURL: d.baseURL,
+	})
+	if err != nil {
 		return nil, err
 	}
 
@@ -243,6 +256,8 @@ type deps struct {
 	log       *slog.Logger
 	ready     func(context.Context) error
 	users     *userbus.Business
+	sites     *sitebus.Business
+	audit     *auditbus.Business
 	mail      mail.Sender
 	baseURL   string
 	bootstrap string

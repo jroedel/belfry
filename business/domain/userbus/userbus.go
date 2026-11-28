@@ -23,6 +23,7 @@ import (
 	"uuid"
 
 	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/foundation/credential"
 	"github.com/jroedel/belfry/foundation/pgdb"
 )
 
@@ -157,6 +158,10 @@ type Business struct {
 	storer Storer
 	audit  *auditbus.Business
 	inTx   InTx
+
+	// onClaim runs inside the bootstrap claim's transaction; see
+	// OnBootstrapClaim.
+	onClaim func(ctx context.Context, tx pgdb.DB, now time.Time, p Person) error
 }
 
 // New is a Business.
@@ -231,7 +236,7 @@ func (b *Business) RequestSignIn(ctx context.Context, now time.Time, email, sour
 			CreatedAt: now,
 			ExpiresAt: now.Add(codeLife),
 		}
-		c.Hash = hashSecret(codeSecret(c.ID, code))
+		c.Hash = credential.Hash(codeSecret(c.ID, code))
 
 		if err := store.InsertSignInCode(ctx, c); err != nil {
 			return fmt.Errorf("storing a sign-in code: %w", err)
@@ -350,7 +355,7 @@ func (b *Business) redeem(ctx context.Context, store Storer, now time.Time, emai
 		return p, "no tries left on this code", nil
 	}
 
-	if !verifySecret(c.Hash, codeSecret(c.ID, code)) {
+	if !credential.Verify(c.Hash, codeSecret(c.ID, code)) {
 		return p, "wrong code", nil
 	}
 
@@ -368,13 +373,13 @@ func (b *Business) redeem(ctx context.Context, store Storer, now time.Time, emai
 }
 
 func (b *Business) startSession(ctx context.Context, now time.Time, personID uuid.UUID) (string, time.Time, error) {
-	cred := mintCredential()
+	cred := credential.Mint()
 	expires := now.Add(sessionLife)
 
 	err := b.storer.InsertSession(ctx, Session{
-		ID:         cred.id,
+		ID:         cred.ID,
 		PersonID:   personID,
-		Hash:       cred.hash,
+		Hash:       cred.Hash,
 		CreatedAt:  now,
 		ExpiresAt:  expires,
 		LastSeenAt: now,
@@ -391,7 +396,7 @@ func (b *Business) startSession(ctx context.Context, now time.Time, personID uui
 // sessionLife, and renewed reports true so the caller can refresh the
 // cookie's expiry to match.
 func (b *Business) Authenticate(ctx context.Context, now time.Time, presented string) (p Person, expires time.Time, renewed bool, err error) {
-	id, secret, err := splitCredential(presented)
+	id, secret, err := credential.Split(presented)
 	if err != nil {
 		return Person{}, time.Time{}, false, ErrDenied
 	}
@@ -402,7 +407,7 @@ func (b *Business) Authenticate(ctx context.Context, now time.Time, presented st
 		return Person{}, time.Time{}, false, ErrDenied
 	case err != nil:
 		return Person{}, time.Time{}, false, fmt.Errorf("reading the session: %w", err)
-	case !now.Before(s.ExpiresAt), !verifySecret(s.Hash, secret):
+	case !now.Before(s.ExpiresAt), !credential.Verify(s.Hash, secret):
 		return Person{}, time.Time{}, false, ErrDenied
 	}
 
@@ -431,7 +436,7 @@ func (b *Business) Authenticate(ctx context.Context, now time.Time, presented st
 // SignOut ends the session a credential belongs to. A credential that names
 // no session is already signed out.
 func (b *Business) SignOut(ctx context.Context, presented, source string) error {
-	id, secret, err := splitCredential(presented)
+	id, secret, err := credential.Split(presented)
 	if err != nil {
 		return nil
 	}
@@ -444,7 +449,7 @@ func (b *Business) SignOut(ctx context.Context, presented, source string) error 
 		return nil
 	case err != nil:
 		return fmt.Errorf("reading the session: %w", err)
-	case !verifySecret(s.Hash, secret):
+	case !credential.Verify(s.Hash, secret):
 		return nil
 	}
 

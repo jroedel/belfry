@@ -81,7 +81,8 @@ audit entry (every change, belfry-wide)
 ```
 
 People reach a site through memberships; owners reach every site
-([03](03-sign-in-roles-and-audit.md)).
+([03](03-sign-in-roles-and-audit.md)). An owner's membership is one row
+that names no site, and a site admin's or viewer's names its site.
 
 Around these sit the records that run belfry rather than describe sites:
 

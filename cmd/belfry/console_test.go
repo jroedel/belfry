@@ -1,0 +1,156 @@
+package main
+
+import (
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/jroedel/belfry/business/domain/auditbus"
+)
+
+// owner makes the first owner through the bootstrap pages, and returns their
+// session cookie.
+func (s server) owner() string {
+	s.t.Helper()
+
+	before := s.mail.Len()
+	s.do("POST", "/bootstrap", url.Values{"secret": {testBootstrap}, "email": {"owner@example.org"}, "name": {"Owner"}}, "")
+	m, _ := s.awaitMail(before)
+
+	resp, _ := s.do("POST", "/signin/code", url.Values{
+		"email": {"owner@example.org"}, "code": {sixDigits.FindString(m.Text)}, "bootstrap": {testBootstrap},
+	}, "")
+	cookie := sessionFrom(resp)
+	if cookie == "" {
+		s.t.Fatalf("the bootstrap gave no session: %d", resp.StatusCode)
+	}
+	return cookie
+}
+
+// createSite adds a site through the form and returns its page's path.
+func (s server) createSite(cookie, name string) string {
+	s.t.Helper()
+
+	resp, body := s.do("POST", "/sites", url.Values{"name": {name}, "time_zone": {"Europe/Berlin"}}, cookie)
+	loc := resp.Header.Get("Location")
+	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(loc, "/sites/") {
+		s.t.Fatalf("POST /sites = %d to %q:\n%s", resp.StatusCode, loc, body)
+	}
+	return loc
+}
+
+var inviteLink = regexp.MustCompile(`https://belfry\.example\.org(/invite\?token=\S+)`)
+
+func TestAnOwnerMakesASiteAndInvitesAViewer(t *testing.T) {
+	s := newServer(t, nil)
+	owner := s.owner()
+
+	site := s.createSite(owner, "Site A")
+
+	if _, body := s.do("GET", "/", nil, owner); !strings.Contains(body, "Site A") {
+		t.Fatalf("the sites page doesn't list site A:\n%s", body)
+	}
+
+	resp, _ := s.do("POST", site+"/invitations", url.Values{"email": {"viewer.a@example.org"}, "role": {"viewer"}}, owner)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("inviting = %d", resp.StatusCode)
+	}
+
+	m, _ := s.mail.Last()
+	match := inviteLink.FindStringSubmatch(m.Text)
+	if m.To != "viewer.a@example.org" || match == nil {
+		t.Fatalf("the invitation mail: to %q, text:\n%s", m.To, m.Text)
+	}
+	link := match[1]
+
+	// Followed signed out, the link offers a code to the invited address and
+	// brings the person back to itself.
+	resp, body := s.do("GET", link, nil, "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `value="viewer.a@example.org"`) {
+		t.Fatalf("GET the invitation signed out = %d:\n%s", resp.StatusCode, body)
+	}
+
+	before := s.mail.Len()
+	resp, _ = s.do("POST", "/signin", url.Values{"email": {"viewer.a@example.org"}, "next": {link}}, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("asking for a code = %d", resp.StatusCode)
+	}
+	m, _ = s.awaitMail(before)
+	resp, _ = s.do("POST", "/signin/code", url.Values{
+		"email": {"viewer.a@example.org"}, "code": {sixDigits.FindString(m.Text)}, "next": {link},
+	}, "")
+	viewer := sessionFrom(resp)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != link || viewer == "" {
+		t.Fatalf("signing in from the invitation = %d to %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	// Before accepting, the site is not theirs to see.
+	if resp, _ := s.do("GET", site, nil, viewer); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("the site before accepting = %d; want 404", resp.StatusCode)
+	}
+
+	token, _ := url.ParseQuery(strings.TrimPrefix(link, "/invite?"))
+	resp, _ = s.do("POST", "/invite", url.Values{"token": {token.Get("token")}}, viewer)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != site {
+		t.Fatalf("accepting = %d to %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	resp, body = s.do("GET", site, nil, viewer)
+	if resp.StatusCode != http.StatusOK || strings.Contains(body, "Invite someone") {
+		t.Errorf("a viewer's site page = %d, with the invite form: %v", resp.StatusCode, strings.Contains(body, "Invite someone"))
+	}
+
+	// The form being absent is a convenience; the bus refusing is the rule.
+	resp, _ = s.do("POST", site+"/invitations", url.Values{"email": {"x@example.org"}, "role": {"admin"}}, viewer)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("a viewer posting an invitation = %d; want 403", resp.StatusCode)
+	}
+	resp, _ = s.do("POST", "/sites", url.Values{"name": {"Site B"}}, viewer)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("a viewer creating a site = %d; want 403", resp.StatusCode)
+	}
+
+	// The link is spent.
+	if resp, _ := s.do("GET", link, nil, ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("a used invitation link = %d; want 404", resp.StatusCode)
+	}
+
+	resp, body = s.do("GET", "/audit", nil, viewer)
+	for _, verb := range []string{"site.create", "invitation.create", "membership.grant"} {
+		if !strings.Contains(body, "<td>"+verb) {
+			t.Errorf("the viewer's audit page (%d) lacks %s", resp.StatusCode, verb)
+		}
+	}
+	if strings.Contains(body, "<td>owner.bootstrap") {
+		t.Error("a viewer sees the owner.bootstrap entry, which belongs to no site")
+	}
+
+	entries, _ := s.audit.List(t.Context(), auditbus.Filter{Verb: auditbus.MembershipGrant})
+	if len(entries) != 1 {
+		t.Errorf("%d membership.grant entries; want 1", len(entries))
+	}
+}
+
+func TestSomeoneWithNoRoleSeesNoSites(t *testing.T) {
+	s := newServer(t, nil)
+	owner := s.owner()
+	site := s.createSite(owner, "Site A")
+
+	s.users.EnsurePerson(t.Context(), timeNow(), "a@example.org", "")
+	cookie := s.signIn("a@example.org")
+
+	if _, body := s.do("GET", "/", nil, cookie); strings.Contains(body, "Site A") || !strings.Contains(body, "don't have a role") {
+		t.Errorf("the sites page for someone with no role:\n%s", body)
+	}
+	if resp, _ := s.do("GET", site, nil, cookie); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("a site they hold no role at = %d; want 404", resp.StatusCode)
+	}
+	if _, body := s.do("GET", "/audit", nil, cookie); strings.Contains(body, "<td>site.create") {
+		t.Error("someone with no role reads the audit log")
+	}
+	if resp, _ := s.do("GET", "/sites/not-a-uuid", nil, cookie); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("a malformed site id = %d; want 404", resp.StatusCode)
+	}
+}

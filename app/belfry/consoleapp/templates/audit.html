@@ -1,0 +1,39 @@
+{{define "content"}}
+<p><a href="/">Sites</a></p>
+<h1>Audit log</h1>
+<form class="filters" method="get" action="/audit">
+  <label>Site
+    <select name="site">
+      <option value="">Every site</option>
+      {{range .Data.Sites}}<option value="{{.ID}}"{{if eq (print .ID) $.Data.SiteID}} selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+  </label>
+  <label>What
+    <select name="verb">
+      <option value="">Everything</option>
+      {{range .Data.Verbs}}<option value="{{.}}"{{if eq (print .) $.Data.Verb}} selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </label>
+  <button>Show</button>
+</form>
+{{with .Data.Entries}}
+<table>
+  <thead><tr><th>When (UTC)</th><th>Who</th><th>What</th><th>Where</th></tr></thead>
+  <tbody>
+  {{range .}}
+  <tr>
+    <td>{{.At.Format "2006-01-02 15:04"}}</td>
+    <td>{{.Actor.Label}}</td>
+    <td>{{.Verb}}{{with .Reason}}<br><span class="muted">{{.}}</span>{{end}}
+      {{with .Before}}<br><span class="muted">before</span> <code>{{printf "%s" .}}</code>{{end}}
+      {{with .After}}<br><span class="muted">after</span> <code>{{printf "%s" .}}</code>{{end}}</td>
+    <td>{{.SiteName}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{with $.Data.NextPage}}<p><a href="{{.}}">Older</a></p>{{end}}
+{{else}}
+<p class="muted">Nothing yet.</p>
+{{end}}
+{{end}}
