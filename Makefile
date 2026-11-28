@@ -272,6 +272,10 @@ prod-logs: ## The end of belfry's log on the server (LINES=200 for more)
 prod-restart: ## Stop and start belfry on the server
 	@scripts/prod restart
 
+.PHONY: prod-probe
+prod-probe: ## What the hosting account offers belfry: Postgres, partitioning, limits, network (read-only)
+	@scripts/prod probe
+
 .PHONY: deploy-status
 deploy-status: ## One verdict across this machine, GitHub, the server and the public site
 	@scripts/prod deploy-status
