@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -9,11 +11,15 @@ import (
 	"testing"
 )
 
+// ready is a database that is always fit to serve; /healthz's own answer to
+// one that is not is tested below.
+func ready(context.Context) error { return nil }
+
 // get asks the whole app, middleware included, for one path.
 func get(t *testing.T, path string) (*http.Response, string) {
 	t.Helper()
 
-	srv := httptest.NewTestServer(t, routes(slog.New(slog.DiscardHandler)))
+	srv := httptest.NewTestServer(t, routes(slog.New(slog.DiscardHandler), ready))
 
 	resp, err := srv.Client().Get(srv.URL + path)
 	if err != nil {
@@ -92,7 +98,7 @@ func TestUnknownPathIsTheAppsNotFound(t *testing.T) {
 }
 
 func TestOnlyGET(t *testing.T) {
-	srv := httptest.NewTestServer(t, routes(slog.New(slog.DiscardHandler)))
+	srv := httptest.NewTestServer(t, routes(slog.New(slog.DiscardHandler), ready))
 
 	resp, err := srv.Client().Post(srv.URL+"/", "text/plain", strings.NewReader("x"))
 	if err != nil {
@@ -102,5 +108,23 @@ func TestOnlyGET(t *testing.T) {
 
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("POST / = %d, want 405", resp.StatusCode)
+	}
+}
+
+// /healthz answers 503 when the schema check fails, and says why only in the
+// log: the answer is public.
+func TestHealthzUnhealthy(t *testing.T) {
+	notReady := func(context.Context) error { return errors.New("secret detail") }
+	srv := httptest.NewTestServer(t, routes(slog.New(slog.DiscardHandler), notReady))
+
+	resp, err := srv.Client().Get(srv.URL + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusServiceUnavailable || !strings.HasPrefix(string(body), "unhealthy ") || strings.Contains(string(body), "secret") {
+		t.Fatalf("status %d, body %q; want 503 and unhealthy <commit> with no detail", resp.StatusCode, body)
 	}
 }

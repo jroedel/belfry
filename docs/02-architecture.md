@@ -145,15 +145,25 @@ Around these sit the records that run belfry rather than describe sites:
 - **Driver**: `github.com/jackc/pgx/v5`, with its own connection pool sized for
   shared hosting (a handful of connections).
 - **Migrations**: numbered SQL files embedded in the binary
-  (`business/stores/pg/migrations/0001_init.sql`, …), applied at start in
-  order inside a transaction, recorded in `schema_migrations`, under a
-  Postgres advisory lock so two starts can't race. Migrations only add, so
-  the previous binary still runs on a newer schema, which is what makes a
-  rollback safe ([11](11-install-update-and-releases.md)). A destructive
-  change takes two releases, and its second migration is marked
-  **breaking**. `belfry -check` (the deploy's pre-flight) refuses a binary
-  whose migrations would fail, or one that is older than a breaking
-  migration already applied.
+  (`business/stores/pg/migrations/0001_start.sql`, …), applied at start in
+  order, all pending ones in one transaction, recorded in
+  `schema_migrations`, under a Postgres advisory lock so two starts can't
+  race. The runner is hand-written (`foundation/pgdb`), to keep
+  dependencies few. Migrations only add, so the previous binary still runs
+  on a newer schema, which is what makes a rollback safe
+  ([11](11-install-update-and-releases.md)). A destructive change takes two
+  releases, and its second migration is marked **breaking** by the first
+  line `-- migrate: breaking`.
+  - `belfry -check` (the deploy's pre-flight) applies the pending
+    migrations in a transaction and rolls it back, so it refuses a binary
+    whose migrations would fail. It also refuses one that is older than a
+    breaking migration already applied.
+  - `/healthz` reads `schema_migrations` on every call. It answers 503 when
+    a migration this binary needs is missing, or a breaking one it doesn't
+    know is applied. It says why only in the log, because the answer is
+    public.
+  - Nothing `-check` prints names the database: its output goes into the
+    deploy's GitHub Actions log, which is public.
 - **Time series**: `observation`, `event`, `log_line`, `scan`, `link` and
   `test_sample` are partitioned by month. Retention drops whole partitions, and rollups are
   written to `observation_hourly` and `observation_daily`
@@ -201,8 +211,6 @@ is one more implementation.
 
 ## Open questions
 
-- A hand-written migration runner, or `pressly/goose` with embedded files?
-  The sketch above is hand-written, to keep dependencies few.
 - Does the hosting account's Postgres allow declarative partitioning and an
   advisory lock, and what are its connection and disk limits? Check before
   milestone 1.

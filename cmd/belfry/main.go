@@ -16,12 +16,16 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jroedel/belfry/app/belfry/homeapp"
 	"github.com/jroedel/belfry/app/sdk/health"
 	"github.com/jroedel/belfry/app/sdk/page"
+	"github.com/jroedel/belfry/business/stores/pg"
 	"github.com/jroedel/belfry/foundation/build"
 	"github.com/jroedel/belfry/foundation/logger"
+	"github.com/jroedel/belfry/foundation/pgdb"
 	"github.com/jroedel/belfry/foundation/web"
 )
 
@@ -45,13 +49,18 @@ func run() error {
 		return err
 	}
 
+	migrator, err := pg.Migrator()
+	if err != nil {
+		return err
+	}
+
 	// -check exists for the deploy, which runs the *new* binary against the
-	// *live* config while the old one is still serving. A config the new
-	// binary will not accept is then a deploy that swaps nothing, rather than
-	// a process that dies after the rename with the previous one gone.
+	// *live* config and database while the old one is still serving. A
+	// config or a database the new binary will not accept is then a deploy
+	// that swaps nothing, rather than a process that dies after the rename
+	// with the previous one gone.
 	if *check {
-		fmt.Print(cfg.summary(build.Commit()))
-		return nil
+		return runCheck(cfg, migrator)
 	}
 
 	logFile, shouldClose, err := openLog(cfg.Log.File)
@@ -73,7 +82,66 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	return web.Serve(ctx, log, cfg.Server.ShutdownGrace.Duration, cfg.Server.Addr, routes(log))
+	pool, err := openAndMigrate(ctx, log, cfg, migrator)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	ready := func(ctx context.Context) error { return migrator.Verify(ctx, pool) }
+
+	return web.Serve(ctx, log, cfg.Server.ShutdownGrace.Duration, cfg.Server.Addr, routes(log, ready))
+}
+
+// openAndMigrate connects and applies pending migrations, under the advisory
+// lock that keeps a deploy's start and the cron watchdog's from racing.
+func openAndMigrate(ctx context.Context, log *slog.Logger, cfg config, migrator pgdb.Migrator) (*pgxpool.Pool, error) {
+	openCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	pool, err := pgdb.Open(openCtx, cfg.DB.URL, cfg.DB.MaxConns)
+	if err != nil {
+		return nil, err
+	}
+
+	status, err := migrator.Migrate(openCtx, pool)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+
+	log.Info("migrations", "applied", status.Applied+len(status.Pending), "new", len(status.Pending), "newer_than_this_binary", len(status.Newer))
+
+	return pool, nil
+}
+
+// runCheck prints the summary, then proves the database answers and that
+// every pending migration applies, in a transaction it rolls back.
+//
+// The summary is printed first, so that a failure below still shows the
+// lines the deploy reads. Nothing printed names the database: the deploy
+// copies this output into a public GitHub Actions log.
+func runCheck(cfg config, migrator pgdb.Migrator) error {
+	fmt.Print(cfg.summary(build.Commit()))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	pool, err := pgdb.Open(ctx, cfg.DB.URL, 1)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	status, err := migrator.DryRun(ctx, pool)
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("migrations     %d applied, %d to apply, %d newer than this binary\n",
+		status.Applied, len(status.Pending), len(status.Newer))
+
+	return nil
 }
 
 // routes is every route the app answers, inside the middleware every request
@@ -81,10 +149,10 @@ func run() error {
 // request id first, so the request line and a panic line share it; logging
 // outside panics, so a panic still gets its request line; headers before
 // anything can write a body.
-func routes(log *slog.Logger) http.Handler {
+func routes(log *slog.Logger, ready func(context.Context) error) http.Handler {
 	mux := http.NewServeMux()
 
-	mux.Handle("GET /healthz", health.Handler(build.Commit()))
+	mux.Handle("GET /healthz", health.Handler(log, build.Commit(), ready))
 	homeapp.Routes(mux)
 
 	return web.Wrap(mux,
