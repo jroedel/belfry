@@ -80,10 +80,20 @@ cmd_status() {
 	prod_ssh "cd '${ENV[APP_DIR]}' && ./receive.sh status"
 }
 
+# LINES goes into the command the server's shell runs, so it must be a
+# number and nothing else: "1; anything" would run anything. Agents may run
+# this target (CLAUDE.md section 6), which makes the check the boundary
+# between reading the log and doing whatever the account can do.
 cmd_logs() {
+	local lines="${LINES:-60}"
+	if ! [[ "$lines" =~ ^[1-9][0-9]{0,3}$ ]]; then
+		echo "LINES is how many lines to show: a number from 1 to 9999" >&2
+		exit 2
+	fi
+
 	load_env
 	need DEPLOY_SSH_HOST DEPLOY_SSH_USER DEPLOY_SSH_PORT APP_DIR
-	prod_ssh "tail -n ${LINES:-60} '${ENV[APP_DIR]}/belfry.log'"
+	prod_ssh "tail -n $lines '${ENV[APP_DIR]}/belfry.log'"
 }
 
 cmd_restart() {

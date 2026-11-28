@@ -173,5 +173,5 @@ with no uncommitted changes, and name `make sync` as the fix
 (`ALLOW_BRANCH=1` skips the check, deliberately). The read-only commands
 run from anywhere.
 
-All of these are for a person at a terminal. Agents never run them
-(`CLAUDE.md` §6).
+All of these are for a person at a terminal. Agents run none of them
+except `make prod-logs`, which only reads the log (`CLAUDE.md` §6).
