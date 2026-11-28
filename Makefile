@@ -317,3 +317,29 @@ release-status: ## Ready to release? secrets.env matches allowed_signers, and al
 	@gh secret list --env release --json name --jq '.[].name' | grep -qx RELEASE_SIGNING_KEY_B64 \
 		&& echo "the release environment has RELEASE_SIGNING_KEY_B64" \
 		|| { echo "the release environment has no RELEASE_SIGNING_KEY_B64: make release-send-secret" >&2; exit 1; }
+# A local Postgres for development and tests, in Docker, on a port of its own
+# so it never meets a Postgres already on this machine. The tests reach it
+# through TEST_DATABASE_URL (foundation/pgdb/pgtest), and the example config
+# names it.
+DB_CONTAINER      := belfry-postgres
+DB_PORT           := 5433
+TEST_DATABASE_URL ?= postgres://belfry:belfry@127.0.0.1:$(DB_PORT)/belfry?sslmode=disable
+export TEST_DATABASE_URL
+
+.PHONY: db-up
+db-up: ## Start the local Postgres 15 in Docker (port 5433), or keep the one running
+	@if docker inspect $(DB_CONTAINER) >/dev/null 2>&1; then \
+		docker start $(DB_CONTAINER) >/dev/null; \
+	else \
+		docker run -d --name $(DB_CONTAINER) -p 127.0.0.1:$(DB_PORT):5432 \
+			-e POSTGRES_USER=belfry -e POSTGRES_PASSWORD=belfry -e POSTGRES_DB=belfry \
+			postgres:15 >/dev/null; \
+	fi
+	@for i in $$(seq 30); do docker exec $(DB_CONTAINER) pg_isready -q -U belfry && break; sleep 1; done
+	@echo "Postgres is up at 127.0.0.1:$(DB_PORT) (user, password and database: belfry)"
+
+.PHONY: db-down
+db-down: ## Stop and remove the local Postgres container, and its data
+	@docker rm -f $(DB_CONTAINER) >/dev/null 2>&1 || true
+	@echo "the local Postgres is gone"
+

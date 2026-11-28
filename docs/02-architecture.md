@@ -142,18 +142,32 @@ Around these sit the records that run belfry rather than describe sites:
 
 ## Storage in Postgres
 
+- **Version**: Postgres 15, the major version the hosting account runs
+  (`make prod-probe`, November 2026). CI and `make db-up` run the same
+  major, so SQL that only a newer Postgres accepts fails a test instead of
+  a deploy. Move all three together when the host moves.
 - **Driver**: `github.com/jackc/pgx/v5`, with its own connection pool sized for
   shared hosting (a handful of connections).
 - **Migrations**: numbered SQL files embedded in the binary
-  (`business/stores/pg/migrations/0001_init.sql`, …), applied at start in
-  order inside a transaction, recorded in `schema_migrations`, under a
-  Postgres advisory lock so two starts can't race. Migrations only add, so
-  the previous binary still runs on a newer schema, which is what makes a
-  rollback safe ([11](11-install-update-and-releases.md)). A destructive
-  change takes two releases, and its second migration is marked
-  **breaking**. `belfry -check` (the deploy's pre-flight) refuses a binary
-  whose migrations would fail, or one that is older than a breaking
-  migration already applied.
+  (`business/stores/pg/migrations/0001_start.sql`, …), applied at start in
+  order, all pending ones in one transaction, recorded in
+  `schema_migrations`, under a Postgres advisory lock so two starts can't
+  race. The runner is hand-written (`foundation/pgdb`), to keep
+  dependencies few. Migrations only add, so the previous binary still runs
+  on a newer schema, which is what makes a rollback safe
+  ([11](11-install-update-and-releases.md)). A destructive change takes two
+  releases, and its second migration is marked **breaking** by the first
+  line `-- migrate: breaking`.
+  - `belfry -check` (the deploy's pre-flight) applies the pending
+    migrations in a transaction and rolls it back, so it refuses a binary
+    whose migrations would fail. It also refuses one that is older than a
+    breaking migration already applied.
+  - `/healthz` reads `schema_migrations` on every call. It answers 503 when
+    a migration this binary needs is missing, or a breaking one it doesn't
+    know is applied. It says why only in the log, because the answer is
+    public.
+  - Nothing `-check` prints names the database: its output goes into the
+    deploy's GitHub Actions log, which is public.
 - **Time series**: `observation`, `event`, `log_line`, `scan`, `link` and
   `test_sample` are partitioned by month. Retention drops whole partitions, and rollups are
   written to `observation_hourly` and `observation_daily`
@@ -201,13 +215,16 @@ is one more implementation.
 
 ## Open questions
 
-- A hand-written migration runner, or `pressly/goose` with embedded files?
-  The sketch above is hand-written, to keep dependencies few.
-- Does the hosting account's Postgres allow declarative partitioning and an
-  advisory lock, and what are its connection and disk limits? Check before
-  milestone 1.
-- Can tsnet run reliably inside the shared host's process limits (memory,
-  long-lived goroutines, outbound UDP)? If UDP is blocked, it falls back to
-  Tailscale's relays over HTTPS: slower, still fine for this traffic. Test
-  before milestone 2.
+- May belfry's database role create partitioned tables and take an
+  advisory lock, and what is its connection limit? Postgres 15 has both
+  features; what the account's role is allowed is checked once belfry's
+  database exists (`DATABASE_URL` in `secrets.env`, then
+  `make prod-probe`). Disk is not a constraint (hundreds of gigabytes free,
+  no quota reported).
+- Can tsnet run reliably inside the shared host's process limits (2048
+  processes, 1024 open files per process)? Outbound UDP to a STUN server
+  goes unanswered, so tsnet will reach the tailnet through Tailscale's
+  relays over HTTPS, which the probe found reachable: slower, still fine
+  for this traffic. Test before milestone 2. The open-files limit also
+  caps belfry's concurrent connections, sentinels' long polls included.
 
