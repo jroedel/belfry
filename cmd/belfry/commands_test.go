@@ -20,7 +20,7 @@ func (s server) enrol(owner, site, name string) (wire.EnrolAnswer, ed25519.Priva
 	s.t.Helper()
 
 	_, page := s.do("POST", site+"/sentinels", url.Values{"name": {name}, "profile": {"pi5"}}, owner)
-	code := shownCode.FindString(page)
+	code := enrolmentCode(page)
 
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	req, _ := json.Marshal(wire.EnrolRequest{Code: code, SignKey: pub, SealKey: make([]byte, 32), Version: "v0.1.0", OS: "linux", Arch: "arm64"})
