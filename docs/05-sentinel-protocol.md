@@ -345,7 +345,7 @@ batch of their own, rather than waiting for the minute. Commands:
 |---|---|
 | `stance.set` | the stance, its parameters, `until` (an absolute UTC time), and the audit id. Built: `{"id", "stance", "params", "until", "sealed", "audit"}`, id `stance-<id>`; `sealed` is a network password sealed to the sentinel, when the stance needs one |
 | `stance.stop` | revert to passive now. Built: `{"id"}`, id `stop-<id>` |
-| `check.now`, `scan.now` | run the probes, or scan, at once and send the results ([08](08-claude-and-mcp.md)) |
+| `check.now`, `scan.now` | run the probes, or scan, at once and send the results ([08](08-claude-and-mcp.md)). Built: no body |
 | `ssh.listen` | Windows only: forward the tailnet's port 22 to the local OpenSSH server for one person until a time ([13](13-windows-sentinels.md)) |
 | `settings.update` | probe targets, cadences, log filters, the update hold, the weak signal |
 | `place.tag` | for a walkabout: the place name and time, tagged by a person on a phone |
@@ -393,6 +393,16 @@ POST /v1/sentinel/ack
   it finishes, or when belfry hasn't answered the sentinel for 10 minutes,
   and the sentinel says so with `stance.ended` or `stance.reverted`
   ([07](07-events-and-alerts.md)).
+- **`check.now` and `scan.now`, as built**, have no body. The sentinel
+  answers *done* as soon as it has started. `check.now` runs a round of
+  the passive probes at once (the gateway, then every DNS, DoT and HTTP
+  target), and the same round over a connect stance's radio while one
+  runs; each round ends with a `check.ran` event naming its interface.
+  `scan.now` scans every radio anew, even when what the kernel heard
+  is fresh, and ends with `scan.ran`. Both events go within seconds, and
+  take what the round found with them. A sentinel with nothing to probe
+  or scan with, such as one replaying a fixture, refuses; one released
+  before these commands refuses them as unknown, with its version.
 - A command is sent again on every request until it is acknowledged, so a
   sentinel may see one twice and treats the second like the first. One ack
   carries at most 100 answers.

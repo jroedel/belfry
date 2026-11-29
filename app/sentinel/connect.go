@@ -44,8 +44,10 @@ type ConnectStance struct {
 	Ifaces func() ([]ifaces.Info, error)
 	Route  func() (netinfo.Route, error)
 
-	// Settings are the site's, for the probes' targets.
+	// Settings are the site's, for the probes' targets. Asked rings for a
+	// round of them now (check.now), as it does for the passive probes.
 	Settings func() wire.Settings
+	Asked    *Bell
 
 	// Radio opens an interface's wpa_supplicant. Lease and Release are
 	// DHCP, Apply puts the address on the interface, Ping is the first
@@ -108,7 +110,7 @@ func (c *ConnectStance) boundProber(iface string, l dhcp4.Lease) Source {
 		resolvers[i] = a.String()
 	}
 	return &Prober{
-		Log: c.Log, Settings: c.Settings,
+		Log: c.Log, Settings: c.Settings, Asked: c.Asked, FirstRound: true,
 		Ping: func(ctx context.Context, a netip.Addr) (time.Duration, error) { return netprobe.Ping(on(ctx), a) },
 		DNS: func(ctx context.Context, server, name string) (time.Duration, error) {
 			return netprobe.DNS(on(ctx), server, name)

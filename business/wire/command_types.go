@@ -25,6 +25,12 @@ var (
 	// CommandStanceStop ends a stance now, as StanceStop. Its id is
 	// "stop-<stance id>".
 	CommandStanceStop = newCommandKind("stance.stop")
+	// CommandCheckNow runs a round of the probes at once, on the passive
+	// link and over a connect stance's, and CommandScanNow a scan of every
+	// radio. Neither has a body. Each answers done once started; what it
+	// finds follows as items, ended by a check.ran or scan.ran event.
+	CommandCheckNow = newCommandKind("check.now")
+	CommandScanNow  = newCommandKind("scan.now")
 )
 
 func newCommandKind(value string) CommandKind {

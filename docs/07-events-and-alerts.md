@@ -31,7 +31,9 @@ belfry remembers what it last said of each sentinel, so each is said once.
 | **join** | `join.attempt`, `join.phase` (auth, assoc, handshake, dhcp, first_traffic, with timing and status), `join.failed`, `join.disconnected` (reason, after how long, phase, locally generated or not), `join.roamed`, `join.band_changed`. Built for a connect stance: `join.attempt` `{network, bssid, band}`; `join.phase` `{phase, ms, status}`; `join.failed` `{phase, reason, after_ms}`; `join.disconnected` `{bssid, reason, after_ms, phase, locally_generated}` | sentinel (R1, R4) |
 | **link** | `link.up`, `link.down`, `link.speed_changed`, `link.vlan_changed`, `link.dhcp_changed`, `link.weak` (signal below threshold for a while) | sentinel (R4–R6) |
 | **probe** | `probe.failing`, `probe.recovered` for gateway, dns, dot, http; `probe.captive_portal` | sentinel (R3) |
+| **check** | `check.ran`: a round of the probes wanted at once is over, on the interface it names. Its body's `why` is `asked` (a `check.now`) or `first` (a connect stance's first round, as soon as it joined) | sentinel |
 | **port** | `port.bpdu_seen`, `port.topology_change`, `port.lldp_changed`, `port.second_dhcp` | sentinel (R8) |
+| **scan** (its own) | `scan.ran`: a scan asked for by `scan.now` is over, with how many `radios` it sent a scan of (0 where nothing can be scanned) | sentinel |
 | **scan** | `scan.mixed_security`, `scan.overlap`, `scan.new_network` (a declared network not heard is `drift.network`) | belfry, from the sentinel's scans (R7) |
 | **log** | `log.firmware_error`, `log.driver_reset` (lines that matched a pattern marked as an event) | sentinel (R9) |
 | **clock** | `clock.offset_high` | sentinel (R11) |

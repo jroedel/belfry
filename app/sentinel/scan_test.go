@@ -37,7 +37,7 @@ func TestFreshResultsAreSentWithoutScanning(t *testing.T) {
 		ap("GONE", "00:00:5e:00:53:9f", 2412, -80, time.Hour),
 	}, nil)
 
-	item, ok := w.scan(t.Context(), "wlan0")
+	item, ok := w.scan(t.Context(), "wlan0", false)
 	if !ok || radio.scans != 0 {
 		t.Fatalf("scan = %v, with %d scans of its own; want the kept results and none", ok, radio.scans)
 	}
@@ -59,7 +59,7 @@ func TestStaleResultsAreScannedAgain(t *testing.T) {
 		[]wifi.AP{ap("HOME-MAIN", "00:00:5e:00:53:1a", 5180, -61, 20*time.Minute)},
 		[]wifi.AP{ap("HOME-MAIN", "00:00:5e:00:53:1a", 5180, -60, time.Second), ap("GUEST", "00:00:5e:00:53:2a", 5745, -74, time.Second)},
 	)
-	item, ok := w.scan(t.Context(), "wlan0")
+	item, ok := w.scan(t.Context(), "wlan0", false)
 	if !ok || radio.scans != 1 {
 		t.Fatalf("scan = %v with %d scans; want one", ok, radio.scans)
 	}
@@ -76,7 +76,7 @@ func TestOnlyTheNamedRadiosAreScanned(t *testing.T) {
 	w.Only = []string{"wlan1"}
 
 	var n int
-	w.scanAll(t.Context(), func(wire.Item) { n++ })
+	w.scanAll(t.Context(), func(wire.Item) { n++ }, false)
 	if n != 1 {
 		t.Errorf("scanned %d radios; want wlan1 alone", n)
 	}
@@ -87,7 +87,7 @@ func TestOnlyTheNamedRadiosAreScanned(t *testing.T) {
 // every such scan.
 func TestAQuietScanIsSentAsAnEmptyList(t *testing.T) {
 	w, _ := scanRig(nil, nil)
-	item, ok := w.scan(t.Context(), "wlan0")
+	item, ok := w.scan(t.Context(), "wlan0", false)
 	if !ok {
 		t.Fatal("a scan that heard nothing sent nothing; want an empty list")
 	}
@@ -105,13 +105,13 @@ func TestAQuietScanIsSentAsAnEmptyList(t *testing.T) {
 func TestAFailedScanSendsNothing(t *testing.T) {
 	w, radio := scanRig(nil, nil)
 	radio.scanErr = errors.New("operation not possible due to RF-kill")
-	if item, ok := w.scan(t.Context(), "wlan0"); ok {
+	if item, ok := w.scan(t.Context(), "wlan0", false); ok {
 		t.Errorf("a failed scan sent %+v; want nothing", item)
 	}
 
 	// With something heard in the last two rounds, that is still sent.
 	radio.aps["wlan0"] = []wifi.AP{ap("HOME-MAIN", "00:00:5e:00:53:1a", 5180, -61, 7*time.Minute)}
-	if _, ok := w.scan(t.Context(), "wlan0"); !ok {
+	if _, ok := w.scan(t.Context(), "wlan0", false); !ok {
 		t.Error("a failed scan with recent results sent nothing; want what was last heard")
 	}
 }
