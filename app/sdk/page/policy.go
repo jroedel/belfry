@@ -23,10 +23,11 @@ const hsts = "max-age=31536000; includeSubDomains"
 // and its stylesheet. (Copied from sum-app, without its mock-up and brand
 // pages.)
 //
-// No script is allowed, because no page has one. Forms post only to this
-// site (form-action 'self'). The console widens this when
-// it arrives, by a line here that names what it needs; docs/09 asks for
-// minimal JavaScript, and the live parts poll small HTML fragments.
+// One script is allowed, live.js from this site, which keeps a page's live
+// parts current by polling small HTML fragments (docs/09 asks for minimal
+// JavaScript); nothing inline. Forms post only to this site (form-action
+// 'self'). A page that needs more widens this by a line here that names
+// what it needs.
 //
 // The deploy's public check (scripts/deploy-ci) looks for a
 // Content-Security-Policy on / to prove the page was answered by belfry and not
@@ -65,6 +66,11 @@ func csp(extra ...string) string {
 		"style-src 'self'",
 		"font-src 'self'",
 		"img-src 'self'",
+		// live.js, the one script, and the fragments it fetches from
+		// this site (docs/09, "Live updates"). No inline script, so a
+		// name a sentinel heard can't become one.
+		"script-src 'self'",
+		"connect-src 'self'",
 		// The sign-in pages post to this site, and nowhere else.
 		"form-action 'self'",
 		"base-uri 'none'",

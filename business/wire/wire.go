@@ -314,6 +314,50 @@ type JoinResult struct {
 	Reason  string         `json:"reason,omitzero"`
 }
 
+// WalkaboutParams are a walkabout's parameters (docs/04, "Walkabout"):
+// the radio to sample, and the test run its samples belong to. Iface empty
+// samples the radio that carries the sentinel's own link, which a
+// walkabout keeps.
+type WalkaboutParams struct {
+	Iface string `json:"iface,omitzero"`
+	Run   string `json:"run"`
+}
+
+// PlaceTag is place.tag's body: where a walkabout's sentinel is from At,
+// as a person tapped it. Tag is the tag's id, which each sample carries
+// from then on; empty, with Place, when the last tag was undone and none
+// is left before it.
+type PlaceTag struct {
+	Run   string    `json:"run"`
+	Tag   string    `json:"tag"`
+	Place string    `json:"place"`
+	At    time.Time `json:"at"`
+}
+
+// WalkSample is a test item's body in a walkabout: the sampled radio's
+// link, once a second, and the place tag it was carried in. A radio
+// attached to nothing has Associated false and nothing else. Retries are
+// the transmit retries since the sample before.
+type WalkSample struct {
+	Tag        string  `json:"tag,omitzero"`
+	Associated bool    `json:"associated"`
+	SSID       string  `json:"ssid,omitzero"`
+	BSSID      string  `json:"bssid,omitzero"`
+	Band       string  `json:"band,omitzero"`
+	Channel    int     `json:"channel,omitzero"`
+	SignalDBm  int     `json:"signal_dbm,omitzero"`
+	TxMbps     float64 `json:"tx_mbps,omitzero"`
+	RxMbps     float64 `json:"rx_mbps,omitzero"`
+	Retries    int     `json:"retries,omitzero"`
+}
+
+// WalkScan is a walkabout's scan, every 30 seconds, as a test item: the
+// place tag, and the access points heard, as a scan item has them.
+type WalkScan struct {
+	Tag string         `json:"tag,omitzero"`
+	APs jsontext.Value `json:"aps"`
+}
+
 // StanceStop is stance.stop's body.
 type StanceStop struct {
 	ID string `json:"id"`

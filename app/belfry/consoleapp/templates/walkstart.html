@@ -1,0 +1,21 @@
+{{define "content"}}
+{{$d := .Data}}
+<p><a href="/sites/{{$d.Site.ID}}">{{$d.Site.Name}}</a> · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}">{{$d.Sentinel.Name}}</a></p>
+<h1>Walk about with {{$d.Sentinel.Name}}</h1>
+<p>On a <strong>walkabout</strong> you carry the sentinel from room to room, on a power bank, and tap the room you are in on your phone. The sentinel measures its Wi-Fi link every second and scans every 30 seconds, and its results come out as a table and a chart by place: where the signal is weak, which access point each room gets. It stays attached as it is, so it keeps reporting while you walk; it replaces any stance it runs, and goes back to passive at the end, or when you press End.</p>
+{{if $d.Places}}
+<p class="muted">Places to tap: {{range $i, $p := $d.Places}}{{if $i}}, {{end}}{{$p}}{{end}}. You can add more as you go.</p>
+{{else}}
+<p class="muted">The site has no places yet. Add them on the <a href="/sites/{{$d.Site.ID}}#places">site's page</a>, or type each one as you reach it.</p>
+{{end}}
+<form class="stack" method="post" action="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/walkabout">
+  {{with $d.Radios}}
+  <label>Radio
+    <select name="iface"><option value="">the one carrying its link</option>{{range .}}<option>{{.}}</option>{{end}}</select>
+  </label>
+  {{end}}
+  <label>Minutes, at most <input name="minutes" type="number" min="10" max="60" value="30"></label>
+  <label>Why <input name="reason" maxlength="500" placeholder="for the audit"></label>
+  <div class="actions"><button>Start the walkabout</button></div>
+</form>
+{{end}}

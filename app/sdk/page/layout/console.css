@@ -116,3 +116,24 @@ a.who { text-decoration: none; }
 a.who:hover { text-decoration: underline; }
 .notice { border: 1px solid var(--accent); border-radius: 6px; padding: 4px 16px; margin: 16px 0; }
 pre { overflow-x: auto; }
+
+/* The walkabout page (docs/09, "On a phone"): buttons big enough to tap
+   while carrying a sentinel, and the chart by place. */
+.places { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 10px; margin-bottom: 12px; }
+.places form { margin: 0; }
+button.place { width: 100%; min-height: 3.5rem; font-size: 1.05rem; }
+form.end { margin-top: 20px; }
+.live .signal { font-size: 1.25rem; margin: .25rem 0; }
+ul.tags { list-style: none; padding: 0; margin: .5rem 0; }
+ul.tags li { padding: 2px 0; }
+:root { --series: #23518c; }
+@media (prefers-color-scheme: dark) { :root { --series: #6596ea; } }
+figure.chart { margin: 0 0 12px; }
+figure.chart svg { width: 100%; height: auto; font-size: 13px; }
+figure.chart .grid { stroke: var(--line); stroke-width: 1; }
+figure.chart .tick { fill: var(--muted); font-size: 11px; }
+figure.chart .label { fill: var(--ink); }
+figure.chart .range { stroke: var(--series); stroke-width: 2; stroke-linecap: round; }
+figure.chart .median { fill: var(--series); stroke: var(--panel); stroke-width: 2; }
+figure.chart .hit { fill: transparent; }
+figure.chart g:hover .hit { fill: var(--line); fill-opacity: .35; }

@@ -86,7 +86,7 @@ admin *Approve* (with the duration to change, a note, and, where needed,
 the network's password and the tick that the site's admins are authorised
 to test a network the declared state doesn't name) and *Decline* with a
 note. Approving goes to the sentinel's page, where the stance shows as
-started by the approver; a proposed declared state goes to the declared
+started by the approver (a walkabout goes to its own page); a proposed declared state goes to the declared
 state, with its changes listed on the proposal's page, and asks for the
 same tick as approving a draft. One another admin decided first, or that expired
 or was overtaken, says so instead of applying.
@@ -116,6 +116,29 @@ The phone is the walkabout's remote and the approver's pocket:
   sends `place.tag` to the sentinel within seconds
   ([05](05-sentinel-protocol.md)) and is shown in the list of tags, which can
   be undone for a minute. Places can be added on the spot.
+
+  **As built.** *Walk about…* on the sentinel's page asks for a radio and
+  how long (10 to 60 minutes) and opens the walkabout's page,
+  `/sites/<site>/runs/<run>`; approving Claude's proposal opens it too.
+  While it runs, an admin sees a button for each of the site's places, a
+  field to type another (*Add and tag* adds it to the site's places and
+  taps it), and *End the walkabout*. Above them, refreshed every 3
+  seconds: the place it is in now, the last sample's signal, band,
+  channel, access point and rate, and the tags, newest first, each with
+  *Undo* for its first minute. Below, as samples arrive and after it
+  ends: a chart and a table by place. The chart draws, for each place in
+  the order visited, a line from its weakest to its strongest sample and a
+  dot at the median, on one axis from −90 to −30 dBm; hovering a place
+  says its numbers. The table gives samples (and how many found no
+  network), the median signal and its range, the median rate, retries,
+  access points and bands. Samples stamped with an undone tag count for
+  the place before it. **Viewers watch a walkabout but can't tap**: a tap
+  changes what an admin's test records.
+- **Places**, as built, are on the site's page: a list in the order they
+  were added, which is the order of the walkabout's buttons. An admin adds
+  several at once, separated by commas, or removes one; a name is up to 40
+  characters, and a site has at most 60. Removing a place leaves past
+  walkabouts as they were. Changes are audited as `site.update`.
 - **Approvals**: the proposal page fits a phone: the reasoning, the effect,
   and the approve button, without scrolling through tables.
 - **Alerts**: the alert email's link opens the event on a phone-friendly
@@ -127,10 +150,17 @@ The sentinel and walkabout pages refresh their live parts every few seconds,
 using plain polling of small HTML fragments with no client framework. Nothing
 else is live; a page shows the time it was rendered.
 
+**As built.** One script, `/live.js`, does it: an element marked
+`data-live="<path>"` has its contents replaced every 3 seconds (or
+`data-every` seconds) by the fragment belfry answers at that path. It
+doesn't ask while the tab is hidden, and keeps what it shows when an answer
+isn't a fragment (signed out, an error). The Content-Security-Policy
+allows scripts and fetches from belfry itself and nothing else: no inline
+script, so nothing a sentinel heard can become one. The walkabout's page
+uses it first; the sentinel page's live parts follow.
+
 ## Open questions
 
-- Charts: server-rendered SVG (no JavaScript), or a small charting library
-  on the client? SVG keeps the pages plain and light.
 - Should a site have a simple floor plan (an uploaded image) so walkabout
   places can be placed on it? That belongs to [14](14-later.md) unless
   walkabouts prove it necessary.

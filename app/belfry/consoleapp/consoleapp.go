@@ -80,6 +80,8 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 		"connect":     "templates/connect.html",
 		"joinloop":    "templates/joinloop.html",
 		"testrun":     "templates/testrun.html",
+		"walkstart":   "templates/walkstart.html",
+		"walkabout":   "templates/walkabout.html",
 		"proposal":    "templates/proposal.html",
 		"me":          "templates/me.html",
 		"alerts":      "templates/alerts.html",
@@ -130,6 +132,13 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/join-loop", a.signedIn(a.joinLoopForm))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/join-loop", a.signedIn(a.joinLoop))
 	mux.Handle("GET /sites/{site}/runs/{run}", a.signedIn(a.testRun))
+	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/walkabout", a.signedIn(a.walkaboutForm))
+	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/walkabout", a.signedIn(a.walkabout))
+	mux.Handle("GET /sites/{site}/runs/{run}/live", a.signedIn(a.walkLivePart))
+	mux.Handle("POST /sites/{site}/runs/{run}/tag", a.signedIn(a.tagPlace))
+	mux.Handle("POST /sites/{site}/runs/{run}/tags/{tag}/undo", a.signedIn(a.untagPlace))
+	mux.Handle("POST /sites/{site}/places", a.signedIn(a.addPlace))
+	mux.Handle("POST /sites/{site}/places/remove", a.signedIn(a.removePlace))
 	mux.Handle("GET /sites/{site}/proposals/{proposal}", a.signedIn(a.proposalPage))
 	mux.Handle("POST /sites/{site}/proposals/{proposal}/approve", a.signedIn(a.approveProposal))
 	mux.Handle("POST /sites/{site}/proposals/{proposal}/decline", a.signedIn(a.declineProposal))
@@ -318,7 +327,9 @@ type siteView struct {
 	Hold        string
 	// ClaudeMaySwitch is whether Claude may act at the site directly.
 	ClaudeMaySwitch bool
-	Alerts          []alertbus.Alert
+	// Places are the site's places, for walkabouts.
+	Places []string
+	Alerts []alertbus.Alert
 	// Adopt is true when the declared state is ready to be drafted.
 	Adopt bool
 	// Drift is the site's open drift.
@@ -371,6 +382,10 @@ func (a app) site(w http.ResponseWriter, r request) {
 	}
 	claude, err := a.Sites.ClaudeMaySwitch(r.ctx(), r.access, id)
 	if !a.answer(w, r, "reading the site's settings", err) {
+		return
+	}
+	places, err := a.Sites.Places(r.ctx(), r.access, id)
+	if !a.answer(w, r, "reading the site's places", err) {
 		return
 	}
 
@@ -437,6 +452,7 @@ func (a app) site(w http.ResponseWriter, r request) {
 		Me:              r.person.ID,
 		Hold:            hold,
 		ClaudeMaySwitch: claude,
+		Places:          places,
 		Alerts:          openAlerts(alerts),
 		Adopt:           adopt,
 		Drift:           openDrift(drift),
@@ -501,6 +517,11 @@ func (a app) stopStance(w http.ResponseWriter, r request) {
 	}
 	err := a.Sentinels.StopStance(r.ctx(), a.Now(), r.person.Actor(), r.access, siteID, sentinelID, r.PostFormValue("reason"))
 	if !a.answer(w, r, "stopping a stance", err) {
+		return
+	}
+	// The walkabout page's End goes back to the walkabout.
+	if run, err := uuid.Parse(r.PostFormValue("run")); err == nil {
+		see(w, r, "/sites/"+siteID.String()+"/runs/"+run.String())
 		return
 	}
 	see(w, r, "/sites/"+siteID.String()+"/sentinels/"+sentinelID.String())
@@ -647,8 +668,10 @@ type sentinelView struct {
 	Stance    sentinelbus.Stance
 	HasStance bool
 
-	// Runs are its newest test runs.
+	// Runs are its newest test runs; Walk is the walkabout running now,
+	// whose page is the phone's remote.
 	Runs []runRow
+	Walk string
 
 	Links   []linkRow
 	Scan    sentinelbus.Scan
@@ -707,6 +730,11 @@ func (a app) sentinel(w http.ResponseWriter, r request) {
 		return
 	}
 	v.Runs = runRows(runs)
+	for _, run := range runs {
+		if run.Kind == wire.StanceWalkabout && run.State() == "running" {
+			v.Walk = run.ID.String()
+		}
+	}
 	for _, l := range rep.Links {
 		v.Links = append(v.Links, linkRow{Link: l, Fields: fields(l.State)})
 	}

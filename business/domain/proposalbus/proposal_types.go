@@ -8,8 +8,8 @@ type Kind struct{ value string }
 var kinds = make(map[string]Kind)
 
 var (
-	// KindStance switches a sentinel to a stance: a connect or a join
-	// loop beyond what Claude may do directly.
+	// KindStance switches a sentinel to a stance: a walkabout, or a
+	// connect or a join loop beyond what Claude may do directly.
 	KindStance = newKind("stance")
 	// KindStop ends a stance a person or an approval started.
 	KindStop = newKind("stop")
@@ -17,6 +17,8 @@ var (
 	KindDeclared = newKind("declared")
 	// KindSettings changes the site's probe targets or alert rules.
 	KindSettings = newKind("settings")
+	// KindPlaces adds names to the site's places, for walkabouts.
+	KindPlaces = newKind("places")
 )
 
 func newKind(value string) Kind {

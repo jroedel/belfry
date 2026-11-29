@@ -466,3 +466,39 @@ func TestDriftOpensAndClears(t *testing.T) {
 		t.Errorf("drift events = %d, %v; want four opened and four cleared", events, err)
 	}
 }
+
+// What a sentinel reports while carried about on a walkabout describes the
+// rooms it passed through, not its place: no drift opens from it, and no
+// network it heard on the way is news.
+func TestAWalkaboutIsNotDrift(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	t0 := f.now
+
+	if err := f.declared.SaveDraft(ctx, t0, f.owner, f.access, f.site.ID, 0, f.doc(0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.declared.Approve(ctx, t0, f.owner, f.access, f.site.ID, "", true); err != nil {
+		t.Fatal(err)
+	}
+	good := `{"up":true,"carrier":true,"addresses":["192.0.2.10/24"],"gateway":"192.0.2.1","speed_mbps":1000,"duplex":"full"}`
+	f.send(t0.Add(-time.Hour), wire.Item{Kind: "link", Iface: "eth0", State: jsontext.Value(good)})
+	f.send(t0.Add(-time.Minute), scanOf(ap("a-hall", "00:00:5e:00:53:01", -50, "wpa3-transition", "capable"), ap("next-door", "00:00:5e:00:53:10", -60, "wpa2-psk", "capable")))
+	f.check(t0, 0, 0)
+
+	if _, _, err := f.sentinels.StartWalkabout(ctx, t0, f.owner.Actor(), f.access, f.site.ID, f.sentinel.ID, sentinelbus.WalkaboutRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t0.Add(2*time.Minute), wire.Item{Kind: "link", Iface: "eth0", State: jsontext.Value(
+		`{"up":true,"carrier":true,"addresses":["192.0.2.10/24"],"gateway":"192.0.2.1","speed_mbps":100,"duplex":"full","vlan":20}`)})
+	f.send(t0.Add(3*time.Minute), scanOf(ap("a-hall", "00:00:5e:00:53:01", -50, "wpa3-transition", "capable"), ap("a-stranger", "00:00:5e:00:53:66", -40, "open", "off")))
+	f.check(t0.Add(5*time.Minute), 0, 0)
+
+	var news int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM event WHERE type = 'scan.new_network'").Scan(&news); err != nil || news != 0 {
+		t.Errorf("scan.new_network = %d, %v; want none from the walk", news, err)
+	}
+	if got := f.drifts(t0.Add(6 * time.Minute)); len(got) != 0 {
+		t.Errorf("drift = %q", got)
+	}
+}

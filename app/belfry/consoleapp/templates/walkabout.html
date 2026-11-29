@@ -1,0 +1,101 @@
+{{define "content"}}
+{{$d := .Data}}
+<p><a href="/sites/{{$d.Site.ID}}">{{$d.Site.Name}}</a> · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}">{{$d.Sentinel.Name}}</a></p>
+<h1>Walkabout with {{$d.Sentinel.Name}}</h1>
+<p class="muted">Started {{$d.Run.StartedAt.Format "2006-01-02 15:04"}} UTC by {{$d.Run.Stance.By.Label}}{{with $d.Run.Stance.Reason}}: “{{.}}”{{end}}{{with $d.Params.Iface}} · samples {{.}}{{end}}</p>
+
+<div data-live="/sites/{{$d.Site.ID}}/runs/{{$d.Run.ID}}/live" data-every="3">{{template "live" $d.Live}}</div>
+
+{{if and $d.Live.Running $d.Admin}}
+<h2>Now in…</h2>
+<div class="places">
+  {{range $d.Places}}
+  <form method="post" action="/sites/{{$d.Site.ID}}/runs/{{$d.Run.ID}}/tag"><button class="place" name="place" value="{{.}}">{{.}}</button></form>
+  {{end}}
+</div>
+<form class="inline" method="post" action="/sites/{{$d.Site.ID}}/runs/{{$d.Run.ID}}/tag">
+  <input name="place" maxlength="40" required placeholder="another place">
+  <input type="hidden" name="add" value="1">
+  <button>Add and tag</button>
+</form>
+<form class="end" method="post" action="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/stop-stance">
+  <input type="hidden" name="run" value="{{$d.Run.ID}}">
+  <input type="hidden" name="reason" value="the walkabout is done">
+  <button class="danger">End the walkabout</button>
+</form>
+{{end}}
+
+<h2>By place</h2>
+{{with $d.ByPlace}}
+<figure class="chart">
+  <svg viewBox="0 0 {{$d.Chart.Width}} {{$d.Chart.Height}}" role="img" aria-labelledby="chart-title">
+    <title id="chart-title">Signal by place: each line runs from the weakest to the strongest sample, the dot is the median</title>
+    {{range $d.Chart.Ticks}}
+    <line class="grid" x1="{{.X}}" x2="{{.X}}" y1="10" y2="{{$d.Chart.Height}}"></line>
+    <text class="tick" x="{{.X}}" y="10" text-anchor="middle">{{.Label}}</text>
+    {{end}}
+    {{range $d.Chart.Rows}}
+    <g>
+      <title>{{.Label}}: {{if .Empty}}attached to nothing in {{.Samples}} samples{{else}}median {{.Median}} dBm, {{.Min}} to {{.Max}}, {{.Samples}} samples{{end}}</title>
+      <rect class="hit" x="0" y="{{.Y}}" width="{{$d.Chart.Width}}" height="30"></rect>
+      <text class="label" x="{{$d.Chart.Left}}" dx="-10" y="{{.Y}}" dy="19" text-anchor="end">{{.Label}}</text>
+      {{if .Empty}}<text class="tick" x="{{$d.Chart.Left}}" dx="6" y="{{.Y}}" dy="19">no link</text>
+      {{else}}<line class="range" x1="{{.X1}}" x2="{{.X2}}" y1="{{.Y}}" y2="{{.Y}}" transform="translate(0 15)"></line>
+      <circle class="median" cx="{{.XMed}}" cy="{{.Y}}" r="5" transform="translate(0 15)"></circle>{{end}}
+    </g>
+    {{end}}
+  </svg>
+  <figcaption class="muted">Signal in dBm: higher is stronger; below about -70 a link starts to struggle.</figcaption>
+</figure>
+<div class="wide">
+<table>
+  <thead><tr><th>Place</th><th>Samples</th><th>Signal (median, range)</th><th>Rate</th><th>Retries</th><th>Access points</th><th>Bands</th></tr></thead>
+  <tbody>
+  {{range .}}
+  <tr>
+    <td>{{if .Place}}{{.Place}}{{else}}<span class="muted">before the first tag</span>{{end}}</td>
+    <td>{{.Samples}}{{if lt .Associated .Samples}} <span class="error">({{.Associated}} attached)</span>{{end}}</td>
+    <td>{{if .Associated}}{{.MedianDBm}} dBm <span class="muted">({{.MinDBm}} to {{.MaxDBm}})</span>{{end}}</td>
+    <td>{{if .MedianTxMbps}}{{printf "%.0f" .MedianTxMbps}} Mb/s{{end}}</td>
+    <td>{{.Retries}}</td>
+    <td><code>{{range $i, $b := .BSSIDs}}{{if $i}}, {{end}}{{$b}}{{end}}</code></td>
+    <td>{{range $i, $b := .Bands}}{{if $i}}, {{end}}{{$b}}{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+<p class="muted">{{$d.Live.Samples}} samples and {{$d.Scans}} scans, as the sentinel measured them. A tag that was undone counts for the place before it.</p>
+{{else}}
+<p class="muted">No samples yet. They arrive within seconds of the sentinel taking them.</p>
+{{end}}
+{{end}}
+
+{{define "live"}}
+{{$l := .}}
+<div class="live">
+  {{if $l.Running}}
+  <p><span class="status reporting">Walking</span> · until {{$l.Until.Format "15:04"}} UTC · now in <strong>{{or $l.Place "no place yet"}}</strong></p>
+  {{else}}
+  <p><span class="status">Ended</span>{{if not $l.Run.FinishedAt.IsZero}} {{$l.Run.FinishedAt.Format "15:04"}} UTC{{end}}{{with $l.Run.Stance.EndReason}} ({{.}}){{end}}</p>
+  {{end}}
+  {{with $l.Last}}
+  {{if .Associated}}
+  <p class="signal"><strong>{{.SignalDBm}} dBm</strong> · {{.Band}} GHz, channel {{.Channel}} · <code>{{.BSSID}}</code>{{if .TxMbps}} · {{printf "%.0f" .TxMbps}} Mb/s{{end}}</p>
+  {{else}}
+  <p class="signal error">Attached to nothing</p>
+  {{end}}
+  <p class="muted">Measured {{$l.LastAt.Format "15:04:05"}} UTC · {{$l.Samples}} samples so far</p>
+  {{else}}
+  <p class="muted">Waiting for the first sample.</p>
+  {{end}}
+  {{with $l.Tags}}
+  <ul class="tags">
+    {{range .}}
+    <li>{{if not .UndoneAt.IsZero}}<s>{{.Place}}</s>{{else}}{{.Place}}{{end}} <span class="muted">{{.At.Format "15:04:05"}}</span>
+      {{if .Undoable}}<form class="inline" method="post" action="/sites/{{$l.Site.ID}}/runs/{{$l.Run.ID}}/tags/{{.ID}}/undo"><button class="link">Undo</button></form>{{end}}</li>
+    {{end}}
+  </ul>
+  {{end}}
+</div>
+{{end}}

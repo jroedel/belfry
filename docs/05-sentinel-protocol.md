@@ -327,7 +327,9 @@ events:
   is a `sentinel.silent` event; five is `sentinel.offline`
   ([07](07-events-and-alerts.md)).
 - **Test results** (a join loop's attempts, a walkabout's samples) are sent
-  as items of kind `test`, linked to the test run. Built: the item's `run`
+  as items of kind `test`, linked to the test run. A walkabout's carry
+  `stance: walkabout`, so they go out within seconds, like any active
+  stance's: the walkabout page shows the live link from them. Built: the item's `run`
   is the run's id, `type` says what it is (`join`), and `body` holds it.
   belfry keeps them as the run's samples, for 90 days.
 - **Identity hints** (its MAC addresses, addresses, hostname) are sent at
@@ -350,7 +352,7 @@ batch of their own, rather than waiting for the minute. Commands:
 | `check.now`, `scan.now` | run the probes, or scan, at once and send the results ([08](08-claude-and-mcp.md)). Built: no body |
 | `ssh.listen` | Windows only: forward the tailnet's port 22 to the local OpenSSH server for one person until a time ([13](13-windows-sentinels.md)) |
 | `settings.update` | probe targets, cadences, log filters, the update hold, the weak signal |
-| `place.tag` | for a walkabout: the place name and time, tagged by a person on a phone |
+| `place.tag` | for a walkabout: the place name and time, tagged by a person on a phone. Built: `{"run", "tag", "place", "at"}`, id `tag-<run>-<tag>`; the sentinel stamps each sample with `tag` from then on. belfry keeps the tags and sends the current one until the sentinel answers it: after an undo, that is the tag before, or `tag` empty (id `tag-<run>-none`) when none is left |
 | `update.check` | look for a new release now ([11](11-install-update-and-releases.md)) |
 | `sentinel.uninstall` | none: remove yourself from the machine ("Retiring", above) |
 

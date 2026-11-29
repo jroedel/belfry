@@ -126,6 +126,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	registerActing(mux, server, a, proposeStop)
 	registerActing(mux, server, a, proposeDeclaredChange)
 	registerActing(mux, server, a, proposeSettings)
+	registerActing(mux, server, a, proposePlaces)
 
 	// Stateless, with plain JSON answers: every tool is one request and one
 	// answer, and nothing about a conversation is kept between calls, so

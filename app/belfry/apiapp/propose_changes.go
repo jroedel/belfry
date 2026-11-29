@@ -70,6 +70,30 @@ var proposeSettings = tool[proposeSettingsInput, proposalOutput]{
 	},
 }
 
+type proposePlacesInput struct {
+	Site      string   `json:"site" jsonschema:"the site's id"`
+	Places    []string `json:"places" jsonschema:"names to add to the site's places, each up to 40 characters, such as: kitchen, hall upstairs"`
+	Reasoning string   `json:"reasoning" jsonschema:"why, for the admins"`
+	Effect    string   `json:"effect,omitempty"`
+}
+
+var proposePlaces = tool[proposePlacesInput, proposalOutput]{
+	name: "propose_places",
+	description: "Proposes adding names to a site's places, the buttons a person taps during a walkabout to say where the sentinel is; for its admins to approve in the console. " +
+		"site_status lists the places it has. Only for a site's admins' keys.",
+	call: func(ctx context.Context, a app, c caller, in proposePlacesInput) (proposalOutput, error) {
+		siteID, err := parseID("site", in.Site)
+		if err != nil {
+			return proposalOutput{}, err
+		}
+		p, err := a.Proposals.ProposePlaces(ctx, a.Now(), c.actor, c.access, siteID, in.Places, in.Reasoning, in.Effect)
+		if err != nil {
+			return proposalOutput{}, err
+		}
+		return proposalOutput{Proposal: a.proposal(a.Now(), p), Next: proposalNext}, nil
+	},
+}
+
 // docFrom reads a declared state in declared_state's shape. A threshold at
 // belfry's default stays the default rather than becoming a declared one.
 func docFrom(d Declared) (declaredbus.Doc, error) {

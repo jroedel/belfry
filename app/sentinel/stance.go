@@ -39,6 +39,29 @@ type stanceChecker interface {
 	Check(set wire.StanceSet) error
 }
 
+// placeTagger is a StanceRunner that takes place tags: a walkabout.
+type placeTagger interface {
+	Tag(t wire.PlaceTag)
+}
+
+// placeTag hands t to the walkabout it is for, and says why not when no
+// such walkabout runs ("" when it was handed over).
+func (r *Runner) placeTag(t wire.PlaceTag) string {
+	r.stanceMu.Lock()
+	active := r.active
+	r.stanceMu.Unlock()
+	tagger, ok := r.Stances[wire.StanceWalkabout].(placeTagger)
+	if active == nil || active.set.Stance != wire.StanceWalkabout || !ok {
+		return "no walkabout runs here now"
+	}
+	var p wire.WalkaboutParams
+	if json.Unmarshal(active.set.Params, &p) != nil || p.Run != t.Run {
+		return "the walkabout running here is another one"
+	}
+	tagger.Tag(t)
+	return ""
+}
+
 // stanceFile keeps the running stance's id and end across a restart.
 const stanceFile = "stance.json"
 

@@ -29,7 +29,8 @@ const maxAcks = 100
 // sentinel.uninstall alone when a person has asked for one, since nothing
 // else matters to a sentinel about to go; otherwise a settings.update,
 // sent while the site's settings differ from the ones s last acknowledged,
-// its live stance's stance.set or stance.stop (stance.go), and an
+// its live stance's stance.set or stance.stop (stance.go) or a walkabout's
+// place.tag (walkabout.go), and an
 // update.check while a person's request for one stands.
 //
 // s is read again first: a long poll authenticates the sentinel, then
@@ -104,6 +105,12 @@ func (b *Business) Ack(ctx context.Context, now time.Time, s Sentinel, acks []wi
 		}
 		if a.ID == uninstallCommand {
 			if err := b.ackUninstall(ctx, now, s, a); err != nil {
+				return err
+			}
+			continue
+		}
+		if ok, err := b.ackTag(ctx, s, a); ok {
+			if err != nil {
 				return err
 			}
 			continue
