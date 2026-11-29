@@ -86,7 +86,9 @@ admin *Approve* (with the duration to change, a note, and, where needed,
 the network's password and the tick that the site's admins are authorised
 to test a network the declared state doesn't name) and *Decline* with a
 note. Approving goes to the sentinel's page, where the stance shows as
-started by the approver. One another admin decided first, or that expired
+started by the approver; a proposed declared state goes to the declared
+state, with its changes listed on the proposal's page, and asks for the
+same tick as approving a draft. One another admin decided first, or that expired
 or was overtaken, says so instead of applying.
 
 **Wi-Fi passwords**, as built, are their own page,

@@ -169,3 +169,67 @@ func TestClaudeProposesAndAnAdminDecides(t *testing.T) {
 		t.Errorf("proposal.expire %d, proposal.decline %d; want 2 (overtaken, and a day old) and 1", len(expired), len(declined))
 	}
 }
+
+// Claude proposes a new declared state and new probe targets; an admin
+// approves them, and a proposal overtaken by an admin's own change can't
+// be.
+func TestClaudeProposesSiteChanges(t *testing.T) {
+	s := newServer(t, nil)
+	owner := s.owner()
+	site := s.createSite(owner, "Site A")
+	siteID := strings.TrimPrefix(site, "/sites/")
+	s.enrolSealed(owner, site, "a-hall")
+	s.declareNetworks(owner, site)
+	session := s.connect(s.makeKey(owner))
+
+	var cur struct {
+		Version  int
+		Declared map[string]any
+	}
+	if msg := tool(t, session, "declared_state", map[string]any{"site": siteID}, &cur); msg != "" || cur.Version != 1 {
+		t.Fatalf("declared_state = %q, %+v", msg, cur)
+	}
+	edited := cur.Declared
+	edited["observed"] = map[string]any{"neighbours": []string{"NEIGHBOUR"}}
+
+	var out proposalAnswer
+	if msg := tool(t, session, "propose_declared_change", map[string]any{"site": siteID, "base": 0, "declared": edited, "reasoning": "r"}, &out); !strings.Contains(msg, "not the current version") {
+		t.Errorf("a stale base: %q", msg)
+	}
+	if msg := tool(t, session, "propose_declared_change", map[string]any{"site": siteID, "base": 1, "declared": edited,
+		"reasoning": "a-hall hears NEIGHBOUR all day; it is the café's, and fine"}, &out); msg != "" || out.Proposal.Kind != "declared" {
+		t.Fatalf("propose_declared_change = %q, %+v", msg, out)
+	}
+	page := site + "/proposals/" + out.Proposal.ID
+	if _, body := s.do("GET", page, nil, owner); !strings.Contains(body, "version 2 of the declared state") || !strings.Contains(body, "NEIGHBOUR") {
+		t.Errorf("the proposal page:\n%s", body)
+	}
+	if resp, _ := s.do("POST", page+"/approve", url.Values{"authorised": {"1"}}, owner); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("approving = %d", resp.StatusCode)
+	}
+	if tool(t, session, "declared_state", map[string]any{"site": siteID}, &cur); cur.Version != 2 {
+		t.Errorf("after approving, the declared state is version %d", cur.Version)
+	}
+
+	// Probe targets, approved.
+	probes := map[string]any{"dns_name": "example.org", "dns": []string{"192.0.2.53"}, "dot": []string{}, "http": []string{"http://example.org/204"}, "ntp": []string{"time.example.org"}}
+	if msg := tool(t, session, "propose_settings", map[string]any{"site": siteID, "probe_targets": probes, "reasoning": "probe the site's own resolver", "effect": "sentinels probe 192.0.2.53"}, &out); msg != "" {
+		t.Fatalf("propose_settings = %q", msg)
+	}
+	if resp, _ := s.do("POST", site+"/proposals/"+out.Proposal.ID+"/approve", url.Values{}, owner); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("approving the probes = %d", resp.StatusCode)
+	}
+	if _, body := s.do("GET", site+"/probes", nil, owner); !strings.Contains(body, "192.0.2.53") {
+		t.Errorf("the probes after approving:\n%s", body)
+	}
+
+	// Overtaken: an admin changes the targets first.
+	probes["dns"] = []string{"198.51.100.53"}
+	tool(t, session, "propose_settings", map[string]any{"site": siteID, "probe_targets": probes, "reasoning": "r", "effect": "e"}, &out)
+	if resp, _ := s.do("POST", site+"/probes", url.Values{"dns_name": {"example.org"}, "dns": {"192.0.2.54"}, "http": {"http://example.org/204"}, "ntp": {"time.example.org"}}, owner); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("the admin's own change = %d", resp.StatusCode)
+	}
+	if resp, _ := s.do("POST", site+"/proposals/"+out.Proposal.ID+"/approve", url.Values{}, owner); resp.StatusCode != http.StatusConflict {
+		t.Errorf("approving overtaken settings = %d; want 409", resp.StatusCode)
+	}
+}
