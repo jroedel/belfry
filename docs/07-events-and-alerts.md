@@ -209,6 +209,18 @@ heard over the air. Those are **data**: escaped, never rendered as links
 - **Later.** The daily digest, and a daily "all quiet" message, are not
   built.
 
+
+**Proposal mail, as built.** An admin turns it on per site on their own
+page (`/me`, *Proposal mail*); it is off unless they do, and only a
+site's admins and owners are offered it. belfry's minute sweep mails each
+new proposal once, to the admins subscribed when it first sees it, at
+once (quiet hours don't hold it: a proposal waits only a day). The
+message names the site, the sentinel and the proposed effect, gives the
+reasoning, says whether approving needs a password or the authorised
+statement, and links to the proposal's page, where it is decided. Its
+text is Claude's, sent as plain text with what reads like a link taken
+apart. A message that fails to send is not tried again, rather than risk
+sending it twice.
 ## Open questions
 
 - Are the default thresholds right? They should be tuned on the first real

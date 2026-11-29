@@ -31,6 +31,7 @@ import (
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
 	"github.com/jroedel/belfry/business/wire"
+	"github.com/jroedel/belfry/foundation/mail"
 	"github.com/jroedel/belfry/foundation/pgdb"
 )
 
@@ -170,6 +171,8 @@ type Storer interface {
 	// ExpireDue expires every waiting proposal past its time or
 	// overtaken, and returns them.
 	ExpireDue(ctx context.Context, now time.Time) ([]Proposal, error)
+
+	MailStorer
 }
 
 // InTx runs fn inside one transaction.
@@ -185,6 +188,11 @@ type Business struct {
 	sites     *sitebus.Business
 	declared  *declaredbus.Business
 	alerts    *alertbus.Business
+
+	// mail, baseURL and accessOf mail new proposals (mail.go).
+	mail     mail.Sender
+	baseURL  string
+	accessOf func(ctx context.Context, personID uuid.UUID) (sitebus.Access, error)
 }
 
 // New is a Business. It applies approved stances through sentinels, and

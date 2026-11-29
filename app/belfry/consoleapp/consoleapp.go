@@ -143,6 +143,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("POST /me/keys", a.signedIn(a.createKey))
 	mux.Handle("POST /me/keys/{key}/revoke", a.signedIn(a.revokeKey))
 	mux.Handle("POST /me/subscriptions/{site}", a.signedIn(a.subscribe))
+	mux.Handle("POST /me/proposal-mail/{site}", a.signedIn(a.proposalMail))
 	mux.Handle("POST /me/quiet", a.signedIn(a.setQuiet))
 
 	// An alert email's acknowledge link (docs/07): the token is the
