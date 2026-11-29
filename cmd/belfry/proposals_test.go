@@ -108,7 +108,7 @@ func TestClaudeProposesAndAnAdminDecides(t *testing.T) {
 		hallWait()
 	}
 	mu.Lock()
-	if len(sets) != 1 || opened != "neighbourly secret" || sets[0].Until.Sub(time.Now()) > 16*time.Minute {
+	if len(sets) != 1 || opened != "neighbourly secret" || time.Until(sets[0].Until) > 16*time.Minute {
 		t.Errorf("the sentinel got %d stances, opened %q", len(sets), opened)
 	}
 	mu.Unlock()
