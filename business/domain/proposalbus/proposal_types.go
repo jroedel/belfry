@@ -13,6 +13,10 @@ var (
 	KindStance = newKind("stance")
 	// KindStop ends a stance a person or an approval started.
 	KindStop = newKind("stop")
+	// KindDeclared is a new version of the site's declared state.
+	KindDeclared = newKind("declared")
+	// KindSettings changes the site's probe targets or alert rules.
+	KindSettings = newKind("settings")
 )
 
 func newKind(value string) Kind {

@@ -130,7 +130,7 @@ func run() error {
 	alerts := alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool), sender, cfg.Server.BaseURL)
 	declared := declaredbus.New(log, declareddb.New(pool), audit, pgdb.Transactor(pool))
 	connect(log, sites, sentinels, alerts, declared)
-	proposals := proposalbus.New(log, proposaldb.New(pool), audit, pgdb.Transactor(pool), sentinels, sites, declared)
+	proposals := proposalbus.New(log, proposaldb.New(pool), audit, pgdb.Transactor(pool), sentinels, sites, declared, alerts)
 
 	// The partitions sentinels' reports go in are made before serving, so
 	// the first batch never waits on DDL, and then every hour, so a new

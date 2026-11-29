@@ -1,7 +1,7 @@
 {{define "content"}}
 {{$d := .Data}}{{$p := $d.P}}
-<p><a href="/sites/{{$d.Site.ID}}">{{$d.Site.Name}}</a> · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}">{{$d.Sentinel.Name}}</a></p>
-<h1>{{if eq $p.Kind.String "stop"}}Stop {{$d.Sentinel.Name}}'s stance{{else}}A stance for {{$d.Sentinel.Name}}{{end}}</h1>
+<p><a href="/sites/{{$d.Site.ID}}">{{$d.Site.Name}}</a>{{with $d.Sentinel.Name}} · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}">{{.}}</a>{{end}}</p>
+<h1>{{if eq $p.Kind.String "stop"}}Stop {{$d.Sentinel.Name}}'s stance{{else if eq $p.Kind.String "declared"}}A new declared state{{else if eq $p.Kind.String "settings"}}New settings{{else}}A stance for {{$d.Sentinel.Name}}{{end}}</h1>
 <p><strong>{{$d.State}}</strong> · proposed {{$p.CreatedAt.Format "2006-01-02 15:04"}} UTC by {{if $p.By.OnBehalfOf}}Claude, on behalf of {{$p.By.Label}}{{else}}{{$p.By.Label}}{{end}}
   {{if $d.Waiting}}· waits until {{$p.ExpiresAt.Format "2006-01-02 15:04"}} UTC{{end}}</p>
 
@@ -21,6 +21,8 @@
   {{if $p.Undeclared}}
   <p class="error">This network isn't in {{$d.Site.Name}}'s declared state. A sentinel goes only on networks its admins are authorised to test; approving says you are, for this network.</p>
   <label><input type="checkbox" name="authorised" value="1" required> The site's admins are authorised to test this network</label>
+  {{else if $d.Authorise}}
+  <label><input type="checkbox" name="authorised" value="1" required> The site's admins are authorised to test the networks it declares</label>
   {{end}}
   {{if $p.NeedsPassword}}
   <label>The network's password <input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
