@@ -244,6 +244,18 @@ viewer's key is refused.
   password saved for it.
 - `propose_stop` ends the stance a sentinel runs, when a person or an
   approval started it; Claude's own, `stop_stance` ends directly.
+- `propose_declared_change` takes the whole declared state as it should
+  be, in the shape `declared_state` answers with, edited, and `base`, the
+  version it edits; a base that isn't the current version is refused, and
+  so is a document the console wouldn't save. Thresholds sent at belfry's
+  defaults stay defaults. Approving it makes the next version, as the
+  approver, who ticks that the site's admins are authorised to test the
+  networks it declares; another version approved first overtakes it. Any
+  draft an admin is working on is left alone.
+- `propose_settings` takes the site's `probe_targets` or its
+  `alert_rules`, whole, one of the two at a time, checked as the console
+  checks them. A change an admin makes to the same settings first
+  overtakes it.
 - `proposals` lists a site's proposals, newest first, with their state:
   `proposed`, `applied`, `finished` or `failed` (by the stance it
   started: ended, or refused by the sentinel), `declined` with the

@@ -309,6 +309,54 @@ func (b *Business) Discard(ctx context.Context, a sitebus.Access, siteID uuid.UU
 // declares (docs/12, "Authorisation"). The version and its audit entry,
 // with the note as its reason, are written in one transaction.
 func (b *Business) Approve(ctx context.Context, now time.Time, actor userbus.Person, a sitebus.Access, siteID uuid.UUID, note string, authorised bool) (Version, error) {
+	return b.approve(ctx, now, actor, a, siteID, note, authorised, nil, nil)
+}
+
+// Proposed is a declared state Claude proposed: a whole document, made
+// from version Base.
+type Proposed struct {
+	Base int
+	Doc  Doc
+}
+
+// CheckProposed checks a proposed document against the site's current
+// version and sentinels, for a person who may see the site, and returns it
+// clean with what it changes. A base that isn't the current version is
+// ErrStale.
+func (b *Business) CheckProposed(ctx context.Context, a sitebus.Access, siteID uuid.UUID, p Proposed) (Proposed, []Change, error) {
+	if !a.CanView(siteID) {
+		return Proposed{}, nil, sitebus.ErrNotFound
+	}
+	cur, err := b.storer.Current(ctx, siteID)
+	if err != nil {
+		return Proposed{}, nil, fmt.Errorf("reading the declared state: %w", err)
+	}
+	if p.Base != cur.Number {
+		return Proposed{}, nil, ErrStale
+	}
+	sentinels, err := b.storer.Sentinels(ctx, siteID)
+	if err != nil {
+		return Proposed{}, nil, fmt.Errorf("reading the site's sentinels: %w", err)
+	}
+	clean, err := Check(p.Doc, sentinels)
+	if err != nil {
+		return Proposed{}, nil, err
+	}
+	changes := Diff(cur.Doc, clean)
+	if len(changes) == 0 {
+		return Proposed{}, nil, invalid("the proposed state is the same as version %d", cur.Number)
+	}
+	return Proposed{Base: p.Base, Doc: clean}, changes, nil
+}
+
+// ApproveProposed makes a proposed document the next version, as an
+// admin approving it, with then in the same transaction. It leaves any
+// draft alone, which can't be approved afterwards, as after any approval.
+func (b *Business) ApproveProposed(ctx context.Context, now time.Time, actor userbus.Person, a sitebus.Access, siteID uuid.UUID, p Proposed, note string, authorised bool, then func(ctx context.Context, tx pgdb.DB) error) (Version, error) {
+	return b.approve(ctx, now, actor, a, siteID, note, authorised, &p, then)
+}
+
+func (b *Business) approve(ctx context.Context, now time.Time, actor userbus.Person, a sitebus.Access, siteID uuid.UUID, note string, authorised bool, proposed *Proposed, then func(ctx context.Context, tx pgdb.DB) error) (Version, error) {
 	switch {
 	case !a.CanView(siteID):
 		return Version{}, sitebus.ErrNotFound
@@ -326,8 +374,13 @@ func (b *Business) Approve(ctx context.Context, now time.Time, actor userbus.Per
 	err := b.inTx(ctx, func(tx pgdb.DB) error {
 		store := b.storer.WithTx(tx)
 
-		d, err := store.Draft(ctx, siteID)
-		if err != nil {
+		var (
+			d   Draft
+			err error
+		)
+		if proposed != nil {
+			d = Draft{Base: proposed.Base, Doc: proposed.Doc}
+		} else if d, err = store.Draft(ctx, siteID); err != nil {
 			return err
 		}
 		cur, err := store.Current(ctx, siteID)
@@ -355,15 +408,17 @@ func (b *Business) Approve(ctx context.Context, now time.Time, actor userbus.Per
 		case !ok:
 			return ErrStale
 		}
-		if _, err := store.DeleteDraft(ctx, siteID); err != nil {
-			return err
+		if proposed == nil {
+			if _, err := store.DeleteDraft(ctx, siteID); err != nil {
+				return err
+			}
 		}
 
 		var before any
 		if cur.Number > 0 {
 			before = map[string]any{"version": cur.Number, "declared": cur.Doc}
 		}
-		return b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
+		err = b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
 			Actor:      auditbus.Actor{Kind: auditbus.ActorPerson, ID: actor.ID.String(), Label: actor.Label()},
 			Verb:       auditbus.DeclaredApprove,
 			SiteID:     siteID,
@@ -373,6 +428,10 @@ func (b *Business) Approve(ctx context.Context, now time.Time, actor userbus.Per
 			After:      auditbus.JSON(map[string]any{"version": v.Number, "declared": v.Doc, "authorised": true}),
 			Reason:     note,
 		})
+		if err == nil && then != nil {
+			err = then(ctx, tx)
+		}
+		return err
 	})
 	if err != nil {
 		return Version{}, fmt.Errorf("approving the declared state: %w", err)

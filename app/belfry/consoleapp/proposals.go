@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/jroedel/belfry/business/domain/proposalbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
@@ -31,6 +32,10 @@ type proposalView struct {
 	Params  string
 	Minutes int
 	Waiting bool
+	// Authorise asks the approver to state the site's admins are
+	// authorised to test the networks: one that isn't declared, or every
+	// one a proposed declared state declares.
+	Authorise bool
 }
 
 func (a app) proposalPage(w http.ResponseWriter, r request) {
@@ -50,13 +55,16 @@ func (a app) proposalPage(w http.ResponseWriter, r request) {
 	if !a.answer(w, r, "reading a proposal", err) {
 		return
 	}
-	s, err := a.Sentinels.Sentinel(r.ctx(), r.access, siteID, p.SentinelID)
-	if !a.answer(w, r, "reading a sentinel", err) {
-		return
+	var s sentinelbus.Sentinel
+	if p.SentinelID != (uuid.UUID{}) {
+		if s, err = a.Sentinels.Sentinel(r.ctx(), r.access, siteID, p.SentinelID); !a.answer(w, r, "reading a sentinel", err) {
+			return
+		}
 	}
 
 	now := a.Now()
 	v := proposalView{Site: site, Sentinel: s, P: p, State: p.Now(now), Admin: r.access.CanAdmin(siteID)}
+	v.Authorise = p.Undeclared || p.Kind == proposalbus.KindDeclared
 	v.Waiting = v.State == proposalbus.StateProposed
 	v.Params = describe(p)
 	if p.Kind == proposalbus.KindStance {
@@ -76,6 +84,31 @@ func describe(p proposalbus.Proposal) string {
 		}
 	}
 	switch p.Kind {
+	case proposalbus.KindDeclared:
+		var dp proposalbus.DeclaredParams
+		json.Unmarshal(p.Params, &dp)
+		add("makes", "version "+strconv.Itoa(dp.Base+1)+" of the declared state, from version "+strconv.Itoa(dp.Base))
+		for _, c := range dp.Changes {
+			line := c.Part.String()
+			if c.Item != "" {
+				line += " " + c.Item
+			}
+			if c.Field != "" {
+				line += " " + c.Field
+			}
+			add(line, strings.TrimSpace(c.From+" → "+c.To))
+		}
+	case proposalbus.KindSettings:
+		var sp proposalbus.SettingsParams
+		json.Unmarshal(p.Params, &sp)
+		if sp.Probes != nil {
+			b, _ := json.Marshal(sp.Probes)
+			add("probe targets", string(b))
+		}
+		if sp.Rules != nil {
+			b, _ := json.Marshal(sp.Rules)
+			add("alert rules", string(b))
+		}
 	case proposalbus.KindStop:
 		var sp proposalbus.StopParams
 		json.Unmarshal(p.Params, &sp)
@@ -137,7 +170,14 @@ func (a app) approveProposal(w http.ResponseWriter, r request) {
 	if !a.answer(w, r, "approving a proposal", err) {
 		return
 	}
-	see(w, r, "/sites/"+siteID.String()+"/sentinels/"+p.SentinelID.String())
+	switch p.Kind {
+	case proposalbus.KindDeclared:
+		see(w, r, "/sites/"+siteID.String()+"/declared")
+	case proposalbus.KindSettings:
+		see(w, r, "/sites/"+siteID.String())
+	default:
+		see(w, r, "/sites/"+siteID.String()+"/sentinels/"+p.SentinelID.String())
+	}
 }
 
 func (a app) declineProposal(w http.ResponseWriter, r request) {

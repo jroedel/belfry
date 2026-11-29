@@ -105,13 +105,16 @@ func (s *Store) Decide(ctx context.Context, p proposalbus.Proposal) (bool, error
 	return tag.RowsAffected() == 1, err
 }
 
-// overtaken is the condition on a waiting proposal row p that the
-// sentinel has moved past it: a stance started after it, or, for a stop,
-// the stance to stop has ended.
+// overtaken is the condition on a waiting proposal row p that its site or
+// sentinel has moved past it: a stance started after it; for a stop, the
+// stance to stop has ended; for a declared state, a newer version was
+// approved. A settings proposal is checked when it is approved.
 const overtaken = `(p.sentinel_id IS NOT NULL AND EXISTS (
 		SELECT 1 FROM stance s WHERE s.sentinel_id = p.sentinel_id AND s.created_at > p.created_at))
 	OR (p.kind = 'stop' AND NOT EXISTS (
-		SELECT 1 FROM stance s WHERE s.id = p.stance_id AND s.ended_at IS NULL))`
+		SELECT 1 FROM stance s WHERE s.id = p.stance_id AND s.ended_at IS NULL))
+	OR (p.kind = 'declared' AND EXISTS (
+		SELECT 1 FROM declared_version v WHERE v.site_id = p.site_id AND v.version > (p.params->>'base')::int))`
 
 func (s *Store) Overtaken(ctx context.Context, p proposalbus.Proposal) (bool, error) {
 	var over bool
@@ -123,6 +126,7 @@ func (s *Store) ExpireDue(ctx context.Context, now time.Time) ([]proposalbus.Pro
 	rows, err := s.db.Query(ctx, `
 		UPDATE proposal p SET state = 'expired', decided_at = $1,
 			result = CASE WHEN p.expires_at <= $1 THEN 'not decided within 24 hours'
+				WHEN p.kind = 'declared' THEN 'overtaken: another version of the declared state was approved since'
 				ELSE 'overtaken: the sentinel started another stance, or the stance to stop ended' END
 		WHERE p.state = 'proposed' AND (p.expires_at <= $1 OR `+overtaken+`)
 		RETURNING `+columns, now)
