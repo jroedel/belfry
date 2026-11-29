@@ -314,6 +314,12 @@ func (s *Store) InsertItem(ctx context.Context, sn sentinelbus.Sentinel, kind wi
 		_, err = s.db.Exec(ctx, "RELEASE SAVEPOINT item")
 		return err
 	}
+	if errors.Is(err, sentinelbus.ErrItemRefused) {
+		if _, rbErr := s.db.Exec(ctx, "ROLLBACK TO SAVEPOINT item"); rbErr != nil {
+			return rbErr
+		}
+		return err
+	}
 
 	code, _ := pgCode(err)
 	if code == "" {
@@ -351,6 +357,17 @@ func (s *Store) insertItem(ctx context.Context, sn sentinelbus.Sentinel, kind wi
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 			sn.ID, sn.SiteID, it.At, it.Seq, it.Iface, it.Target, it.Type, jsonb(it.Body),
 			sentinelbus.Episode(it.Type, it.Iface, it.Target, it.Body))
+	case wire.KindTest:
+		// Kept only when it names a run of this sentinel's; one that
+		// doesn't is refused, as a value the database won't take.
+		var tag pgconn.CommandTag
+		tag, err = s.db.Exec(ctx, `
+			INSERT INTO test_sample (sentinel_id, site_id, run_id, at, seq, iface, type, body)
+			SELECT $1, $2, id, $4, $5, $6, $7, $8 FROM test_run WHERE id = $3 AND sentinel_id = $1`,
+			sn.ID, sn.SiteID, it.Run, it.At, it.Seq, it.Iface, it.Type, jsonb(it.Body))
+		if err == nil && tag.RowsAffected() == 0 {
+			return fmt.Errorf("%w: the test run %q isn't this sentinel's", sentinelbus.ErrItemRefused, it.Run)
+		}
 	case wire.KindLog:
 		_, err = s.db.Exec(ctx, `
 			INSERT INTO log_line (sentinel_id, site_id, at, seq, source, line)

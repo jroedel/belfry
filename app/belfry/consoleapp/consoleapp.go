@@ -76,6 +76,8 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 		"probes":      "templates/probes.html",
 		"passwords":   "templates/passwords.html",
 		"connect":     "templates/connect.html",
+		"joinloop":    "templates/joinloop.html",
+		"testrun":     "templates/testrun.html",
 		"me":          "templates/me.html",
 		"alerts":      "templates/alerts.html",
 		"acknowledge": "templates/acknowledge.html",
@@ -122,6 +124,9 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/stop-stance", a.signedIn(a.stopStance))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/connect", a.signedIn(a.connectForm))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/connect", a.signedIn(a.connect))
+	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/join-loop", a.signedIn(a.joinLoopForm))
+	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/join-loop", a.signedIn(a.joinLoop))
+	mux.Handle("GET /sites/{site}/runs/{run}", a.signedIn(a.testRun))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}", a.signedIn(a.sentinel))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.confirmRemove("retire")))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.retireSentinel))
@@ -624,6 +629,9 @@ type sentinelView struct {
 	Stance    sentinelbus.Stance
 	HasStance bool
 
+	// Runs are its newest test runs.
+	Runs []runRow
+
 	Links   []linkRow
 	Scan    sentinelbus.Scan
 	APs     table
@@ -676,6 +684,11 @@ func (a app) sentinel(w http.ResponseWriter, r request) {
 	if !a.answer(w, r, "reading a sentinel's stance", err) {
 		return
 	}
+	runs, err := a.Sentinels.TestRuns(r.ctx(), r.access, siteID, sentinelID, 10)
+	if !a.answer(w, r, "reading a sentinel's test runs", err) {
+		return
+	}
+	v.Runs = runRows(runs)
 	for _, l := range rep.Links {
 		v.Links = append(v.Links, linkRow{Link: l, Fields: fields(l.State)})
 	}
