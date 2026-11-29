@@ -94,10 +94,23 @@ type Settings struct {
 	// none (docs/11, "Sentinels update themselves", step 3).
 	UpdateHold string `json:"update_hold,omitempty"`
 
+	// Thresholds is what the site's declared state says counts as weak,
+	// for the checks a sentinel judges itself (docs/06). Zero is the
+	// sentinel's own default. A sentinel older than this field ignores it,
+	// as it ignores any member it doesn't know (docs/05).
+	Thresholds Thresholds `json:"thresholds,omitzero"`
+
 	// Version names these settings. belfry works it out from the rest; a
 	// sentinel keeps it and acknowledges it, which is how belfry knows
 	// whether a sentinel still needs a settings.update.
 	Version string `json:"version,omitempty"`
+}
+
+// Thresholds is the part of a site's declared thresholds a sentinel uses.
+// The probes' thresholds stay with belfry, which judges the summaries.
+type Thresholds struct {
+	// WeakDBm is the Wi-Fi signal below which a link is weak (link.weak).
+	WeakDBm int `json:"weak_dbm,omitzero"`
 }
 
 // Probes is a site's probe targets. Besides these, a sentinel always probes

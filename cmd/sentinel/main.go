@@ -412,6 +412,7 @@ func runSentinel(args []string, stderr io.Writer) error {
 	var (
 		sources []sentinel.Source
 		prober  *sentinel.Prober
+		link    *sentinel.LinkWatch
 	)
 	if *fixturePath != "" {
 		f, err := fixture.Load(*fixturePath)
@@ -431,7 +432,7 @@ func runSentinel(args []string, stderr io.Writer) error {
 			}
 			return radio
 		}
-		link := &sentinel.LinkWatch{Log: log, Ifaces: ifaces.System().List, WiFi: openWiFi(), Route: netinfo.DefaultRoute}
+		link = &sentinel.LinkWatch{Log: log, Ifaces: ifaces.System().List, WiFi: openWiFi(), Route: netinfo.DefaultRoute}
 		scan := &sentinel.ScanWatch{Log: log, WiFi: openWiFi()}
 		for _, r := range []wifi.Reader{link.WiFi, scan.WiFi} {
 			if r != nil {
@@ -481,6 +482,9 @@ func runSentinel(args []string, stderr io.Writer) error {
 	}
 	if prober != nil {
 		prober.Settings = r.Settings
+	}
+	if link != nil {
+		link.Settings = r.Settings
 	}
 	if u, why := selfUpdates(); u != nil {
 		r.Updates = u

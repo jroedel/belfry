@@ -18,7 +18,7 @@ func TestAnAdminDeclaresTheSiteAndClaudeReadsIt(t *testing.T) {
 	owner := s.owner()
 	site := s.createSite(owner, "Site A")
 	siteID := strings.TrimPrefix(site, "/sites/")
-	hall, _ := s.enrol(owner, site, "a-hall")
+	hall, hallKey := s.enrol(owner, site, "a-hall")
 
 	if _, body := s.do("GET", site+"/declared", nil, owner); !strings.Contains(body, "Nothing is declared yet") || !strings.Contains(body, "Or declare it by hand") {
 		t.Fatalf("a new site's declared state page:\n%s", body)
@@ -60,6 +60,17 @@ func TestAnAdminDeclaresTheSiteAndClaudeReadsIt(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("version 1's page doesn't show %q", want)
 		}
+	}
+
+	// The approved weak signal reaches the sentinel in its settings.
+	resp, cmdBody := s.call("GET", wire.PathCommands+"?wait=0", nil, false, hall.Sentinel, hallKey)
+	var cmds wire.CommandsAnswer
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(cmdBody, &cmds) != nil || len(cmds.Commands) != 1 {
+		t.Fatalf("commands after approving = %d: %s; want the settings", resp.StatusCode, cmdBody)
+	}
+	var settings wire.Settings
+	if !cmds.Commands[0].Kind.Equal(wire.CommandSettings) || json.Unmarshal(cmds.Commands[0].Body, &settings) != nil || settings.Thresholds.WeakDBm != -70 {
+		t.Errorf("the command = %+v; want settings with a weak signal of −70 dBm", cmds.Commands[0])
 	}
 
 	if resp, _ := s.do("POST", site+"/declared/draft", form("1", "ten"), owner); resp.StatusCode != http.StatusUnprocessableEntity {

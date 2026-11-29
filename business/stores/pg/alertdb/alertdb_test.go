@@ -359,3 +359,71 @@ func TestRules(t *testing.T) {
 		t.Errorf("%d alert_rule.update entries; want 2", n)
 	}
 }
+
+// driftEvent writes a drift.* event as belfry's drift check does: belfry's
+// own, at seq 0.
+func (f fixture) driftEvent(s sentinelbus.Sentinel, at time.Time, typ, item, field, declared, observed, state string) {
+	f.t.Helper()
+	body := `{"item":"` + item + `","field":"` + field + `","declared":"` + declared + `","observed":"` + observed + `","state":"` + state + `","reason":"","version":1}`
+	part := map[string]string{"drift.link": "links", "drift.network": "networks", "drift.probe": "thresholds"}[typ]
+	if _, err := f.pool.Exec(f.t.Context(), `
+		INSERT INTO event (sentinel_id, site_id, at, seq, iface, target, type, body, episode)
+		VALUES ($1, $2, $3, 0, $4, '', $5, $6, $7)`,
+		s.ID, f.site.ID, at, item, typ, []byte(body), "drift:"+part+":"+s.ID.String()+"/"+item+":"+field); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// Drift alerts after 30 minutes; a wired link's speed alerts at once, by
+// its own rule. Both clear when the drift does, and a site whose rules were
+// saved before these rules existed gets them on.
+func TestDriftAlerts(t *testing.T) {
+	f := setup(t)
+	s := f.enrol("a-hall")
+	// A sentinel that has never reported isn't in use, and its alerts clear.
+	f.report(s, f.now, wire.Item{At: f.now, Type: "sentinel.started"})
+
+	f.driftEvent(s, f.now, "drift.link", "eth0", "vlan", "10", "20", "open")
+	f.driftEvent(s, f.now, "drift.link", "eth1", "speed", "1000 Mbit/s", "100 Mbit/s", "open")
+
+	f.evaluate(time.Minute, 1, 0)
+	f.evaluate(29*time.Minute, 0, 0)
+	f.evaluate(30*time.Minute, 1, 0)
+
+	got := f.list()
+	if len(got) != 2 {
+		t.Fatalf("alerts = %+v", got)
+	}
+	summaries := map[alertbus.Rule]string{}
+	for _, a := range got {
+		summaries[a.Rule] = a.Summary
+	}
+	if summaries[alertbus.RuleWiredDegraded] != "wired link degraded: eth1 speed is 100 Mbit/s, declared 1000 Mbit/s" ||
+		summaries[alertbus.RuleDrift] != "drift: eth0 vlan is 20, declared 10" {
+		t.Errorf("summaries = %v", summaries)
+	}
+
+	f.driftEvent(s, f.now.Add(31*time.Minute), "drift.link", "eth0", "vlan", "10", "20", "cleared")
+	f.evaluate(31*time.Minute, 0, 1)
+	f.driftEvent(s, f.now.Add(32*time.Minute), "drift.link", "eth1", "speed", "1000 Mbit/s", "100 Mbit/s", "cleared")
+	f.evaluate(32*time.Minute, 0, 1)
+
+	// Rules saved before the drift rules: read with them on.
+	if _, err := f.pool.Exec(t.Context(), `UPDATE site SET alert_rules = '{"offline":true,"probe":true,"gateway_minutes":5,"other_minutes":10,"rollback":true,"join":true,"join_count":3,"join_within_minutes":10,"join_clear_minutes":30}' WHERE id = $1`, f.site.ID); err != nil {
+		t.Fatal(err)
+	}
+	r, def, err := f.alerts.SiteRules(t.Context(), f.access, f.site.ID)
+	if err != nil || def || !r.Drift || r.DriftMinutes != 30 || !r.Wired {
+		t.Errorf("older rules read as %+v, %v, %v", r, def, err)
+	}
+
+	// Turned off, a drift opens nothing.
+	off := alertbus.DefaultRules()
+	off.Drift, off.Wired = false, false
+	if err := f.alerts.SetRules(t.Context(), f.now, f.owner, f.access, f.site.ID, &off); err != nil {
+		t.Fatal(err)
+	}
+	f.driftEvent(s, f.now.Add(40*time.Minute), "drift.link", "eth0", "vlan", "10", "30", "open")
+	f.driftEvent(s, f.now.Add(40*time.Minute), "drift.link", "eth1", "duplex", "full", "half", "open")
+	f.evaluate(90*time.Minute, 0, 0)
+}

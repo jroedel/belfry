@@ -16,6 +16,12 @@ var (
 	RuleUpdateRolledBack = newRule("update_rolled_back")
 	// RuleJoinLoop: Wi-Fi joins keep failing.
 	RuleJoinLoop = newRule("join_failure_loop")
+	// RuleDrift: the site differs from its declared state, and has for a
+	// while.
+	RuleDrift = newRule("drift")
+	// RuleWiredDegraded: a wired link is slower than declared, or at the
+	// wrong duplex.
+	RuleWiredDegraded = newRule("wired_degraded")
 )
 
 func newRule(value string) Rule {

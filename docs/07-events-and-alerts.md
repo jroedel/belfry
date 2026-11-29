@@ -57,7 +57,7 @@ defaults, and are edited by the site's admins:
 | Probe failing | a `probe.failing` episode lasts 5 minutes (gateway) or 10 minutes (DNS, DoT, HTTP) | `probe.recovered` |
 | Segmentation broken | `drift.reachability`: something reachable that must not be, or the reverse | the next segmentation run passes |
 | Drift | any other `drift.*` that lasts 30 minutes | the drift clears |
-| Wired link degraded | `link.speed_changed` below the declared speed | back at the declared speed |
+| Wired link degraded | a `drift.link` on a wired link's speed (below the declared speed) or duplex | the drift clears |
 | Port topology | `port.bpdu_seen` where none is declared, or `port.second_dhcp` | an admin acknowledges |
 | Update rolled back | `sentinel.update_rolled_back` | an admin acknowledges |
 | Stance didn't revert | an active stance still reported after its `until` plus 2 minutes | the sentinel reports passive |
@@ -72,22 +72,35 @@ defaults, and are edited by the site's admins:
 
 ### What belfry does now
 
-Four rules work today: **sentinel offline**, **probe failing**, **update
-rolled back** and **join failure loop**. The join rule is in place but fires
-only once sentinels report joins, which comes with M7. The others need
-declared state or stances and arrive with them.
+Six rules work today: **sentinel offline**, **probe failing**, **update
+rolled back**, **join failure loop**, **drift** and **wired link
+degraded**. The join rule is in place but fires only once sentinels report
+joins, which comes with M7. The drift rules fire only at a site with an
+approved declared state ([06](06-sites-and-declared-state.md)). Segmentation,
+port topology and stance rules arrive with the stances that raise their
+events.
+
+- **Drift.** A `drift.*` episode whose newest event opened it, for 30
+  minutes, opens an alert; the drift's clearing event clears it. A wired
+  link's speed or duplex is the **wired link degraded** rule's instead, and
+  opens at once, since a link that renegotiated down stays down until
+  someone looks. Each alert's summary says what differs: "drift: eth0 vlan
+  is 20, declared 10", "wired link degraded: eth1 speed is 100 Mbit/s,
+  declared 1000 Mbit/s". A drift open for more than a day keeps its alert
+  until it clears.
 
 - **When rules are checked.** belfry checks every rule once a minute, right
   after it decides which sentinels have gone silent or offline. It reads the
   state of things each time (each sentinel's health, the newest event of each
-  probe episode, the last day's rollbacks and failed joins) rather than
+  probe and drift episode, the last day's rollbacks and failed joins) rather than
   following events as they arrive, because a sentinel's outbox can deliver an
   hour-old event after an outage. So an alert opens within about a minute of
   its rule being met, and the probe rule counts its minutes from the event's
   own time.
 - **Episodes.** An alert belongs to one rule, one sentinel and one episode:
   `sentinel` for offline, `probe:<iface>:<probe>:<target>` for a probe,
-  `joins:<iface>` for joins, and `update:<version>` for a rollback. Only one
+  `joins:<iface>` for joins, `update:<version>` for a rollback, and the
+  drift's own `drift:<part>:<item>:<field>` for drift. Only one
   alert per rule, sentinel and episode is open at a time. A probe that
   recovers and then fails again opens a new alert. A rollback alert opens
   once per version, ever.
@@ -100,7 +113,9 @@ declared state or stances and arrive with them.
   hours once mail is sent.
 - **Rules per site.** A site starts with belfry's rules: every rule on;
   probes after 5 minutes (gateway) or 10 (the others); joins 3 within
-  10 minutes, clearing after 30 quiet minutes. A site admin can turn each
+  10 minutes, clearing after 30 quiet minutes; drift after 30 minutes. A
+  site whose rules were saved before a rule existed gets that rule at
+  belfry's default. A site admin can turn each
   rule off and change its minutes (each from 1 to 1440; failed joins from
   1 to 100) on the site's Alerts page, or go back to belfry's rules. Each
   change is audited as `alert_rule.update`, with the rules before and after.

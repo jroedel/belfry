@@ -28,7 +28,7 @@
 
 <h2>Rules</h2>
 <p>{{if .Data.Default}}This site uses belfry's rules.{{else}}This site has its own rules.{{end}}
-More rules arrive with declared state and stances (see the docs, "Alerts").</p>
+More rules arrive with stances (see the docs, "Alerts"). The drift rules need an approved declared state.</p>
 {{with .Data.Rules}}
 {{if $.Data.Admin}}
 <form class="stack wide" method="post" action="/sites/{{$.Data.Site.ID}}/alert-rules">
@@ -41,6 +41,9 @@ More rules arrive with declared state and stances (see the docs, "Alerts").</p>
   <label>Failed joins <input type="number" name="join_count" min="1" max="100" value="{{.JoinCount}}"></label>
   <label>within minutes <input type="number" name="join_within_minutes" min="1" max="1440" value="{{.JoinWithinMinutes}}"></label>
   <label>Quiet minutes that clear it <input type="number" name="join_clear_minutes" min="1" max="1440" value="{{.JoinClearMinutes}}"></label>
+  <label><input type="checkbox" name="drift" value="1"{{if .Drift}} checked{{end}}> The site differs from its declared state</label>
+  <label>Minutes it differs before an alert <input type="number" name="drift_minutes" min="1" max="1440" value="{{.DriftMinutes}}"></label>
+  <label><input type="checkbox" name="wired" value="1"{{if .Wired}} checked{{end}}> A wired link is slower than declared, or at the wrong duplex (at once)</label>
   <div class="actions">
     <button>Save</button>
     {{if not $.Data.Default}}<button class="link" name="reset" value="1" formnovalidate>Use belfry's rules</button>{{end}}
@@ -53,6 +56,8 @@ More rules arrive with declared state and stances (see the docs, "Alerts").</p>
   <tr><th>Probe failing</th><td>{{if .Probe}}on: the gateway after {{.GatewayMinutes}} minutes, the others after {{.OtherMinutes}}{{else}}off{{end}}</td></tr>
   <tr><th>Update rolled back</th><td>{{if .Rollback}}on{{else}}off{{end}}</td></tr>
   <tr><th>Join failure loop</th><td>{{if .Join}}on: {{.JoinCount}} within {{.JoinWithinMinutes}} minutes, clears after {{.JoinClearMinutes}} quiet{{else}}off{{end}}</td></tr>
+  <tr><th>Drift</th><td>{{if .Drift}}on: after {{.DriftMinutes}} minutes{{else}}off{{end}}</td></tr>
+  <tr><th>Wired link degraded</th><td>{{if .Wired}}on{{else}}off{{end}}</td></tr>
   </tbody>
 </table>
 {{end}}

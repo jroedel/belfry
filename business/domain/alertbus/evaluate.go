@@ -35,7 +35,7 @@ func (b *Business) Evaluate(ctx context.Context, now time.Time) (opened, cleared
 	}
 
 	e := evaluation{b: b, now: now, open: open, rulesOf: rulesOf}
-	for _, step := range []func(context.Context) error{e.offline, e.probes, e.rollbacks, e.joins} {
+	for _, step := range []func(context.Context) error{e.offline, e.probes, e.rollbacks, e.joins, e.drift} {
 		if err := step(ctx); err != nil {
 			e.errs = append(e.errs, err)
 		}
@@ -265,6 +265,53 @@ func (e *evaluation) joins(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// drift: a drift.* episode whose newest event opened it, for
+// DriftMinutes; a wired link's speed or duplex at once, by the wired rule.
+// Both clear when the drift's clearing event is the newest. A drift that
+// stays open past the day read here keeps its alert, since only that
+// clearing event ends it.
+func (e *evaluation) drift(ctx context.Context) error {
+	latest, err := e.b.storer.LatestInEpisodes(ctx, "drift:", e.now.Add(-24*time.Hour))
+	if err != nil {
+		return fmt.Errorf("reading drift episodes: %w", err)
+	}
+	for _, ev := range latest {
+		rule := RuleDrift
+		field := bodyField(ev.Body, "field")
+		if ev.Type == "drift.link" && (field == "speed" || field == "duplex") {
+			rule = RuleWiredDegraded
+		}
+		if bodyField(ev.Body, "state") != "open" {
+			e.clear(ctx, rule, ev.SentinelID, ev.Episode)
+			continue
+		}
+
+		r := e.rulesOf(ev.SiteID)
+		switch {
+		case rule == RuleWiredDegraded && !r.Wired:
+			continue
+		case rule == RuleDrift && (!r.Drift || e.now.Sub(ev.At) < time.Duration(r.DriftMinutes)*time.Minute):
+			continue
+		}
+		e.raise(ctx, Alert{
+			SiteID: ev.SiteID, SentinelID: ev.SentinelID, SentinelName: ev.SentinelName, Rule: rule,
+			Episode: ev.Episode, Summary: driftSummary(rule, ev), LastEventAt: ev.At,
+		})
+	}
+	return nil
+}
+
+// driftSummary says what differs: "drift: eth0 vlan is 20, declared 10".
+// The item and what was observed came from a sentinel.
+func driftSummary(r Rule, ev Event) string {
+	what := "drift: "
+	if r == RuleWiredDegraded {
+		what = "wired link degraded: "
+	}
+	return what + bodyField(ev.Body, "item") + " " + bodyField(ev.Body, "field") + " is " +
+		bodyField(ev.Body, "observed") + ", declared " + bodyField(ev.Body, "declared")
 }
 
 // bodyField is one string field of an event's body, or "".

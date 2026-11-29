@@ -220,10 +220,12 @@ type Business struct {
 	probes ProbeSource
 	wake   waker
 
-	// hold reads a site's hold on sentinel versions, and onRolledBack
-	// hears of a sentinel that rolled an update back (hold.go). Both are
-	// set once, while wiring, before any request.
+	// hold reads a site's hold on sentinel versions, thresholds its
+	// declared thresholds (settings.go), and onRolledBack hears of a
+	// sentinel that rolled an update back (hold.go). All are set once,
+	// while wiring, before any request.
 	hold         func(ctx context.Context, siteID uuid.UUID) (string, error)
+	thresholds   func(ctx context.Context, siteID uuid.UUID) (wire.Thresholds, error)
 	onRolledBack []func(ctx context.Context, siteID uuid.UUID, sentinel, from, to string)
 }
 
