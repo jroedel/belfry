@@ -5,6 +5,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
@@ -75,6 +76,11 @@ type logInput struct {
 	Limit    int    `json:"limit,omitempty" jsonschema:"at most this many rows, newest first: 100 unless given, at most 500"`
 }
 
+type alertsInput struct {
+	Site  string `json:"site" jsonschema:"the site's id"`
+	Limit int    `json:"limit,omitempty" jsonschema:"at most this many, open ones first then newest: 100 unless given, at most 500"`
+}
+
 type auditInput struct {
 	Site   string `json:"site" jsonschema:"the site's id"`
 	Before string `json:"before,omitempty" jsonschema:"only entries older than this, RFC 3339, for the next page"`
@@ -90,7 +96,8 @@ type sitesOutput struct {
 // SiteSummary is a site with a count of its sentinels by status.
 type SiteSummary struct {
 	Site
-	Sentinels map[string]int `json:"sentinels" jsonschema:"how many of the site's sentinels are in each status"`
+	Sentinels  map[string]int `json:"sentinels" jsonschema:"how many of the site's sentinels are in each status"`
+	OpenAlerts int            `json:"open_alerts" jsonschema:"how many of the site's alerts are open or acknowledged, not yet cleared"`
 }
 
 type siteOutput struct {
@@ -98,6 +105,7 @@ type siteOutput struct {
 	Sentinels []Sentinel  `json:"sentinels"`
 	Probes    wire.Probes `json:"probe_targets" jsonschema:"what the site's sentinels probe, besides each link's own gateway and DNS servers"`
 	Hold      string      `json:"update_hold,omitempty" jsonschema:"the highest release the site's sentinels may install, when it holds them"`
+	Alerts    []Alert     `json:"open_alerts" jsonschema:"the site's alerts not yet cleared, newest first"`
 	Events    Page[Event] `json:"events" jsonschema:"the last day's events at the site, newest first"`
 }
 
@@ -129,6 +137,10 @@ type AuditEntry struct {
 	Reason     string `json:"reason,omitempty"`
 }
 
+type alertsOutput struct {
+	Alerts []Alert `json:"alerts"`
+}
+
 type auditOutput struct {
 	Entries []AuditEntry `json:"entries"`
 	Next    string       `json:"next,omitempty"`
@@ -138,9 +150,13 @@ type auditOutput struct {
 
 var listSites = tool[noInput, sitesOutput]{
 	name:        "list_sites",
-	description: "The sites you can see, each with your role there and how many of its sentinels are reporting, silent, offline or not heard from yet.",
+	description: "The sites you can see, each with your role there, how many of its sentinels are reporting, silent, offline or not heard from yet, and how many alerts it has open.",
 	call: func(ctx context.Context, a app, c caller, _ noInput) (sitesOutput, error) {
 		sites, err := a.Sites.Sites(ctx, c.access)
+		if err != nil {
+			return sitesOutput{}, err
+		}
+		open, err := a.Alerts.OpenCounts(ctx, c.access)
 		if err != nil {
 			return sitesOutput{}, err
 		}
@@ -156,7 +172,7 @@ var listSites = tool[noInput, sitesOutput]{
 			for _, sn := range ss {
 				counts[string(sn.Status(now))]++
 			}
-			out.Sites = append(out.Sites, SiteSummary{Site: a.site(c, s), Sentinels: counts})
+			out.Sites = append(out.Sites, SiteSummary{Site: a.site(c, s), Sentinels: counts, OpenAlerts: open[s.ID]})
 		}
 		return out, nil
 	},
@@ -164,7 +180,7 @@ var listSites = tool[noInput, sitesOutput]{
 
 var siteStatus = tool[siteInput, siteOutput]{
 	name:        "site_status",
-	description: "One site: its sentinels and how each is reporting, its probe targets, and the last day's events.",
+	description: "One site: its sentinels and how each is reporting, its probe targets, its open alerts, and the last day's events.",
 	call: func(ctx context.Context, a app, c caller, in siteInput) (siteOutput, error) {
 		id, err := parseID("site", in.Site)
 		if err != nil {
@@ -194,7 +210,17 @@ var siteStatus = tool[siteInput, siteOutput]{
 			return siteOutput{}, err
 		}
 
-		out := siteOutput{Site: a.site(c, s), Probes: probes.Probes, Hold: hold, Events: paged(evs, event, eventAt)}
+		alerts, err := a.Alerts.Alerts(ctx, now, c.access, id, 100)
+		if err != nil {
+			return siteOutput{}, err
+		}
+
+		out := siteOutput{Site: a.site(c, s), Probes: probes.Probes, Hold: hold, Alerts: []Alert{}, Events: paged(evs, event, eventAt)}
+		for _, al := range alerts {
+			if al.State() != alertbus.StateCleared {
+				out.Alerts = append(out.Alerts, a.alert(al))
+			}
+		}
 		for _, sn := range ss {
 			out.Sentinels = append(out.Sentinels, a.sentinel(now, sn))
 		}
@@ -347,6 +373,27 @@ var scans = tool[sentinelInput, scanOutput]{
 			return scanOutput{}, err
 		}
 		return scanOutput{Scan: &Scan{At: stamp(r.Scan.At), Iface: r.Scan.Iface, Observed: ScanObserved{APs: decoded(r.Scan.APs)}}}, nil
+	},
+}
+
+var alertsTool = tool[alertsInput, alertsOutput]{
+	name: "alerts",
+	description: "A site's alerts: every one not yet cleared, then those of the last 30 days, each with its rule, state, and the episode whose events opened and cleared it. " +
+		"An alert opens when a rule is met (a sentinel offline, a probe failing for minutes, an update rolled back, joins failing) and clears when that ends.",
+	call: func(ctx context.Context, a app, c caller, in alertsInput) (alertsOutput, error) {
+		siteID, err := parseID("site", in.Site)
+		if err != nil {
+			return alertsOutput{}, err
+		}
+		list, err := a.Alerts.Alerts(ctx, a.Now(), c.access, siteID, in.Limit)
+		if err != nil {
+			return alertsOutput{}, err
+		}
+		out := alertsOutput{Alerts: make([]Alert, 0, len(list))}
+		for _, al := range list {
+			out.Alerts = append(out.Alerts, a.alert(al))
+		}
+		return out, nil
 	},
 }
 

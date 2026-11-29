@@ -71,11 +71,19 @@ Results are bounded, and each tool says what it left out and how to get the
 rest. Every row Claude might mention carries a `url` to the same thing in
 the console, so a person can look.
 
-**What is served now** (milestone 3): `list_sites`, `site_status`,
+**What is served now** (milestones 3 and 5): `list_sites`, `site_status`,
 `list_sentinels`, `get_sentinel`, `link_history`, `observations`, `events`,
-`log_lines`, `scans` (the newest scan) and `audit`. Each is marked
+`log_lines`, `scans` (the newest scan), `alerts` and `audit`. Each is marked
 read-only. The rest of the table arrives with what it reads: test runs,
-declared state, drift, alerts and proposals with their milestones.
+declared state, drift and proposals with their milestones.
+
+`alerts` returns every alert not yet cleared, open ones first, then those of
+the last 30 days. Each has its rule, state, whether it is urgent, its
+episode (the `events` tool's rows with that episode are what opened and
+cleared it), and who acknowledged it. An alert's one-line summary names
+targets, interfaces and versions a sentinel reported, so it sits under
+`observed`. `list_sites` gives each site's `open_alerts` count, and
+`site_status` lists its `open_alerts`.
 
 - A period is `since` and `until` in RFC 3339, `until` exclusive: the last
   day unless given, at most 35 days, which is as long as minute-by-minute

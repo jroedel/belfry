@@ -1,0 +1,60 @@
+{{define "content"}}
+<p><a href="/sites/{{.Data.Site.ID}}">{{.Data.Site.Name}}</a></p>
+<h1>Alerts</h1>
+<p class="muted">An alert opens when a rule below is met, and clears when what caused it ends. Acknowledging one says someone is on it. Shown: every open alert, and those of the last 30 days.</p>
+{{with .Data.Alerts}}
+<div class="wide">
+<table>
+  <thead><tr><th>What happened</th><th>State</th><th>Opened</th>{{if $.Data.Admin}}<th></th>{{end}}</tr></thead>
+  <tbody>
+  {{range .}}
+  <tr>
+    <td>{{if .Urgent}}<strong>Urgent:</strong> {{end}}{{.SentinelName}}: {{.Summary}}<br><span class="muted">{{.Rule}}</span></td>
+    <td><span class="status {{.State}}">{{.State}}</span>
+      {{if not .AcknowledgedAt.IsZero}}<br><span class="muted">by {{or .AcknowledgedByLabel "someone since removed"}}, {{.AcknowledgedAt.Format "2006-01-02 15:04"}} UTC</span>{{end}}
+      {{if not .ClearedAt.IsZero}}<br><span class="muted">cleared {{.ClearedAt.Format "2006-01-02 15:04"}} UTC</span>{{end}}</td>
+    <td>{{.OpenedAt.Format "2006-01-02 15:04"}} UTC</td>
+    {{if $.Data.Admin}}<td>{{if eq .State.String "open"}}
+      <form class="inline" method="post" action="/sites/{{$.Data.Site.ID}}/alerts/{{.ID}}/acknowledge"><button class="link">Acknowledge</button></form>
+    {{end}}</td>{{end}}
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<p class="muted">No alerts in the last 30 days.</p>
+{{end}}
+
+<h2>Rules</h2>
+<p>{{if .Data.Default}}This site uses belfry's rules.{{else}}This site has its own rules.{{end}}
+More rules arrive with declared state and stances (see the docs, "Alerts").</p>
+{{with .Data.Rules}}
+{{if $.Data.Admin}}
+<form class="stack wide" method="post" action="/sites/{{$.Data.Site.ID}}/alert-rules">
+  <label><input type="checkbox" name="offline" value="1"{{if .Offline}} checked{{end}}> A sentinel goes offline (urgent when no other sentinel at the site is reporting)</label>
+  <label><input type="checkbox" name="probe" value="1"{{if .Probe}} checked{{end}}> A probe keeps failing</label>
+  <label>Minutes the gateway fails before an alert <input type="number" name="gateway_minutes" min="1" max="1440" value="{{.GatewayMinutes}}"></label>
+  <label>Minutes DNS, DoT or HTTP fails before an alert <input type="number" name="other_minutes" min="1" max="1440" value="{{.OtherMinutes}}"></label>
+  <label><input type="checkbox" name="rollback" value="1"{{if .Rollback}} checked{{end}}> A sentinel rolls an update back (clears when acknowledged)</label>
+  <label><input type="checkbox" name="join" value="1"{{if .Join}} checked{{end}}> A sentinel keeps failing to join its network</label>
+  <label>Failed joins <input type="number" name="join_count" min="1" max="100" value="{{.JoinCount}}"></label>
+  <label>within minutes <input type="number" name="join_within_minutes" min="1" max="1440" value="{{.JoinWithinMinutes}}"></label>
+  <label>Quiet minutes that clear it <input type="number" name="join_clear_minutes" min="1" max="1440" value="{{.JoinClearMinutes}}"></label>
+  <div class="actions">
+    <button>Save</button>
+    {{if not $.Data.Default}}<button class="link" name="reset" value="1" formnovalidate>Use belfry's rules</button>{{end}}
+  </div>
+</form>
+{{else}}
+<table class="fields">
+  <tbody>
+  <tr><th>Sentinel offline</th><td>{{if .Offline}}on{{else}}off{{end}}</td></tr>
+  <tr><th>Probe failing</th><td>{{if .Probe}}on: the gateway after {{.GatewayMinutes}} minutes, the others after {{.OtherMinutes}}{{else}}off{{end}}</td></tr>
+  <tr><th>Update rolled back</th><td>{{if .Rollback}}on{{else}}off{{end}}</td></tr>
+  <tr><th>Join failure loop</th><td>{{if .Join}}on: {{.JoinCount}} within {{.JoinWithinMinutes}} minutes, clears after {{.JoinClearMinutes}} quiet{{else}}off{{end}}</td></tr>
+  </tbody>
+</table>
+{{end}}
+{{end}}
+{{end}}

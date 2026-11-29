@@ -123,7 +123,7 @@ func TestClaudeReadsASiteThroughMCP(t *testing.T) {
 			t.Errorf("%s is not marked read-only", tl.Name)
 		}
 	}
-	for _, want := range []string{"list_sites", "site_status", "list_sentinels", "get_sentinel", "link_history", "observations", "events", "log_lines", "scans", "audit"} {
+	for _, want := range []string{"list_sites", "site_status", "list_sentinels", "get_sentinel", "link_history", "observations", "events", "log_lines", "scans", "alerts", "audit"} {
 		if !strings.Contains(" "+strings.Join(names, " ")+" ", " "+want+" ") {
 			t.Errorf("no %s tool among %v", want, names)
 		}
@@ -197,6 +197,39 @@ func TestClaudeReadsASiteThroughMCP(t *testing.T) {
 	tool(t, session, "audit", map[string]any{"site": siteID}, &audit)
 	if len(audit.Entries) == 0 || audit.Entries[len(audit.Entries)-1].Verb != "site.create" {
 		t.Errorf("audit = %+v", audit)
+	}
+
+	// The DNS probe failing for ten minutes opens an alert, which the
+	// site's tools count and the alerts tool lists, its summary observed.
+	if opened, _, err := s.alerts.Evaluate(t.Context(), now.Add(10*time.Minute)); err != nil || opened != 1 {
+		t.Fatalf("evaluating opened %d, %v", opened, err)
+	}
+	var alerts struct {
+		Alerts []struct {
+			Rule, State, Episode string
+			Observed             struct{ Summary string }
+		}
+	}
+	tool(t, session, "alerts", map[string]any{"site": siteID}, &alerts)
+	if len(alerts.Alerts) != 1 || alerts.Alerts[0].State != "open" || alerts.Alerts[0].Episode != "probe:wlan0:dns:192.0.2.53" ||
+		alerts.Alerts[0].Observed.Summary != "DNS failing to 192.0.2.53 on wlan0" {
+		t.Errorf("alerts = %+v", alerts)
+	}
+	var counted struct {
+		Sites []struct {
+			OpenAlerts int `json:"open_alerts"`
+		}
+	}
+	tool(t, session, "list_sites", map[string]any{}, &counted)
+	if len(counted.Sites) != 1 || counted.Sites[0].OpenAlerts != 1 {
+		t.Errorf("list_sites' open alerts = %+v", counted)
+	}
+	var status struct {
+		OpenAlerts []struct{ Rule string } `json:"open_alerts"`
+	}
+	tool(t, session, "site_status", map[string]any{"site": siteID}, &status)
+	if len(status.OpenAlerts) != 1 || status.OpenAlerts[0].Rule != "probe_failing" {
+		t.Errorf("site_status' open alerts = %+v", status)
 	}
 
 	// Mistakes come back as tool errors that say what to do.

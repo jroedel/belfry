@@ -23,6 +23,7 @@ import (
 
 	"github.com/jroedel/belfry/app/sdk/mid"
 	"github.com/jroedel/belfry/app/sdk/page"
+	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
@@ -41,6 +42,7 @@ type Config struct {
 	Users     *userbus.Business
 	Sites     *sitebus.Business
 	Sentinels *sentinelbus.Business
+	Alerts    *alertbus.Business
 	Audit     *auditbus.Business
 	Mail      mail.Sender
 	Pages     *page.Renderer
@@ -71,6 +73,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 		"remove":     "templates/remove.html",
 		"probes":     "templates/probes.html",
 		"me":         "templates/me.html",
+		"alerts":     "templates/alerts.html",
 	} {
 		if err := cfg.Pages.Add(name, templates, file); err != nil {
 			return err
@@ -93,6 +96,9 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("POST /sites/{site}/members/{person}/remove", a.signedIn(a.removeMember))
 	mux.Handle("POST /sites/{site}/sentinels", a.signedIn(a.addSentinel))
 	mux.Handle("POST /sites/{site}/update-hold", a.signedIn(a.setHold))
+	mux.Handle("GET /sites/{site}/alerts", a.signedIn(a.alerts))
+	mux.Handle("POST /sites/{site}/alerts/{alert}/acknowledge", a.signedIn(a.acknowledgeAlert))
+	mux.Handle("POST /sites/{site}/alert-rules", a.signedIn(a.setAlertRules))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/update-check", a.signedIn(a.checkUpdate))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}", a.signedIn(a.sentinel))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.confirmRemove("retire")))
@@ -160,7 +166,7 @@ func (a app) answer(w http.ResponseWriter, r request, doing string, err error) b
 		status, msg = http.StatusConflict, "A site already has that name. Choose another."
 	case errors.Is(err, sitebus.ErrWrongPerson):
 		status, msg = http.StatusForbidden, "This invitation was sent to another address. Sign out, then sign in with the address it was sent to."
-	case errors.Is(err, sitebus.ErrInvalid), errors.Is(err, sentinelbus.ErrInvalid), errors.Is(err, userbus.ErrInvalid):
+	case errors.Is(err, sitebus.ErrInvalid), errors.Is(err, sentinelbus.ErrInvalid), errors.Is(err, userbus.ErrInvalid), errors.Is(err, alertbus.ErrInvalid):
 		status, msg = http.StatusUnprocessableEntity, invalidMessage(err)
 	case errors.Is(err, sentinelbus.ErrNameTaken):
 		status, msg = http.StatusConflict, "A sentinel at this site already has that name, or an unused code was made for it. Choose another name."
@@ -211,6 +217,7 @@ func see(w http.ResponseWriter, r request, to string) {
 
 type sitesView struct {
 	Sites    []sitebus.Site
+	Open     map[uuid.UUID]int
 	Owner    bool
 	Name, TZ string
 }
@@ -221,7 +228,12 @@ func (a app) sites(w http.ResponseWriter, r request) {
 		return
 	}
 
-	a.render(w, r, http.StatusOK, "sites", "Sites", sitesView{Sites: sites, Owner: r.access.Owner})
+	open, err := a.Alerts.OpenCounts(r.ctx(), r.access)
+	if !a.answer(w, r, "counting open alerts", err) {
+		return
+	}
+
+	a.render(w, r, http.StatusOK, "sites", "Sites", sitesView{Sites: sites, Open: open, Owner: r.access.Owner})
 }
 
 func (a app) createSite(w http.ResponseWriter, r request) {
@@ -247,6 +259,7 @@ type siteView struct {
 	Roles       []sitebus.Role
 	Me          uuid.UUID
 	Hold        string
+	Alerts      []alertbus.Alert
 }
 
 type sentinelRow struct {
@@ -292,6 +305,11 @@ func (a app) site(w http.ResponseWriter, r request) {
 
 	now := a.Now()
 
+	alerts, err := a.Alerts.Alerts(r.ctx(), now, r.access, id, 200)
+	if !a.answer(w, r, "listing alerts", err) {
+		return
+	}
+
 	sentinelRows := make([]sentinelRow, 0, len(sentinels))
 	for _, sn := range sentinels {
 		sentinelRows = append(sentinelRows, sentinelRow{Sentinel: sn, Status: sn.Status(now)})
@@ -313,6 +331,7 @@ func (a app) site(w http.ResponseWriter, r request) {
 		Roles:       []sitebus.Role{sitebus.RoleAdmin, sitebus.RoleViewer},
 		Me:          r.person.ID,
 		Hold:        hold,
+		Alerts:      openAlerts(alerts),
 	})
 }
 

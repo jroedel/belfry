@@ -1,0 +1,280 @@
+package alertbus
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"uuid"
+)
+
+// Evaluate opens and clears alerts by the rules, at now, and reports how
+// many it opened and cleared. See the package's comment for why it reads
+// state rather than following events.
+func (b *Business) Evaluate(ctx context.Context, now time.Time) (opened, cleared int, err error) {
+	stored, err := b.storer.SiteRules(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("reading the sites' alert rules: %w", err)
+	}
+	rulesOf := func(site uuid.UUID) Rules {
+		if r, ok := stored[site]; ok {
+			return r
+		}
+		return DefaultRules()
+	}
+
+	openList, err := b.storer.Open(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("reading the open alerts: %w", err)
+	}
+	open := map[string]Alert{}
+	for _, a := range openList {
+		open[key(a.Rule, a.SentinelID, a.Episode)] = a
+	}
+
+	e := evaluation{b: b, now: now, open: open, rulesOf: rulesOf}
+	for _, step := range []func(context.Context) error{e.offline, e.probes, e.rollbacks, e.joins} {
+		if err := step(ctx); err != nil {
+			e.errs = append(e.errs, err)
+		}
+	}
+	return e.opened, e.cleared, errors.Join(e.errs...)
+}
+
+// evaluation is one run of Evaluate.
+type evaluation struct {
+	b       *Business
+	now     time.Time
+	open    map[string]Alert
+	rulesOf func(uuid.UUID) Rules
+
+	opened, cleared int
+	errs            []error
+}
+
+func (e *evaluation) raise(ctx context.Context, a Alert) {
+	if _, ok := e.open[key(a.Rule, a.SentinelID, a.Episode)]; ok {
+		return
+	}
+	a.ID = uuid.NewV7()
+	a.OpenedAt = e.now
+	if a.LastEventAt.IsZero() {
+		a.LastEventAt = e.now
+	}
+	ok, err := e.b.storer.OpenAlert(ctx, a)
+	switch {
+	case err != nil:
+		e.errs = append(e.errs, fmt.Errorf("opening an alert: %w", err))
+	case ok:
+		e.opened++
+		e.open[key(a.Rule, a.SentinelID, a.Episode)] = a
+		e.b.log.Info("an alert opened", "rule", a.Rule.String(), "sentinel", a.SentinelID.String(), "summary", a.Summary)
+	}
+}
+
+func (e *evaluation) clear(ctx context.Context, r Rule, sentinel uuid.UUID, episode string) {
+	a, ok := e.open[key(r, sentinel, episode)]
+	if !ok {
+		return
+	}
+	if err := e.b.storer.Clear(ctx, a.ID, e.now); err != nil {
+		e.errs = append(e.errs, fmt.Errorf("clearing an alert: %w", err))
+		return
+	}
+	e.cleared++
+	delete(e.open, key(r, sentinel, episode))
+	e.b.log.Info("an alert cleared", "rule", r.String(), "sentinel", sentinel.String())
+}
+
+// offline: belfry said sentinel.offline; clears on sentinel.back. Urgent
+// when no other sentinel at the site is reporting, since then nothing is
+// watching it.
+func (e *evaluation) offline(ctx context.Context) error {
+	ss, err := e.b.storer.Sentinels(ctx)
+	if err != nil {
+		return fmt.Errorf("reading sentinels: %w", err)
+	}
+	reporting := map[uuid.UUID]int{}
+	inUse := map[uuid.UUID]bool{}
+	for _, s := range ss {
+		inUse[s.ID] = true
+		if s.Health == "reporting" {
+			reporting[s.SiteID]++
+		}
+	}
+
+	// A retired sentinel's alerts clear: nothing will end their episodes.
+	for _, a := range e.open {
+		if !inUse[a.SentinelID] {
+			e.clear(ctx, a.Rule, a.SentinelID, a.Episode)
+		}
+	}
+
+	for _, s := range ss {
+		if s.Health != "offline" {
+			e.clear(ctx, RuleSentinelOffline, s.ID, "sentinel")
+			continue
+		}
+		if !e.rulesOf(s.SiteID).Offline {
+			continue
+		}
+		e.raise(ctx, Alert{
+			SiteID: s.SiteID, SentinelID: s.ID, SentinelName: s.Name, Rule: RuleSentinelOffline, Episode: "sentinel",
+			Urgent:      reporting[s.SiteID] == 0,
+			Summary:     "offline: not heard from since " + s.LastSeenAt.UTC().Format("2006-01-02 15:04") + " UTC",
+			LastEventAt: s.LastSeenAt,
+		})
+	}
+	return nil
+}
+
+// probes: a probe.failing episode lasting long enough; clears on
+// probe.recovered.
+func (e *evaluation) probes(ctx context.Context) error {
+	latest, err := e.b.storer.LatestInEpisodes(ctx, "probe:", e.now.Add(-24*time.Hour))
+	if err != nil {
+		return fmt.Errorf("reading probe episodes: %w", err)
+	}
+	for _, ev := range latest {
+		if ev.Type != "probe.failing" {
+			e.clear(ctx, RuleProbeFailing, ev.SentinelID, ev.Episode)
+			continue
+		}
+		r := e.rulesOf(ev.SiteID)
+		probe := bodyField(ev.Body, "probe")
+		after := time.Duration(r.OtherMinutes) * time.Minute
+		if probe == "gw" {
+			after = time.Duration(r.GatewayMinutes) * time.Minute
+		}
+		if !r.Probe || e.now.Sub(ev.At) < after {
+			continue
+		}
+		e.raise(ctx, Alert{
+			SiteID: ev.SiteID, SentinelID: ev.SentinelID, SentinelName: ev.SentinelName, Rule: RuleProbeFailing,
+			Episode: ev.Episode, Summary: probeSummary(ev, probe), LastEventAt: ev.At,
+		})
+	}
+	return nil
+}
+
+func probeSummary(ev Event, probe string) string {
+	what := map[string]string{"gw": "the gateway", "dns": "DNS", "dot": "encrypted DNS", "http": "HTTP"}[probe]
+	if what == "" {
+		what = "a probe"
+	}
+	s := what + " failing"
+	if ev.Target != "" && ev.Target != "gateway" {
+		s += " to " + ev.Target
+	}
+	if ev.Iface != "" {
+		s += " on " + ev.Iface
+	}
+	return s
+}
+
+// rollbacks: each sentinel.update_rolled_back of the last day, once; it
+// clears when an admin acknowledges it.
+func (e *evaluation) rollbacks(ctx context.Context) error {
+	evs, err := e.b.storer.EventsOfType(ctx, []string{"sentinel.update_rolled_back"}, e.now.Add(-24*time.Hour))
+	if err != nil {
+		return fmt.Errorf("reading rollbacks: %w", err)
+	}
+	for _, ev := range evs {
+		if !e.rulesOf(ev.SiteID).Rollback {
+			continue
+		}
+		to := bodyField(ev.Body, "to")
+		episode := "update:" + to
+		if ever, err := e.b.storer.Ever(ctx, RuleUpdateRolledBack, ev.SentinelID, episode); err != nil || ever {
+			continue
+		}
+		e.raise(ctx, Alert{
+			SiteID: ev.SiteID, SentinelID: ev.SentinelID, SentinelName: ev.SentinelName, Rule: RuleUpdateRolledBack,
+			Episode: episode, LastEventAt: ev.At,
+			Summary: "rolled back the update to " + to + "; the site is held at " + bodyField(ev.Body, "from"),
+		})
+	}
+	return nil
+}
+
+// joins: JoinCount or more failed joins on one interface within
+// JoinWithinMinutes; clears after JoinClearMinutes without one. Read over
+// the longest window any site uses.
+func (e *evaluation) joins(ctx context.Context) error {
+	window := 24 * time.Hour
+	evs, err := e.b.storer.EventsOfType(ctx, []string{"join.failed", "join.disconnected"}, e.now.Add(-window))
+	if err != nil {
+		return fmt.Errorf("reading failed joins: %w", err)
+	}
+
+	type group struct {
+		first     Event
+		at        []time.Time
+		latest    time.Time
+		sentinel  uuid.UUID
+		siteID    uuid.UUID
+		iface     string
+		episodeID string
+	}
+	groups := map[string]*group{}
+	for _, ev := range evs {
+		k := ev.SentinelID.String() + "|" + ev.Iface
+		g := groups[k]
+		if g == nil {
+			g = &group{first: ev, sentinel: ev.SentinelID, siteID: ev.SiteID, iface: ev.Iface, episodeID: "joins:" + ev.Iface}
+			groups[k] = g
+		}
+		g.at = append(g.at, ev.At)
+		if ev.At.After(g.latest) {
+			g.latest = ev.At
+		}
+	}
+
+	for _, g := range groups {
+		r := e.rulesOf(g.siteID)
+		if e.now.Sub(g.latest) >= time.Duration(r.JoinClearMinutes)*time.Minute {
+			e.clear(ctx, RuleJoinLoop, g.sentinel, g.episodeID)
+			continue
+		}
+		recent := 0
+		for _, at := range g.at {
+			if e.now.Sub(at) <= time.Duration(r.JoinWithinMinutes)*time.Minute {
+				recent++
+			}
+		}
+		if !r.Join || recent < r.JoinCount {
+			continue
+		}
+		e.raise(ctx, Alert{
+			SiteID: g.siteID, SentinelID: g.sentinel, SentinelName: g.first.SentinelName, Rule: RuleJoinLoop,
+			Episode: g.episodeID, LastEventAt: g.latest,
+			Summary: "joins failing on " + g.iface,
+		})
+	}
+
+	// An open join alert with no failed join left in the window has
+	// cleared too.
+	for _, a := range e.open {
+		if a.Rule != RuleJoinLoop {
+			continue
+		}
+		if _, ok := groups[a.SentinelID.String()+"|"+strings.TrimPrefix(a.Episode, "joins:")]; !ok {
+			e.clear(ctx, RuleJoinLoop, a.SentinelID, a.Episode)
+		}
+	}
+	return nil
+}
+
+// bodyField is one string field of an event's body, or "".
+func bodyField(body []byte, name string) string {
+	var m map[string]any
+	if json.Unmarshal(body, &m) != nil {
+		return ""
+	}
+	if s, ok := m[name].(string); ok {
+		return s
+	}
+	return ""
+}

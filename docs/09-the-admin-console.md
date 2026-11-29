@@ -31,6 +31,15 @@ is in the sentinels table. On the Sentinel screen an admin can press
 *Check for updates now*, which reaches it the next time it asks for
 commands.
 
+**Alerts**, as built ([07](07-events-and-alerts.md), "What belfry does
+now"): the Sites list counts each site's open alerts and links to them. The
+site page lists its open alerts, each with an *Acknowledge* button for an
+admin. The Alerts screen at `/sites/<site>/alerts` lists every open alert
+and those of the last 30 days, with who acknowledged each and when it
+cleared. Below them are the site's rules: an admin turns each one off or on,
+sets its minutes, or goes back to belfry's rules, and a viewer sees them as
+a table. Subscriptions and quiet hours come with alert mail.
+
 Viewers see the same screens without the buttons.
 
 ## On a phone

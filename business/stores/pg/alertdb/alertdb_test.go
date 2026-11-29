@@ -1,0 +1,355 @@
+package alertdb_test
+
+import (
+	"crypto/ed25519"
+	"encoding/json/jsontext"
+	"errors"
+	"log/slog"
+	"testing"
+	"time"
+	"uuid"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jroedel/belfry/business/domain/alertbus"
+	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/sentinelbus"
+	"github.com/jroedel/belfry/business/domain/sitebus"
+	"github.com/jroedel/belfry/business/domain/userbus"
+	"github.com/jroedel/belfry/business/stores/pg/alertdb"
+	"github.com/jroedel/belfry/business/stores/pg/auditdb"
+	"github.com/jroedel/belfry/business/stores/pg/dbtest"
+	"github.com/jroedel/belfry/business/stores/pg/sentineldb"
+	"github.com/jroedel/belfry/business/stores/pg/sitedb"
+	"github.com/jroedel/belfry/business/stores/pg/userdb"
+	"github.com/jroedel/belfry/business/wire"
+	"github.com/jroedel/belfry/foundation/pgdb"
+)
+
+type fixture struct {
+	t         *testing.T
+	pool      *pgxpool.Pool
+	sentinels *sentinelbus.Business
+	alerts    *alertbus.Business
+	audit     *auditbus.Business
+	now       time.Time
+	owner     userbus.Person
+	access    sitebus.Access
+	site      sitebus.Site
+}
+
+func setup(t *testing.T) fixture {
+	t.Helper()
+	ctx := t.Context()
+
+	pool := dbtest.Pool(t)
+	log := slog.New(slog.DiscardHandler)
+	audit := auditbus.New(auditdb.New(pool))
+	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
+	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), "https://belfry.example.org")
+	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
+
+	f := fixture{t: t, pool: pool, sentinels: sentinels, audit: audit,
+		alerts: alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool)),
+		now:    time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)}
+
+	const secret = "s"
+	req, err := users.BootstrapRequest(ctx, f.now, secret, secret, "owner@example.org", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.owner, _, _, err = users.SignInWithCode(ctx, f.now, "owner@example.org", req.Code, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := users.ClaimBootstrap(ctx, f.now, secret, secret, f.owner); err != nil {
+		t.Fatal(err)
+	}
+	if f.access, err = sites.Access(ctx, f.owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if f.site, err = sites.CreateSite(ctx, f.now, f.owner, f.access, sitebus.NewSite{Name: "Site A"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sentinels.KeepPartitions(ctx, f.now); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// enrol enrols a sentinel called name at the site.
+func (f fixture) enrol(name string) sentinelbus.Sentinel {
+	f.t.Helper()
+	code, _, err := f.sentinels.NewEnrolmentCode(f.t.Context(), f.now, f.owner, f.access, f.site.ID, name, sentinelbus.ProfilePi5)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	pub, _, _ := ed25519.GenerateKey(nil)
+	s, _, err := f.sentinels.Enrol(f.t.Context(), f.now, wire.EnrolRequest{
+		Code: code, SignKey: pub, SealKey: make([]byte, 32), Version: "v0.1.0", OS: "linux", Arch: "arm64",
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return s
+}
+
+// report has s send a batch of items at at.
+func (f fixture) report(s sentinelbus.Sentinel, at time.Time, items ...wire.Item) {
+	f.t.Helper()
+	ctx := f.t.Context()
+	cur, err := f.sentinels.Sentinel(ctx, f.access, f.site.ID, s.ID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for i := range items {
+		items[i].Seq = cur.LastSeq + int64(i) + 1
+		items[i].Kind = "event"
+	}
+	b := wire.Batch{Protocol: wire.Protocol, Sentinel: cur.ID.String(), Version: "v0.1.1", Items: items}
+	if _, err := f.sentinels.Ingest(ctx, at, cur, b); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// evaluate runs the engine at after past f.now and checks what it did.
+func (f fixture) evaluate(after time.Duration, opened, cleared int) {
+	f.t.Helper()
+	o, c, err := f.alerts.Evaluate(f.t.Context(), f.now.Add(after))
+	if err != nil || o != opened || c != cleared {
+		f.t.Errorf("at +%v: opened %d, cleared %d, %v; want %d and %d", after, o, c, err, opened, cleared)
+	}
+}
+
+func (f fixture) list() []alertbus.Alert {
+	f.t.Helper()
+	out, err := f.alerts.Alerts(f.t.Context(), f.now.Add(time.Hour), f.access, f.site.ID, 0)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return out
+}
+
+func (f fixture) verbs() map[string]int {
+	f.t.Helper()
+	entries, err := f.audit.List(f.t.Context(), auditbus.Filter{SiteID: f.site.ID})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	out := map[string]int{}
+	for _, e := range entries {
+		out[e.Verb.String()]++
+	}
+	return out
+}
+
+func failing(at time.Time, iface, target, probe string) wire.Item {
+	return wire.Item{At: at, Iface: iface, Target: target, Type: "probe.failing", Body: jsontext.Value(`{"probe":"` + probe + `"}`)}
+}
+
+// A probe alert waits for its minutes (the gateway's 5, the others' 10),
+// opens once, and clears when the probe recovers.
+func TestAProbeAlertWaitsAndClears(t *testing.T) {
+	f := setup(t)
+	s := f.enrol("a-hall")
+
+	f.report(s, f.now,
+		failing(f.now, "eth0", "gateway", "gw"),
+		failing(f.now, "eth0", "192.0.2.53", "dns"))
+
+	f.evaluate(4*time.Minute, 0, 0)
+	f.evaluate(5*time.Minute, 1, 0)
+	f.evaluate(9*time.Minute, 0, 0)
+	f.evaluate(10*time.Minute, 1, 0)
+	f.evaluate(11*time.Minute, 0, 0)
+
+	got := f.list()
+	if len(got) != 2 || got[0].SentinelName != "a-hall" || got[0].State() != alertbus.StateOpen ||
+		got[0].Summary != "DNS failing to 192.0.2.53 on eth0" || got[1].Summary != "the gateway failing on eth0" {
+		t.Fatalf("alerts = %+v", got)
+	}
+
+	f.report(s, f.now.Add(12*time.Minute), wire.Item{At: f.now.Add(12 * time.Minute), Iface: "eth0", Target: "192.0.2.53", Type: "probe.recovered", Body: jsontext.Value(`{"probe":"dns"}`)})
+	f.evaluate(12*time.Minute, 0, 1)
+
+	counts, err := f.alerts.OpenCounts(t.Context(), f.access)
+	if err != nil || counts[f.site.ID] != 1 {
+		t.Errorf("open counts = %v, %v; want 1", counts, err)
+	}
+
+	// The same probe failing again is a new episode's alert.
+	f.report(s, f.now.Add(13*time.Minute), failing(f.now.Add(13*time.Minute), "eth0", "192.0.2.53", "dns"))
+	f.evaluate(23*time.Minute, 1, 0)
+	if n := len(f.list()); n != 3 {
+		t.Errorf("%d alerts; want 3", n)
+	}
+}
+
+// An offline sentinel's alert is urgent when nothing else at the site is
+// reporting, stays open when acknowledged, and clears when it is back.
+func TestAnOfflineAlertIsUrgentAndClearsWhenBack(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	s := f.enrol("a-hall")
+	f.report(s, f.now)
+
+	for _, after := range []time.Duration{3 * time.Minute, 6 * time.Minute} {
+		if _, err := f.sentinels.Sweep(ctx, f.now.Add(after)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.evaluate(6*time.Minute, 1, 0)
+
+	got := f.list()
+	if len(got) != 1 || !got[0].Urgent || got[0].Rule != alertbus.RuleSentinelOffline {
+		t.Fatalf("alerts = %+v", got)
+	}
+	id := got[0].ID
+
+	// A viewer may see it but not acknowledge it; someone with no role at
+	// the site doesn't find it.
+	viewer := sitebus.Access{Roles: map[uuid.UUID]sitebus.Role{f.site.ID: sitebus.RoleViewer}}
+	if err := f.alerts.Acknowledge(ctx, f.now, f.owner, viewer, f.site.ID, id); !errors.Is(err, sitebus.ErrForbidden) {
+		t.Errorf("a viewer acknowledging = %v", err)
+	}
+	if err := f.alerts.Acknowledge(ctx, f.now, f.owner, sitebus.Access{}, f.site.ID, id); !errors.Is(err, sitebus.ErrNotFound) {
+		t.Errorf("a stranger acknowledging = %v", err)
+	}
+	if _, err := f.alerts.Alerts(ctx, f.now, sitebus.Access{}, f.site.ID, 0); !errors.Is(err, sitebus.ErrNotFound) {
+		t.Errorf("a stranger listing = %v", err)
+	}
+
+	at := f.now.Add(7 * time.Minute)
+	for range 2 {
+		if err := f.alerts.Acknowledge(ctx, at, f.owner, f.access, f.site.ID, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := f.list(); got[0].State() != alertbus.StateAcknowledged || got[0].AcknowledgedByLabel == "" || !got[0].AcknowledgedAt.Equal(at) {
+		t.Errorf("after acknowledging: %+v", got[0])
+	}
+	if n := f.verbs()["alert.acknowledge"]; n != 1 {
+		t.Errorf("%d alert.acknowledge entries; want 1", n)
+	}
+
+	f.report(s, f.now.Add(8*time.Minute))
+	f.evaluate(8*time.Minute, 0, 1)
+	if got := f.list(); got[0].State() != alertbus.StateCleared {
+		t.Errorf("after it was back: %+v", got[0])
+	}
+}
+
+// With another sentinel reporting, an offline alert isn't urgent; and a
+// retired sentinel's alert clears.
+func TestAnOfflineAlertWithCompanyAndRetirement(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	quiet, other := f.enrol("a-hall"), f.enrol("a-office")
+	f.report(quiet, f.now)
+	f.report(other, f.now)
+
+	for _, after := range []time.Duration{3 * time.Minute, 6 * time.Minute} {
+		f.report(other, f.now.Add(after))
+		if _, err := f.sentinels.Sweep(ctx, f.now.Add(after)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.evaluate(6*time.Minute, 1, 0)
+	if got := f.list(); len(got) != 1 || got[0].Urgent || got[0].SentinelID != quiet.ID {
+		t.Fatalf("alerts = %+v", got)
+	}
+
+	if _, err := f.pool.Exec(ctx, "UPDATE sentinel SET retired_at = $2 WHERE id = $1", quiet.ID, f.now.Add(7*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	f.evaluate(7*time.Minute, 0, 1)
+}
+
+// A rollback opens one alert, which acknowledging clears; the same event
+// read again the next minute doesn't open another.
+func TestARollbackAlertClearsWhenAcknowledged(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	s := f.enrol("a-hall")
+	f.report(s, f.now, wire.Item{At: f.now, Type: "sentinel.update_rolled_back", Body: jsontext.Value(`{"from":"v0.1.0","to":"v0.1.1"}`)})
+
+	f.evaluate(time.Minute, 1, 0)
+	got := f.list()
+	if len(got) != 1 || got[0].Summary != "rolled back the update to v0.1.1; the site is held at v0.1.0" {
+		t.Fatalf("alerts = %+v", got)
+	}
+
+	if err := f.alerts.Acknowledge(ctx, f.now.Add(2*time.Minute), f.owner, f.access, f.site.ID, got[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.list(); got[0].State() != alertbus.StateCleared {
+		t.Errorf("after acknowledging: %+v", got[0])
+	}
+	f.evaluate(3*time.Minute, 0, 0)
+}
+
+// Three failed joins within ten minutes open an alert; thirty quiet
+// minutes clear it.
+func TestAJoinFailureLoop(t *testing.T) {
+	f := setup(t)
+	s := f.enrol("a-hall")
+	var items []wire.Item
+	for _, m := range []int{0, 2, 4} {
+		items = append(items, wire.Item{At: f.now.Add(time.Duration(m) * time.Minute), Iface: "wlan0", Type: "join.failed", Body: jsontext.Value(`{"phase":"auth"}`)})
+	}
+	f.report(s, f.now.Add(4*time.Minute), items[:2]...)
+	f.evaluate(3*time.Minute, 0, 0)
+
+	f.report(s, f.now.Add(4*time.Minute), items[2:]...)
+	f.evaluate(5*time.Minute, 1, 0)
+	if got := f.list(); len(got) != 1 || got[0].Summary != "joins failing on wlan0" || got[0].Episode != "joins:wlan0" {
+		t.Fatalf("alerts = %+v", got)
+	}
+
+	f.evaluate(33*time.Minute, 0, 0)
+	f.evaluate(34*time.Minute, 0, 1)
+}
+
+// A rule turned off opens nothing; the rules are checked, audited, kept
+// to admins, and can go back to belfry's.
+func TestRules(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+
+	r, def, err := f.alerts.SiteRules(ctx, f.access, f.site.ID)
+	if err != nil || !def || r != alertbus.DefaultRules() {
+		t.Fatalf("rules = %+v, %v, %v", r, def, err)
+	}
+
+	off := alertbus.DefaultRules()
+	off.Probe, off.Offline = false, false
+	viewer := sitebus.Access{Roles: map[uuid.UUID]sitebus.Role{f.site.ID: sitebus.RoleViewer}}
+	if err := f.alerts.SetRules(ctx, f.now, f.owner, viewer, f.site.ID, &off); !errors.Is(err, sitebus.ErrForbidden) {
+		t.Errorf("a viewer setting rules = %v", err)
+	}
+	bad := off
+	bad.GatewayMinutes = 0
+	if err := f.alerts.SetRules(ctx, f.now, f.owner, f.access, f.site.ID, &bad); !errors.Is(err, alertbus.ErrInvalid) {
+		t.Errorf("zero minutes = %v", err)
+	}
+	if err := f.alerts.SetRules(ctx, f.now, f.owner, f.access, f.site.ID, &off); err != nil {
+		t.Fatal(err)
+	}
+	if r, def, _ := f.alerts.SiteRules(ctx, f.access, f.site.ID); def || r != off {
+		t.Errorf("rules after setting = %+v, %v", r, def)
+	}
+
+	s := f.enrol("a-hall")
+	f.report(s, f.now, failing(f.now, "eth0", "gateway", "gw"))
+	f.evaluate(20*time.Minute, 0, 0)
+
+	if err := f.alerts.SetRules(ctx, f.now, f.owner, f.access, f.site.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, def, _ := f.alerts.SiteRules(ctx, f.access, f.site.ID); !def {
+		t.Error("the rules didn't go back to belfry's")
+	}
+	f.evaluate(21*time.Minute, 1, 0)
+
+	if n := f.verbs()["alert_rule.update"]; n != 2 {
+		t.Errorf("%d alert_rule.update entries; want 2", n)
+	}
+}

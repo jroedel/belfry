@@ -27,11 +27,13 @@ import (
 	"github.com/jroedel/belfry/app/sdk/health"
 	"github.com/jroedel/belfry/app/sdk/mid"
 	"github.com/jroedel/belfry/app/sdk/page"
+	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
 	"github.com/jroedel/belfry/business/stores/pg"
+	"github.com/jroedel/belfry/business/stores/pg/alertdb"
 	"github.com/jroedel/belfry/business/stores/pg/auditdb"
 	"github.com/jroedel/belfry/business/stores/pg/sentineldb"
 	"github.com/jroedel/belfry/business/stores/pg/sitedb"
@@ -113,6 +115,7 @@ func run() error {
 	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), cfg.Server.BaseURL)
 	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
 	connect(log, sites, sentinels)
+	alerts := alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool))
 
 	// The partitions sentinels' reports go in are made before serving, so
 	// the first batch never waits on DDL, and then every hour, so a new
@@ -121,7 +124,7 @@ func run() error {
 		return err
 	}
 	go keepPartitions(ctx, log, sentinels)
-	go sweep(ctx, log, sentinels)
+	go sweep(ctx, log, sentinels, alerts)
 
 	handler, err := routes(deps{
 		log:       log,
@@ -129,6 +132,7 @@ func run() error {
 		users:     users,
 		sites:     sites,
 		sentinels: sentinels,
+		alerts:    alerts,
 		audit:     audit,
 		mail:      sender,
 		baseURL:   cfg.Server.BaseURL,
@@ -161,8 +165,10 @@ func keepPartitions(ctx context.Context, log *slog.Logger, sentinels *sentinelbu
 }
 
 // sweep raises sentinel.silent and sentinel.offline every minute until ctx
-// ends (docs/07). A failure is logged and tried again next minute.
-func sweep(ctx context.Context, log *slog.Logger, sentinels *sentinelbus.Business) {
+// ends, then opens and clears alerts on what that left (docs/07). The alerts
+// come second so an offline sentinel's alert opens in the same minute its
+// event is raised. A failure is logged and tried again next minute.
+func sweep(ctx context.Context, log *slog.Logger, sentinels *sentinelbus.Business, alerts *alertbus.Business) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 
@@ -173,6 +179,9 @@ func sweep(ctx context.Context, log *slog.Logger, sentinels *sentinelbus.Busines
 		case now := <-tick.C:
 			if _, err := sentinels.Sweep(ctx, now); err != nil && ctx.Err() == nil {
 				log.Error("saying which sentinels went quiet", "err", err)
+			}
+			if _, _, err := alerts.Evaluate(ctx, now); err != nil && ctx.Err() == nil {
+				log.Error("opening and clearing alerts", "err", err)
 			}
 		}
 	}
@@ -280,6 +289,7 @@ func routes(d deps) (http.Handler, error) {
 		Users:     d.users,
 		Sites:     d.sites,
 		Sentinels: d.sentinels,
+		Alerts:    d.alerts,
 		Audit:     d.audit,
 		Mail:      d.mail,
 		Pages:     pages,
@@ -313,6 +323,7 @@ func routes(d deps) (http.Handler, error) {
 		Log:       d.log,
 		Sites:     d.sites,
 		Sentinels: d.sentinels,
+		Alerts:    d.alerts,
 		Audit:     d.audit,
 		BaseURL:   d.baseURL,
 	})
@@ -362,6 +373,7 @@ type deps struct {
 	users     *userbus.Business
 	sites     *sitebus.Business
 	sentinels *sentinelbus.Business
+	alerts    *alertbus.Business
 	audit     *auditbus.Business
 	mail      mail.Sender
 	baseURL   string
