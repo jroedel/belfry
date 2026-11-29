@@ -22,3 +22,27 @@ func TestBandAndChannel(t *testing.T) {
 		}
 	}
 }
+
+func TestClassify(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rsn  bool
+		akms []uint32
+		caps uint16
+		want wifi.Security
+	}{
+		{"open", false, nil, 0, wifi.Security{Kind: "open", PMF: "off"}},
+		{"wpa2", true, []uint32{0x000FAC02}, 0, wifi.Security{Kind: "wpa2-psk", PMF: "off"}},
+		{"wpa2 with ft", true, []uint32{0x000FAC02, 0x000FAC04}, 0x0080, wifi.Security{Kind: "wpa2-psk", FT: true, PMF: "capable"}},
+		{"wpa3", true, []uint32{0x000FAC08}, 0x00C0, wifi.Security{Kind: "wpa3-sae", PMF: "required"}},
+		{"transition", true, []uint32{0x000FAC02, 0x000FAC08}, 0x0080, wifi.Security{Kind: "wpa3-transition", PMF: "capable"}},
+		{"enterprise", true, []uint32{0x000FAC01, 0x000FAC03}, 0, wifi.Security{Kind: "wpa2-enterprise", FT: true, PMF: "off"}},
+		{"192-bit", true, []uint32{0x000FAC0C}, 0x00C0, wifi.Security{Kind: "wpa3-enterprise-192", PMF: "required"}},
+		{"owe", true, []uint32{0x000FAC12}, 0x00C0, wifi.Security{Kind: "owe", PMF: "required"}},
+		{"unknown", true, []uint32{0x00506F01}, 0, wifi.Security{Kind: "other", PMF: "off"}},
+	} {
+		if got := wifi.Classify(tc.rsn, tc.akms, tc.caps); got != tc.want {
+			t.Errorf("%s = %+v; want %+v", tc.name, got, tc.want)
+		}
+	}
+}

@@ -9,7 +9,10 @@
 // This is a foundation leaf: it knows radios, not sentinels.
 package wifi
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
 // ErrUnsupported means this system has no Wi-Fi reader here.
 var ErrUnsupported = errors.New("reading Wi-Fi is built for Linux only so far")
@@ -44,6 +47,12 @@ type Reader interface {
 	Interfaces() ([]string, error)
 	// Station reads what iface is attached to.
 	Station(iface string) (Station, error)
+	// AccessPoints lists what the radio's last scans heard, as the
+	// kernel keeps it; whoever scanned, this process or another.
+	AccessPoints(iface string) ([]AP, error)
+	// Scan asks the radio to scan now. It sends probe requests, as any
+	// client does; ctx bounds the wait for results.
+	Scan(ctx context.Context, iface string) error
 	Close() error
 }
 
