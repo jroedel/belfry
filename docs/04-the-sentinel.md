@@ -44,6 +44,32 @@ an attack.
 | Port listen | BPDUs, LLDP, DHCP offers, router advertisements, multicast counts | always (raw socket, receive only) | events, `port.*` metrics (R8) |
 | Logs | Kernel ring, the Wi-Fi driver, `wpa_supplicant`, the DHCP client, via the journal | as they happen | log lines that match a filter (R9) |
 
+**What the link reader sends** (link state, R4–R6). Every ten seconds it
+reads each interface: up and carrier, MAC address, addresses, the default
+gateway when the route goes through it, a wired link's speed and duplex,
+its VLAN, and for Wi-Fi the network, BSSID, band, channel and frequency,
+from nl80211. Polling stands in for netlink's change events for now, so a
+change shows within ten seconds rather than at once.
+- **Which interfaces**: every one but the loopback and the virtual ones
+  (`tailscale*`, `docker*`, `veth*`, `br-*`, `virbr*`), unless
+  `sentinel run --iface eth0,wlan0` names them.
+- **A link item** is sent whenever an interface's state changes, and once
+  at start ([05](05-sentinel-protocol.md), "What is sent", for its
+  fields).
+- **Events**: `link.up` and `link.down` (carrier came or went, or the
+  interface went away), `link.speed_changed` (`from_mbps`, `to_mbps`),
+  `join.roamed` (another BSSID of the same network: `ssid`, `from`, `to`)
+  and `join.band_changed` (`from`, `to`).
+- **`link.weak`**: below −75 dBm for a minute, said once until the
+  signal recovers. The threshold is a placeholder until declared state sets
+  it per site (open questions).
+- **Metrics**, a minute's summary each: `wifi.rssi_dbm`, `wifi.tx_mbps`,
+  `wifi.rx_mbps`, `wifi.retries` (transmit retries in each ten seconds),
+  and `wired.speed_mbps`.
+- **Not yet read**: the DHCP server a link got its address from (R6).
+  Where nl80211 or `/sys/class/net` can't be read, the sentinel logs once
+  that the ability is missing and reports what it can.
+
 **What the probes send.** Each target is its own series, named by the
 item's `target` ([05](05-sentinel-protocol.md)): `gateway` for the link's
 own, and otherwise the server as the site's settings name it. A probe that
@@ -267,6 +293,9 @@ On Linux (Windows: [13](13-windows-sentinels.md)):
   passive.
 
 ## Open questions
+
+- What signal makes a Wi-Fi link weak? −75 dBm for a minute is a
+  placeholder until a site's declared state can say.
 
 - Is the built-in Pi radio good enough for the link role, or should every
   pi5 carry two USB adapters?

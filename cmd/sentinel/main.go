@@ -33,6 +33,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -41,9 +42,12 @@ import (
 	"github.com/jroedel/belfry/app/sentinel/hub"
 	"github.com/jroedel/belfry/app/sentinel/service"
 	"github.com/jroedel/belfry/business/stores/lite/outbox"
+	"github.com/jroedel/belfry/foundation/ifaces"
 	"github.com/jroedel/belfry/foundation/logger"
+	"github.com/jroedel/belfry/foundation/netinfo"
 	"github.com/jroedel/belfry/foundation/selfupdate"
 	"github.com/jroedel/belfry/foundation/sshsig"
+	"github.com/jroedel/belfry/foundation/wifi"
 )
 
 // Stamped in by the release build (Makefile, SENTINEL_LDFLAGS).
@@ -390,6 +394,7 @@ func runSentinel(args []string, stderr io.Writer) error {
 	fixturePath := fs.String("fixture", "", "replay this fixture file instead of reading interfaces (docs/11, \"Testing without a site\")")
 	every := fs.Duration("every", 0, "how often to send a batch; the site's setting when not given")
 	level := fs.String("log", "info", "log level: debug, info, warn or error")
+	only := fs.String("iface", "", "watch only these interfaces, comma-separated; every one but the loopback and the virtual ones when not given")
 	if err := fs.Parse(args); err != nil {
 		return usageError{err.Error()}
 	}
@@ -403,22 +408,32 @@ func runSentinel(args []string, stderr io.Writer) error {
 	// With a fixture, the fixture is all there is: nothing touches the
 	// network it runs on, which is what development and tests need
 	// (docs/11). Without one, the passive probes run against the site's
-	// targets; reading the link itself and scanning arrive later, and
-	// until then the log says so rather than anything standing in for
-	// them.
+	// targets and the link reader reads the interfaces (docs/04).
 	var (
-		src    sentinel.Source
-		prober *sentinel.Prober
+		sources []sentinel.Source
+		prober  *sentinel.Prober
 	)
 	if *fixturePath != "" {
 		f, err := fixture.Load(*fixturePath)
 		if err != nil {
 			return err
 		}
-		src = f
+		sources = append(sources, f)
 	} else {
 		prober = &sentinel.Prober{Log: log}
-		src = prober
+		radio, err := wifi.Open()
+		if err != nil {
+			log.Warn("Wi-Fi can't be read here", "err", err)
+		} else {
+			defer radio.Close()
+		}
+		link := &sentinel.LinkWatch{
+			Log: log, Ifaces: ifaces.System().List, WiFi: radio, Route: netinfo.DefaultRoute,
+		}
+		if *only != "" {
+			link.Only = strings.Split(*only, ",")
+		}
+		sources = append(sources, prober, link)
 	}
 
 	id, err := sentinel.LoadIdentity(*state)
@@ -439,16 +454,20 @@ func runSentinel(args []string, stderr io.Writer) error {
 	}
 	defer box.Close()
 
-	log.Info("starting", "version", version, "sentinel", id.Name, "hub", id.Hub, "source", src.Name())
+	names := make([]string, 0, len(sources))
+	for _, s := range sources {
+		names = append(names, s.Name())
+	}
+	log.Info("starting", "version", version, "sentinel", id.Name, "hub", id.Hub, "sources", strings.Join(names, ","))
 	if prober != nil {
-		log.Warn("this build reads no link state or scans yet; only the passive probes run")
+		log.Info("this build reads no scans or journal yet")
 	}
 
 	r := &sentinel.Runner{
 		Log:     log,
 		Client:  sentinel.NewClient(base, id),
 		Outbox:  box,
-		Sources: []sentinel.Source{src},
+		Sources: sources,
 		Version: version,
 		ID:      id,
 		Dir:     *state,

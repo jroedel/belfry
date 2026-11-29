@@ -7,7 +7,7 @@
 // without seq or at, plus after_ms, how long to wait after the line before
 // it:
 //
-//	{"after_ms": 1000, "item": {"kind": "event", "iface": "wlan0", "type": "join.ok"}}
+//	{"after_ms": 1000, "item": {"kind": "event", "iface": "wlan0", "type": "link.up"}}
 //
 // The sentinel stamps each item with the time it is replayed. The file is
 // replayed from the top when it ends, unless Once is set.
