@@ -1,3 +1,8 @@
+// Linux only: what these install is systemd's, and the modes they check
+// are Unix ones.
+
+//go:build linux
+
 package service_test
 
 import (
