@@ -16,6 +16,19 @@
 {{end}}
 <p class="muted">Everything below is what the sentinel reported, shown as it sent it.</p>
 
+<h2>What it can do</h2>
+{{with $d.Sentinel.Capabilities}}
+<table>
+  <thead><tr><th>Interface</th><th>Can</th></tr></thead>
+  <tbody>
+  {{range .}}<tr><td>{{.Iface}}</td><td>{{if .Wireless}}Wi-Fi{{with .Bands}} on {{range $i, $b := .}}{{if $i}}, {{end}}{{$b}}{{end}} GHz{{end}}{{if .Monitor}}; monitor mode{{end}}{{else}}wired{{if .VLAN}}; VLANs (a trunk port){{end}}{{end}}</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<p class="muted">Nothing reported. Sentinels from before this was reported, and those replaying a fixture, don't say.</p>
+{{end}}
+
 <h2>Links</h2>
 {{range $d.Links}}
 <h3>{{.Iface}} <span class="muted">since {{.At.Format "15:04:05"}} UTC</span></h3>

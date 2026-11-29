@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,9 +29,9 @@ const (
 	// a disconnect's log lines.
 	hurry = 2 * time.Second
 
-	// commandsEvery is how often a sentinel on the fallback path asks for
-	// commands, rather than holding a long poll open (docs/05, "Reaching
-	// belfry"). Without a tailnet, that is every sentinel.
+	// commandsEvery is how often a sentinel asks for commands while its
+	// long poll fails: the fallback path's minute (docs/05, "Reaching
+	// belfry").
 	commandsEvery = time.Minute
 )
 
@@ -59,8 +60,10 @@ type Runner struct {
 	// site's settings unless set.
 	Every time.Duration
 
-	// CommandsEvery is how often belfry is asked for commands; a minute
-	// unless set.
+	// CommandsWait is how long belfry may hold a request for commands
+	// open, in seconds: wire.MaxWait unless set. CommandsEvery is how
+	// often it is asked while that fails, a minute unless set (commands.go).
+	CommandsWait  int
 	CommandsEvery time.Duration
 
 	mu sync.Mutex // guards ID.Settings once Run has started
@@ -74,6 +77,11 @@ type Runner struct {
 
 	updateNow chan struct{}
 	healthy   atomic.Bool
+
+	// caps is what the interfaces can do, and capsSent whether belfry has
+	// had it (SetCapabilities); both under mu.
+	caps     []wire.Capability
+	capsSent bool
 
 	// uninstalling is set once belfry has asked for an uninstall, so a
 	// retirement answered before the acknowledgement got through still
@@ -138,6 +146,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	if r.CommandsEvery <= 0 {
 		r.CommandsEvery = commandsEvery
+	}
+	if r.CommandsWait <= 0 {
+		r.CommandsWait = wire.MaxWait
 	}
 
 	if err := r.Client.SyncClock(ctx); err != nil {
@@ -228,11 +239,13 @@ func (r *Runner) send(ctx context.Context) {
 			return
 		}
 
+		caps := r.unsentCapabilities()
 		ans, err := r.Client.Batch(ctx, wire.Batch{
 			Protocol:      wire.Protocol,
 			Sentinel:      r.ID.Sentinel,
 			Version:       r.Version,
 			ClockOffsetMS: r.Client.OffsetMS(),
+			Capabilities:  caps,
 			Items:         items,
 		})
 		if err != nil {
@@ -247,10 +260,42 @@ func (r *Runner) send(ctx context.Context) {
 			return
 		}
 		r.markHealthy()
+		r.capabilitiesSent(caps)
 
 		if len(items) < batchItems {
 			return
 		}
+	}
+}
+
+// SetCapabilities is what the interfaces can do now; the next batch takes
+// it to belfry.
+func (r *Runner) SetCapabilities(caps []wire.Capability) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.caps, r.capsSent = caps, false
+}
+
+// unsentCapabilities is what belfry hasn't had yet, nil when it has.
+func (r *Runner) unsentCapabilities() []wire.Capability {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.capsSent || r.caps == nil {
+		return nil
+	}
+	return r.caps
+}
+
+// capabilitiesSent records that belfry has caps, unless they changed
+// while the batch was on its way.
+func (r *Runner) capabilitiesSent(caps []wire.Capability) {
+	if caps == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if slices.EqualFunc(r.caps, caps, sameCapability) {
+		r.capsSent = true
 	}
 }
 

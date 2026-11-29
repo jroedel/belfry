@@ -193,7 +193,29 @@ type Batch struct {
 	// "Reaching belfry"). Zero when its clock is good.
 	ClockOffsetMS int64 `json:"clock_offset_ms,omitzero"`
 
+	// Capabilities is what each of the sentinel's interfaces can do, sent
+	// when it starts and again whenever it changes (a USB radio plugged
+	// in), and absent otherwise. belfry keeps the last it was sent, and
+	// offers only the stances a sentinel can run (docs/04, "Hardware").
+	Capabilities []Capability `json:"capabilities,omitzero"`
+
 	Items []Item `json:"items"`
+}
+
+// Capability is what one interface can do.
+type Capability struct {
+	Iface    string `json:"iface"`
+	Wireless bool   `json:"wireless,omitzero"`
+
+	// Bands are a radio's bands: "2.4", "5", "6".
+	Bands []string `json:"bands,omitzero"`
+
+	// Monitor is whether the radio can listen in monitor mode.
+	Monitor bool `json:"monitor,omitzero"`
+
+	// VLAN is whether a wired interface can carry 802.1Q subinterfaces,
+	// which segmentation and a connect to a VLAN need.
+	VLAN bool `json:"vlan,omitzero"`
 }
 
 // Item is one thing a sentinel reports. Kind says which fields are set.

@@ -4,6 +4,7 @@ package sentineldb
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -111,7 +112,7 @@ func (s *Store) InsertKey(ctx context.Context, k sentinelbus.Key) error {
 }
 
 const sentinelColumns = `id, site_id, name, profile, enrolled_at, retired_at, version, os, arch, hostname,
-	last_seq, last_seen_at, clock_offset_ms, settings_version, uninstall_requested_at, update_check_requested_at, health`
+	last_seq, last_seen_at, clock_offset_ms, settings_version, uninstall_requested_at, update_check_requested_at, health, capabilities`
 
 func scanSentinel(row pgx.Row) (sentinelbus.Sentinel, error) {
 	var (
@@ -120,11 +121,17 @@ func scanSentinel(row pgx.Row) (sentinelbus.Sentinel, error) {
 		retired, seenAt *time.Time
 		uninstall       *time.Time
 		updateCheck     *time.Time
+		caps            []byte
 	)
 	err := row.Scan(&sn.ID, &sn.SiteID, &sn.Name, &profile, &sn.EnrolledAt, &retired, &sn.Version, &sn.OS,
-		&sn.Arch, &sn.Hostname, &sn.LastSeq, &seenAt, &sn.ClockOffsetMS, &sn.SettingsVersion, &uninstall, &updateCheck, &sn.Health)
+		&sn.Arch, &sn.Hostname, &sn.LastSeq, &seenAt, &sn.ClockOffsetMS, &sn.SettingsVersion, &uninstall, &updateCheck, &sn.Health, &caps)
 	if err != nil {
 		return sn, notFound(err)
+	}
+	if caps != nil {
+		if err := json.Unmarshal(caps, &sn.Capabilities); err != nil {
+			return sn, fmt.Errorf("reading a sentinel's capabilities: %w", err)
+		}
 	}
 
 	sn.Profile, err = sentinelbus.ParseProfile(profile)
@@ -255,10 +262,18 @@ func (s *Store) SetUpdateCheck(ctx context.Context, id uuid.UUID, at time.Time) 
 }
 
 func (s *Store) Seen(ctx context.Context, sn sentinelbus.Sentinel) error {
+	var caps any
+	if sn.Capabilities != nil {
+		b, err := json.Marshal(sn.Capabilities)
+		if err != nil {
+			return err
+		}
+		caps = string(b)
+	}
 	_, err := s.db.Exec(ctx, `
-		UPDATE sentinel SET last_seq = $2, last_seen_at = $3, version = $4, clock_offset_ms = $5
+		UPDATE sentinel SET last_seq = $2, last_seen_at = $3, version = $4, clock_offset_ms = $5, capabilities = $6
 		WHERE id = $1`,
-		sn.ID, sn.LastSeq, sn.LastSeenAt, sn.Version, sn.ClockOffsetMS)
+		sn.ID, sn.LastSeq, sn.LastSeenAt, sn.Version, sn.ClockOffsetMS, caps)
 	return err
 }
 

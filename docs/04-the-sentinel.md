@@ -302,7 +302,8 @@ cupboard, one on Wi-Fi in the far room, one for walkabouts.
 | **windows-shared** | A Windows PC someone uses | Passive only, plus connect on a second, USB Wi-Fi adapter ([13](13-windows-sentinels.md)) |
 
 The sentinel discovers what each interface can do (bands, monitor mode,
-VLANs) and reports it. belfry offers only the stances a sentinel can run.
+VLANs) and reports it ([05](05-sentinel-protocol.md), "What is sent").
+belfry offers only the stances a sentinel can run.
 
 ## Running on the box
 

@@ -485,6 +485,8 @@ func runSentinel(args []string, stderr io.Writer) error {
 	}
 	if link != nil {
 		link.Settings = r.Settings
+		link.Capabilities = r.SetCapabilities
+		link.VLANs = runtime.GOOS == "linux"
 	}
 	if u, why := selfUpdates(); u != nil {
 		r.Updates = u

@@ -53,6 +53,16 @@ type LinkWatch struct {
 	WeakDBm  int
 	WeakFor  time.Duration
 
+	// Capabilities hears what the watched interfaces can do, at the first
+	// reading and whenever that changes; nil hears nothing. VLANs says
+	// whether this system can make 802.1Q subinterfaces on a wired one
+	// (Linux can; docs/13 says Windows can't).
+	Capabilities func([]wire.Capability)
+	VLANs        bool
+
+	radios   map[string]wifi.Radio
+	lastCaps []wire.Capability
+
 	mu      sync.Mutex
 	missing map[string]bool
 }
@@ -105,6 +115,9 @@ func (w *LinkWatch) defaults() {
 	}
 	if w.missing == nil {
 		w.missing = map[string]bool{}
+	}
+	if w.radios == nil {
+		w.radios = map[string]wifi.Radio{}
 	}
 }
 
@@ -162,11 +175,13 @@ func (w *LinkWatch) sample(emit func(wire.Item), seen map[string]*watched, now t
 	}
 
 	present := map[string]bool{}
+	var caps []wire.Capability
 	for _, info := range list {
 		if !w.wanted(info.Name) {
 			continue
 		}
 		present[info.Name] = true
+		caps = append(caps, w.capability(info))
 
 		st := linkState{
 			Up: info.Up, Carrier: info.Carrier, MAC: info.MAC, Addresses: info.Addrs,
@@ -196,6 +211,8 @@ func (w *LinkWatch) sample(emit func(wire.Item), seen map[string]*watched, now t
 		w.changed(emit, info.Name, iw, st)
 		w.measure(emit, info.Name, iw, st, sta, now)
 	}
+
+	w.tellCapabilities(caps)
 
 	// An interface that went away (a USB adapter pulled out) is down.
 	for name, iw := range seen {
@@ -285,6 +302,46 @@ func (w *LinkWatch) measure(emit func(wire.Item), name string, iw *watched, st l
 			"signal_dbm": strconv.Itoa(sta.SignalDBm), "below_dbm": strconv.Itoa(below),
 		}))
 	}
+}
+
+// capability is what info's interface can do. A radio's abilities are
+// read once, as they don't change while it is plugged in.
+func (w *LinkWatch) capability(info ifaces.Info) wire.Capability {
+	c := wire.Capability{Iface: info.Name, Wireless: info.Wireless, VLAN: w.VLANs && !info.Wireless && info.VLAN == 0}
+	if !info.Wireless || w.WiFi == nil {
+		return c
+	}
+	r, ok := w.radios[info.Name]
+	if !ok {
+		var err error
+		if r, err = w.WiFi.Radio(info.Name); err != nil {
+			w.reportMissing("radio:"+info.Name, "what the radio of "+info.Name+" can do can't be read", err)
+			return c
+		}
+		w.radios[info.Name] = r
+	}
+	c.Bands, c.Monitor = r.Bands, r.Monitor
+	return c
+}
+
+// tellCapabilities passes caps on when they differ from the last told.
+func (w *LinkWatch) tellCapabilities(caps []wire.Capability) {
+	if w.Capabilities == nil {
+		return
+	}
+	if caps == nil {
+		caps = []wire.Capability{}
+	}
+	slices.SortFunc(caps, func(a, b wire.Capability) int { return strings.Compare(a.Iface, b.Iface) })
+	if w.lastCaps != nil && slices.EqualFunc(caps, w.lastCaps, sameCapability) {
+		return
+	}
+	w.lastCaps = caps
+	w.Capabilities(slices.Clone(caps))
+}
+
+func sameCapability(a, b wire.Capability) bool {
+	return a.Iface == b.Iface && a.Wireless == b.Wireless && a.Monitor == b.Monitor && a.VLAN == b.VLAN && slices.Equal(a.Bands, b.Bands)
 }
 
 // weakDBm is the signal below which a link is weak: the site's, else this
