@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jroedel/belfry/business/domain/declaredbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/wire"
@@ -27,6 +28,9 @@ type connectView struct {
 	// Radios are the sentinel's Wi-Fi interfaces, as it last said; empty
 	// until it has said, when the sentinel picks one itself.
 	Radios []string
+	// VLANs are the VLANs the declared state names on the sentinel's
+	// trunks, which a connect via vlan joins.
+	VLANs []declaredbus.VLAN
 	// Stance is the stance a connect would replace, when HasStance.
 	Stance    sentinelbus.Stance
 	HasStance bool
@@ -105,6 +109,11 @@ func (a app) connectChoices(w http.ResponseWriter, r request) (connectView, bool
 			v.Radios = append(v.Radios, c.Iface)
 		}
 	}
+	for _, vl := range cur.Doc.VLANs {
+		if vl.Sentinel == s.ID {
+			v.VLANs = append(v.VLANs, vl)
+		}
+	}
 	return v, true
 }
 
@@ -128,6 +137,16 @@ func (a app) connect(w http.ResponseWriter, r request) {
 		Network: r.PostFormValue("network"), Iface: r.PostFormValue("iface"), Band: r.PostFormValue("band"),
 		Security: r.PostFormValue("security"), PMF: r.PostFormValue("pmf"), MAC: r.PostFormValue("mac"),
 		Path: r.PostFormValue("path"),
+	}
+	// A VLAN is offered in the network list as vlan:<trunk>:<id>.
+	if rest, ok := strings.CutPrefix(p.Network, "vlan:"); ok {
+		trunk, id, _ := strings.Cut(rest, ":")
+		n, err := strconv.Atoi(id)
+		if err != nil {
+			a.answer(w, r, "switching a stance", fmt.Errorf("%w: choose the VLAN again", errForm))
+			return
+		}
+		p = wire.ConnectParams{Via: "vlan", Iface: trunk, VLAN: n, Path: p.Path}
 	}
 	for b := range strings.FieldsFuncSeq(r.PostFormValue("bssids"), func(c rune) bool { return c == ',' || c == ' ' || c == '\n' || c == '\r' }) {
 		p.BSSIDs = append(p.BSSIDs, b)

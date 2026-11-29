@@ -175,10 +175,13 @@ func (b *Business) Connect(ctx context.Context, now time.Time, actor auditbus.Ac
 func (b *Business) connectParams(ctx context.Context, s Sentinel, p wire.ConnectParams, approved *Approved) (wire.ConnectParams, bool, error) {
 	p.Via, p.Path = cmp.Or(p.Via, "wifi"), cmp.Or(p.Path, "test")
 	p.Network = strings.TrimSpace(p.Network)
+	if p.Via == "vlan" {
+		return b.vlanParams(ctx, s, p)
+	}
 
 	switch {
 	case p.Via != "wifi":
-		return p, false, fmt.Errorf("%w: a connect is on Wi-Fi for now (via: wifi); a VLAN on a trunk port comes with declared VLANs", ErrInvalid)
+		return p, false, fmt.Errorf("%w: a connect is via wifi, or vlan for a VLAN on a trunk port", ErrInvalid)
 	case p.Path != "test" && p.Path != "all":
 		return p, false, fmt.Errorf("%w: path is test, where only the checks use the new connection, or all, where everything does, belfry included", ErrInvalid)
 	case p.Network == "":
@@ -228,6 +231,43 @@ func (b *Business) connectParams(ctx context.Context, s Sentinel, p wire.Connect
 
 	security := cmp.Or(p.Security, n.Security)
 	return p, security == "open" || security == "owe", nil
+}
+
+// vlanParams checks a connect to a VLAN on a trunk port: one the current
+// declared state names on that sentinel's trunk, and only those, since a
+// VLAN is a network the site's admins declared. No password is needed.
+func (b *Business) vlanParams(ctx context.Context, s Sentinel, p wire.ConnectParams) (wire.ConnectParams, bool, error) {
+	p.Network, p.Band, p.Security, p.PMF, p.MAC, p.FT, p.BSSIDs = "", "", "", "", "", nil, nil
+	switch {
+	case p.Path != "test" && p.Path != "all":
+		return p, false, fmt.Errorf("%w: path is test, where only the checks use the new connection, or all, where everything does, belfry included", ErrInvalid)
+	case p.VLAN < 1 || p.VLAN > 4094:
+		return p, false, fmt.Errorf("%w: name the VLAN, by its id, 1 to 4094", ErrInvalid)
+	case b.connect.VLANs == nil:
+		return p, false, fmt.Errorf("%w: this belfry can't read declared VLANs", ErrInvalid)
+	}
+	trunks, err := b.connect.VLANs(ctx, s.SiteID, s.ID)
+	if err != nil {
+		return p, false, err
+	}
+	var on []string
+	for iface, vlans := range trunks {
+		if (p.Iface == "" || p.Iface == iface) && slices.ContainsFunc(vlans, func(v wire.SegVLAN) bool { return v.ID == p.VLAN }) {
+			on = append(on, iface)
+		}
+	}
+	slices.Sort(on)
+	switch {
+	case len(on) == 0:
+		return p, false, fmt.Errorf("%w: VLAN %d isn't declared on %s's trunk ports; a sentinel connects only to declared VLANs", ErrInvalid, p.VLAN, s.Name)
+	case len(on) > 1:
+		return p, false, fmt.Errorf("%w: VLAN %d is declared on %s; name the trunk", ErrInvalid, p.VLAN, strings.Join(on, " and "))
+	}
+	p.Iface = on[0]
+	if len(s.Capabilities) > 0 && !slices.ContainsFunc(s.Capabilities, func(c wire.Capability) bool { return c.Iface == p.Iface && c.VLAN }) {
+		return p, false, fmt.Errorf("%w: %s reports that %s can't carry VLANs", ErrInvalid, s.Name, p.Iface)
+	}
+	return p, true, nil
 }
 
 // later is the later of two times: a tool's clock in a test may run ahead

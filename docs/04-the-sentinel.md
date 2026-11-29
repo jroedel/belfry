@@ -294,6 +294,16 @@ needs a password and carries none.
   limit is 2 minutes. The radio is still one the sentinel has to spare:
   moving the radio that carries the sentinel's own connection waits for
   the Windows sentinel ([13](13-windows-sentinels.md)).
+- **On a VLAN, as built** (`via: vlan`, with `iface` the trunk and `vlan`
+  the id): only a VLAN the current declared state names on that
+  sentinel's trunk. The sentinel makes the VLAN's subinterface as a
+  segmentation run does ("Segmentation on a trunk port"), gets an
+  address by DHCP, and runs the probes over it alone, with `path: test`
+  or `all` as on Wi-Fi. There is no join to follow, so its phases are
+  `dhcp` and `first_traffic`; without an address it asks again every 30
+  seconds, each failure a `join.failed` in `dhcp`. When the stance ends,
+  the subinterface is deleted. The console's connect page offers the
+  declared VLANs beside the networks.
 
 ### Join loop
 

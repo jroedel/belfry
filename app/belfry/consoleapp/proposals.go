@@ -123,7 +123,10 @@ func describe(p proposalbus.Proposal) string {
 		var sp proposalbus.StanceParams
 		json.Unmarshal(p.Params, &sp)
 		add("stance", sp.Stance.String())
-		if c := sp.Connect; c != nil {
+		if c := sp.Connect; c != nil && c.Via == "vlan" {
+			add("connects to", fmt.Sprintf("VLAN %d on %s, wired", c.VLAN, cmp.Or(c.Iface, "its trunk")))
+			add("path", c.Path)
+		} else if c != nil {
 			add("network", c.Network)
 			add("security", c.Security)
 			add("band", c.Band)

@@ -146,7 +146,11 @@ not destructive, since everything they start ends by itself.
   first traffic), `connected` (the first round of probes over it is in),
   or `refused` and `ended`. Under `observed` are the stance's join, stance
   and `check.ran` events and its probes' measurements, oldest first.
-  Wi-Fi only, for now. `path` is `test` unless given; `all`, which moves
+  Instead of `network`, `vlan` names a VLAN the declared state names on
+  the sentinel's trunk port (and `iface` the trunk, when there is more
+  than one); the sentinel connects to it wired, and the Wi-Fi fields
+  don't apply. A VLAN the declared state doesn't name is refused, as an
+  undeclared network is. `path` is `test` unless given; `all`, which moves
   the sentinel's own connection too, only when asked for, and it reverts
   as `unreachable` when belfry can't be reached over it.
 - `join_loop` takes `network`, and optionally `iface`, `bssids`, one or
