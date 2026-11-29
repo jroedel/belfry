@@ -142,7 +142,13 @@ and approves the connection, and belfry issues a key bound to that person.
    can't make belfry reach inside a network. The document's `client_id`
    must be its own URL, the client must be public (no secret), and the
    `redirect_uri` must be one it lists exactly: https, or http on the
-   loopback address for a desktop client. Until all that holds, belfry
+   loopback address for a desktop client. A loopback one matches on any
+   port, as RFC 8252 (section 7.3) requires, because a desktop client
+   listens on whichever port it gets: a document listing
+   `http://localhost/callback` accepts `http://localhost:54321/callback`.
+   Its scheme, host, path and query still match exactly, and the token
+   request must repeat the same `redirect_uri`, port included. Until all
+   that holds, belfry
    sends the client nothing and shows the person the problem instead.
 5. The person signs in if they aren't, and sees which client asks (its
    name, and the host its document is on) and what it would get. On
