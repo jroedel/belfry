@@ -68,6 +68,49 @@ defaults, and are edited by the site's admins:
 - **Reminders**: an unacknowledged alert is sent again after 12 hours, at
   most twice. That is the one exception to "once" (R14).
 
+### What belfry does now
+
+Four rules work today: **sentinel offline**, **probe failing**, **update
+rolled back** and **join failure loop**. The join rule is in place but fires
+only once sentinels report joins, which comes with M7. The others need
+declared state or stances and arrive with them.
+
+- **When rules are checked.** belfry checks every rule once a minute, right
+  after it decides which sentinels have gone silent or offline. It reads the
+  state of things each time (each sentinel's health, the newest event of each
+  probe episode, the last day's rollbacks and failed joins) rather than
+  following events as they arrive, because a sentinel's outbox can deliver an
+  hour-old event after an outage. So an alert opens within about a minute of
+  its rule being met, and the probe rule counts its minutes from the event's
+  own time.
+- **Episodes.** An alert belongs to one rule, one sentinel and one episode:
+  `sentinel` for offline, `probe:<iface>:<probe>:<target>` for a probe,
+  `joins:<iface>` for joins, and `update:<version>` for a rollback. Only one
+  alert per rule, sentinel and episode is open at a time. A probe that
+  recovers and then fails again opens a new alert. A rollback alert opens
+  once per version, ever.
+- **States.** An alert is *open*, then *acknowledged* once a site admin
+  presses Acknowledge, and *cleared* when its episode ends. Acknowledging
+  twice changes nothing. An update rolled back clears on acknowledgement.
+  When a sentinel is retired, its alerts clear.
+- **Urgent.** An offline alert is urgent when no other sentinel at the site
+  is reporting. Today "urgent" only marks the alert; it matters for quiet
+  hours once mail is sent.
+- **Rules per site.** A site starts with belfry's rules: every rule on;
+  probes after 5 minutes (gateway) or 10 (the others); joins 3 within
+  10 minutes, clearing after 30 quiet minutes. A site admin can turn each
+  rule off and change its minutes (each from 1 to 1440; failed joins from
+  1 to 100) on the site's Alerts page, or go back to belfry's rules. Each
+  change is audited as `alert_rule.update`, with the rules before and after.
+  Turning a rule off stops it opening alerts. An alert already open still
+  clears when its episode ends.
+- **Where alerts show.** The Sites list counts each site's open alerts. The
+  site page lists them, and its Alerts page lists every open alert plus
+  those of the last 30 days. Claude reads them with the `alerts` tool, and
+  in `list_sites` and `site_status` ([08](08-claude-and-mcp.md)).
+- **Not yet.** belfry sends no mail about alerts, and has no reminders,
+  subscriptions or quiet hours. Those arrive in the next change.
+
 ## Email
 
 The only channel in the first version. Mail goes through the hosting

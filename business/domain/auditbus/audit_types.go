@@ -88,6 +88,7 @@ var (
 	SSHRevoke          = newVerb("ssh.revoke")
 	DeclaredApprove    = newVerb("declared.approve")
 	AlertRuleUpdate    = newVerb("alert_rule.update")
+	AlertAcknowledge   = newVerb("alert.acknowledge")
 )
 
 func newVerb(value string) Verb {

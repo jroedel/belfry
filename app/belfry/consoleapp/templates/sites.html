@@ -2,9 +2,9 @@
 <h1>Sites</h1>
 {{with .Data.Sites}}
 <table>
-  <thead><tr><th>Site</th><th>Time zone</th></tr></thead>
+  <thead><tr><th>Site</th><th>Open alerts</th><th>Time zone</th></tr></thead>
   <tbody>
-  {{range .}}<tr><td><a href="/sites/{{.ID}}">{{.Name}}</a></td><td>{{.TimeZone}}</td></tr>{{end}}
+  {{range .}}{{$site := .ID}}<tr><td><a href="/sites/{{.ID}}">{{.Name}}</a></td><td>{{with index $.Data.Open .ID}}<a class="status offline" href="/sites/{{$site}}/alerts">{{.}}</a>{{else}}<span class="muted">none</span>{{end}}</td><td>{{.TimeZone}}</td></tr>{{end}}
   </tbody>
 </table>
 {{else}}

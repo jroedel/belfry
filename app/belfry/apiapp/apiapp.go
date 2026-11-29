@@ -25,6 +25,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/jroedel/belfry/app/sdk/mid"
+	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
@@ -42,6 +43,7 @@ type Config struct {
 	Log       *slog.Logger
 	Sites     *sitebus.Business
 	Sentinels *sentinelbus.Business
+	Alerts    *alertbus.Business
 	Audit     *auditbus.Business
 
 	// BaseURL is belfry's public address, for the console links in every
@@ -95,6 +97,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	register(mux, server, a, events)
 	register(mux, server, a, logLines)
 	register(mux, server, a, scans)
+	register(mux, server, a, alertsTool)
 	register(mux, server, a, auditLog)
 
 	// Stateless, with plain JSON answers: every tool is one request and one

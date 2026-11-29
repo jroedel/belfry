@@ -290,3 +290,70 @@ func TestUpdatesFromTheConsole(t *testing.T) {
 		t.Errorf("the second command = %+v; want update.check", cmds.Commands[1])
 	}
 }
+
+// A rollback a sentinel reports becomes an alert the console shows, an
+// admin acknowledges, and that clears; the site's rules are edited beside
+// it.
+func TestAlertsInTheConsole(t *testing.T) {
+	s := newServer(t, nil)
+	owner := s.owner()
+	site := s.createSite(owner, "Site A")
+
+	_, page := s.do("POST", site+"/sentinels", url.Values{"name": {"a-office"}, "profile": {"pi5"}}, owner)
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	req, _ := json.Marshal(wire.EnrolRequest{Code: enrolmentCode(page), SignKey: pub, SealKey: make([]byte, 32), Version: "v0.1.0", OS: "linux", Arch: "arm64"})
+	resp, body := s.call("POST", wire.PathEnrol, req, false, "", nil)
+	var enrolled wire.EnrolAnswer
+	if resp.StatusCode != http.StatusCreated || json.Unmarshal(body, &enrolled) != nil {
+		t.Fatalf("enrolling = %d: %s", resp.StatusCode, body)
+	}
+
+	if _, page := s.do("GET", "/", nil, owner); !strings.Contains(page, "Open alerts") || strings.Contains(page, site+"/alerts") {
+		t.Errorf("before any alert, the Sites list shows:\n%s", page)
+	}
+
+	batch, _ := json.Marshal(wire.Batch{
+		Protocol: wire.Protocol, Sentinel: enrolled.Sentinel, Version: "v0.1.0",
+		Items: []wire.Item{{Seq: 1, Kind: "event", At: time.Now(), Type: "sentinel.update_rolled_back", Body: jsontext.Value(`{"from":"v0.1.0","to":"<b>v0.1.1</b>"}`)}},
+	})
+	if resp, body := s.call("POST", wire.PathBatch, batch, true, enrolled.Sentinel, priv); resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST %s = %d: %s", wire.PathBatch, resp.StatusCode, body)
+	}
+	if opened, _, err := s.alerts.Evaluate(t.Context(), time.Now()); err != nil || opened != 1 {
+		t.Fatalf("evaluating opened %d, %v", opened, err)
+	}
+
+	if _, page := s.do("GET", "/", nil, owner); !strings.Contains(page, `href="`+site+`/alerts">1</a>`) {
+		t.Errorf("the Sites list doesn't count the alert:\n%s", page)
+	}
+	_, page = s.do("GET", site, nil, owner)
+	if !strings.Contains(page, "Open alerts") || !strings.Contains(page, "a-office: rolled back the update to &lt;b&gt;v0.1.1&lt;/b&gt;") {
+		t.Errorf("the site page doesn't show the alert, escaped:\n%s", page)
+	}
+	ack := regexp.MustCompile(`action="(/sites/[^"]+/alerts/[^"]+/acknowledge)"`).FindStringSubmatch(page)
+	if ack == nil {
+		t.Fatalf("the site page has no Acknowledge button:\n%s", page)
+	}
+
+	if resp, page := s.do("GET", site+"/alerts", nil, owner); resp.StatusCode != http.StatusOK || !strings.Contains(page, `class="status open"`) || !strings.Contains(page, "uses belfry's rules") {
+		t.Fatalf("GET alerts = %d:\n%s", resp.StatusCode, page)
+	}
+	if resp, _ := s.do("POST", ack[1], url.Values{"back": {"site"}}, owner); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != site {
+		t.Fatalf("acknowledging = %d to %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if _, page := s.do("GET", site+"/alerts", nil, owner); !strings.Contains(page, `class="status cleared"`) || !strings.Contains(page, "by Owner") {
+		t.Errorf("after acknowledging, the alerts page shows:\n%s", page)
+	}
+
+	rules := url.Values{"offline": {"1"}, "gateway_minutes": {"5"}, "other_minutes": {"10"}, "join_count": {"0"}, "join_within_minutes": {"10"}, "join_clear_minutes": {"30"}}
+	if resp, _ := s.do("POST", site+"/alert-rules", rules, owner); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("zero failed joins = %d; want 422", resp.StatusCode)
+	}
+	rules.Set("join_count", "3")
+	if resp, _ := s.do("POST", site+"/alert-rules", rules, owner); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("saving rules = %d", resp.StatusCode)
+	}
+	if _, page := s.do("GET", site+"/alerts", nil, owner); !strings.Contains(page, "has its own rules") || strings.Contains(page, `name="probe" value="1" checked`) {
+		t.Errorf("after saving the rules, the page shows:\n%s", page)
+	}
+}

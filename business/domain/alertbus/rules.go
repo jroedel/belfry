@@ -1,0 +1,134 @@
+package alertbus
+
+import (
+	"context"
+	"fmt"
+	"time"
+	"uuid"
+
+	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/sitebus"
+	"github.com/jroedel/belfry/business/domain/userbus"
+	"github.com/jroedel/belfry/foundation/pgdb"
+)
+
+// Rules are a site's alert rules (docs/07, "Rules"): each on or off, with
+// its durations. These are the rules whose events exist so far; the rest
+// of docs/07's table arrives with declared state and stances.
+type Rules struct {
+	// Sentinel offline: belfry said sentinel.offline; clears on
+	// sentinel.back. Urgent when the site has no other sentinel reporting.
+	Offline bool `json:"offline"`
+
+	// Probe failing: a probe.failing episode lasting GatewayMinutes (the
+	// gateway) or OtherMinutes (DNS, DoT, HTTP); clears on probe.recovered.
+	Probe          bool `json:"probe"`
+	GatewayMinutes int  `json:"gateway_minutes"`
+	OtherMinutes   int  `json:"other_minutes"`
+
+	// Update rolled back: clears when an admin acknowledges it.
+	Rollback bool `json:"rollback"`
+
+	// Join failure loop: JoinCount or more join.failed or join.disconnected
+	// on one interface within JoinWithinMinutes; clears after
+	// JoinClearMinutes without one.
+	Join              bool `json:"join"`
+	JoinCount         int  `json:"join_count"`
+	JoinWithinMinutes int  `json:"join_within_minutes"`
+	JoinClearMinutes  int  `json:"join_clear_minutes"`
+}
+
+// DefaultRules are docs/07's: every rule on, with its numbers.
+func DefaultRules() Rules {
+	return Rules{
+		Offline: true,
+		Probe:   true, GatewayMinutes: 5, OtherMinutes: 10,
+		Rollback: true,
+		Join:     true, JoinCount: 3, JoinWithinMinutes: 10, JoinClearMinutes: 30,
+	}
+}
+
+// Check returns r as it is kept, or ErrInvalid with what to change.
+func (r Rules) Check() (Rules, error) {
+	for _, n := range []struct {
+		what     string
+		v        int
+		min, max int
+	}{
+		{"the gateway's minutes", r.GatewayMinutes, 1, 1440},
+		{"the other probes' minutes", r.OtherMinutes, 1, 1440},
+		{"the number of failed joins", r.JoinCount, 1, 100},
+		{"the minutes they fall within", r.JoinWithinMinutes, 1, 1440},
+		{"the quiet minutes that clear it", r.JoinClearMinutes, 1, 1440},
+	} {
+		if n.v < n.min || n.v > n.max {
+			return r, fmt.Errorf("%w: %s must be from %d to %d", ErrInvalid, n.what, n.min, n.max)
+		}
+	}
+	return r, nil
+}
+
+// SiteRules reads a site's rules for a person who may see it, and whether
+// they are belfry's defaults.
+func (b *Business) SiteRules(ctx context.Context, a sitebus.Access, siteID uuid.UUID) (Rules, bool, error) {
+	if !a.CanView(siteID) {
+		return Rules{}, false, sitebus.ErrNotFound
+	}
+	r, err := b.storer.Rules(ctx, siteID)
+	if err != nil {
+		return Rules{}, false, fmt.Errorf("reading a site's alert rules: %w", err)
+	}
+	if r == nil {
+		return DefaultRules(), true, nil
+	}
+	return *r, false, nil
+}
+
+// SetRules changes a site's rules; nil returns it to the defaults. Only
+// the site's admins and owners may.
+func (b *Business) SetRules(ctx context.Context, now time.Time, actor userbus.Person, a sitebus.Access, siteID uuid.UUID, r *Rules) error {
+	switch {
+	case !a.CanView(siteID):
+		return sitebus.ErrNotFound
+	case !a.CanAdmin(siteID):
+		return sitebus.ErrForbidden
+	}
+	if r != nil {
+		clean, err := r.Check()
+		if err != nil {
+			return err
+		}
+		r = &clean
+	}
+
+	err := b.inTx(ctx, func(tx pgdb.DB) error {
+		store := b.storer.WithTx(tx)
+		before, err := store.Rules(ctx, siteID)
+		if err != nil {
+			return err
+		}
+		if err := store.SetRules(ctx, siteID, r); err != nil {
+			return err
+		}
+		return b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
+			Actor:      auditbus.Actor{Kind: auditbus.ActorPerson, ID: actor.ID.String(), Label: actor.Label()},
+			Verb:       auditbus.AlertRuleUpdate,
+			SiteID:     siteID,
+			ObjectType: "site",
+			ObjectID:   siteID.String(),
+			Before:     auditbus.JSON(orDefault(before)),
+			After:      auditbus.JSON(orDefault(r)),
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("changing a site's alert rules: %w", err)
+	}
+	return nil
+}
+
+func orDefault(r *Rules) Rules {
+	if r == nil {
+		return DefaultRules()
+	}
+	return *r
+}

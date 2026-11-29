@@ -9,6 +9,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 )
@@ -247,4 +248,38 @@ func paged[T, U any](rows sentinelbus.HistoryRows[T], view func(T) U, at func(T)
 		p.Next = "There are older rows: call again with until = " + stamp(at(rows.Rows[len(rows.Rows)-1])) + "."
 	}
 	return p
+}
+
+// Alert is one alert and where it is (docs/07). Its summary names targets,
+// interfaces and versions a sentinel reported, so it is observed.
+type Alert struct {
+	ID             string        `json:"id"`
+	Sentinel       string        `json:"sentinel" jsonschema:"the sentinel's id"`
+	SentinelName   string        `json:"sentinel_name"`
+	Rule           string        `json:"rule" jsonschema:"sentinel_offline, probe_failing, update_rolled_back or join_failure_loop"`
+	Episode        string        `json:"episode" jsonschema:"the episode it is about; the events tool's rows with the same episode are what opened and cleared it"`
+	State          string        `json:"state" jsonschema:"open, acknowledged or cleared"`
+	Urgent         bool          `json:"urgent,omitempty"`
+	OpenedAt       string        `json:"opened_at"`
+	LastEventAt    string        `json:"last_event_at"`
+	AcknowledgedAt string        `json:"acknowledged_at,omitempty"`
+	AcknowledgedBy string        `json:"acknowledged_by,omitempty"`
+	ClearedAt      string        `json:"cleared_at,omitempty"`
+	Observed       AlertObserved `json:"observed"`
+	URL            string        `json:"url"`
+}
+
+type AlertObserved struct {
+	Summary string `json:"summary"`
+}
+
+func (a app) alert(al alertbus.Alert) Alert {
+	return Alert{
+		ID: al.ID.String(), Sentinel: al.SentinelID.String(), SentinelName: al.SentinelName,
+		Rule: al.Rule.String(), Episode: al.Episode, State: al.State().String(), Urgent: al.Urgent,
+		OpenedAt: stamp(al.OpenedAt), LastEventAt: stamp(al.LastEventAt),
+		AcknowledgedAt: stamp(al.AcknowledgedAt), AcknowledgedBy: al.AcknowledgedByLabel, ClearedAt: stamp(al.ClearedAt),
+		Observed: AlertObserved{Summary: al.Summary},
+		URL:      a.base.JoinPath("sites", al.SiteID.String(), "alerts").String(),
+	}
 }

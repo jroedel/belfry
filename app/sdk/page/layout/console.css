@@ -105,10 +105,12 @@ table.fields th { width: 35%; }
 .status { font-weight: 600; }
 .status.reporting { color: #2f7d32; }
 .status.silent { color: #b26a00; }
-.status.offline { color: var(--bad); }
+.status.offline, .status.open { color: var(--bad); }
+.status.acknowledged { color: #b26a00; }
+.status.cleared { color: #2f7d32; }
 @media (prefers-color-scheme: dark) {
-  .status.reporting { color: #7fd18a; }
-  .status.silent { color: #f0b860; }
+  .status.reporting, .status.cleared { color: #7fd18a; }
+  .status.silent, .status.acknowledged { color: #f0b860; }
 }
 a.who { text-decoration: none; }
 a.who:hover { text-decoration: underline; }
