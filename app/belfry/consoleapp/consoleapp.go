@@ -75,6 +75,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 		"remove":      "templates/remove.html",
 		"probes":      "templates/probes.html",
 		"passwords":   "templates/passwords.html",
+		"connect":     "templates/connect.html",
 		"me":          "templates/me.html",
 		"alerts":      "templates/alerts.html",
 		"acknowledge": "templates/acknowledge.html",
@@ -106,6 +107,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("POST /sites/{site}/members/{person}/remove", a.signedIn(a.removeMember))
 	mux.Handle("POST /sites/{site}/sentinels", a.signedIn(a.addSentinel))
 	mux.Handle("POST /sites/{site}/update-hold", a.signedIn(a.setHold))
+	mux.Handle("POST /sites/{site}/claude", a.signedIn(a.setClaude))
 	mux.Handle("GET /sites/{site}/alerts", a.signedIn(a.alerts))
 	mux.Handle("POST /sites/{site}/alerts/{alert}/acknowledge", a.signedIn(a.acknowledgeAlert))
 	mux.Handle("POST /sites/{site}/alert-rules", a.signedIn(a.setAlertRules))
@@ -118,6 +120,8 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("GET /sites/{site}/drift", a.signedIn(a.drift))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/update-check", a.signedIn(a.checkUpdate))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/stop-stance", a.signedIn(a.stopStance))
+	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/connect", a.signedIn(a.connectForm))
+	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/connect", a.signedIn(a.connect))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}", a.signedIn(a.sentinel))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.confirmRemove("retire")))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.retireSentinel))
@@ -296,7 +300,9 @@ type siteView struct {
 	Roles       []sitebus.Role
 	Me          uuid.UUID
 	Hold        string
-	Alerts      []alertbus.Alert
+	// ClaudeMaySwitch is whether Claude may act at the site directly.
+	ClaudeMaySwitch bool
+	Alerts          []alertbus.Alert
 	// Adopt is true when the declared state is ready to be drafted.
 	Adopt bool
 	// Drift is the site's open drift.
@@ -343,6 +349,10 @@ func (a app) site(w http.ResponseWriter, r request) {
 
 	hold, err := a.Sites.Hold(r.ctx(), r.access, id)
 	if !a.answer(w, r, "reading the update hold", err) {
+		return
+	}
+	claude, err := a.Sites.ClaudeMaySwitch(r.ctx(), r.access, id)
+	if !a.answer(w, r, "reading the site's settings", err) {
 		return
 	}
 
@@ -394,19 +404,20 @@ func (a app) site(w http.ResponseWriter, r request) {
 	}
 
 	a.render(w, r, http.StatusOK, "site", s.Name, siteView{
-		Site:        s,
-		Sentinels:   sentinelRows,
-		Profiles:    sentinelbus.Profiles(),
-		People:      people,
-		Invitations: rows,
-		Admin:       r.access.CanAdmin(id),
-		Owner:       r.access.Owner,
-		Roles:       []sitebus.Role{sitebus.RoleAdmin, sitebus.RoleViewer},
-		Me:          r.person.ID,
-		Hold:        hold,
-		Alerts:      openAlerts(alerts),
-		Adopt:       adopt,
-		Drift:       openDrift(drift),
+		Site:            s,
+		Sentinels:       sentinelRows,
+		Profiles:        sentinelbus.Profiles(),
+		People:          people,
+		Invitations:     rows,
+		Admin:           r.access.CanAdmin(id),
+		Owner:           r.access.Owner,
+		Roles:           []sitebus.Role{sitebus.RoleAdmin, sitebus.RoleViewer},
+		Me:              r.person.ID,
+		Hold:            hold,
+		ClaudeMaySwitch: claude,
+		Alerts:          openAlerts(alerts),
+		Adopt:           adopt,
+		Drift:           openDrift(drift),
 	})
 }
 
@@ -421,6 +432,19 @@ func (a app) setHold(w http.ResponseWriter, r request) {
 		version = ""
 	}
 	if !a.answer(w, r, "setting the update hold", a.Sites.SetHold(r.ctx(), a.Now(), r.person, r.access, id, version)) {
+		return
+	}
+	see(w, r, "/sites/"+id.String())
+}
+
+// setClaude turns Claude's direct actions at the site on or off.
+func (a app) setClaude(w http.ResponseWriter, r request) {
+	id, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+	on := r.PostFormValue("on") == "1"
+	if !a.answer(w, r, "changing what Claude may do", a.Sites.SetClaudeMaySwitch(r.ctx(), r.person, r.access, id, on)) {
 		return
 	}
 	see(w, r, "/sites/"+id.String())

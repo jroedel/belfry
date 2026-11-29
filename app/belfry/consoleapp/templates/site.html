@@ -76,6 +76,18 @@
 </form>
 {{end}}
 
+<h3>Claude</h3>
+{{if .Data.ClaudeMaySwitch}}
+<p>Claude, working for one of this site's admins, may move a sentinel onto one of the site's declared networks for a while, and have it check or scan now, without asking first. Each move is audited in that admin's name, never lasts more than 4 hours, never replaces a stance a person started, and happens at most 20 times a sentinel an hour.</p>
+{{else}}
+<p>Claude only reads this site: it can't move a sentinel, or have it check or scan now. A stance it already started runs to its end, and it may still stop one.</p>
+{{end}}
+{{if .Data.Admin}}
+<form class="inline" method="post" action="/sites/{{.Data.Site.ID}}/claude">
+  {{if .Data.ClaudeMaySwitch}}<button name="on" value="0">Turn it off</button>{{else}}<button name="on" value="1">Let Claude act directly</button>{{end}}
+</form>
+{{end}}
+
 <h2>People</h2>
 <table>
   <thead><tr><th>Person</th><th>Role</th>{{if .Data.Admin}}<th></th>{{end}}</tr></thead>

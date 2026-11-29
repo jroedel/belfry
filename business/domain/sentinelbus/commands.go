@@ -68,6 +68,9 @@ func (b *Business) Commands(ctx context.Context, s Sentinel) ([]wire.Command, er
 	}
 	cmds = append(cmds, stance...)
 
+	// Checks and scans asked for now (connect.go).
+	cmds = append(cmds, b.asked.commands(s.ID)...)
+
 	// After the settings, so a sentinel looking for an update already has
 	// the hold that goes with it.
 	if !s.UpdateCheckRequestedAt.IsZero() {
@@ -93,7 +96,12 @@ func (b *Business) Ack(ctx context.Context, now time.Time, s Sentinel, acks []wi
 		return fmt.Errorf("%w: at most %d answers at a time", ErrInvalid, maxAcks)
 	}
 
+	defer b.heard.wake(s.ID)
+
 	for _, a := range acks {
+		if b.asked.answer(s.ID, a) {
+			continue
+		}
 		if a.ID == uninstallCommand {
 			if err := b.ackUninstall(ctx, now, s, a); err != nil {
 				return err
@@ -151,40 +159,47 @@ func (b *Business) ackUninstall(ctx context.Context, now time.Time, s Sentinel, 
 	return b.retireBySentinel(ctx, now, s, "uninstalled itself, as asked")
 }
 
-// waker lets a long poll wait for a change at its site. Each site has one
-// channel at a time; a change closes it, which wakes every poll holding
-// it, and the next poll gets a new one.
+// waker lets a caller wait for a change to something, by id. Each id has
+// one channel at a time; a change closes it, which wakes everyone holding
+// it, and the next wait gets a new one. Long polls wait on their site
+// (wake), and tools waiting for a sentinel's results on the sentinel
+// (heard).
 type waker struct {
 	mu sync.Mutex
 	ch map[uuid.UUID]chan struct{}
 }
 
-// Changed is closed the next time something at siteID changes that its
-// sentinels should hear of. Take it before reading the commands, so a
-// change between the read and the wait is not missed.
-func (b *Business) Changed(siteID uuid.UUID) <-chan struct{} {
-	b.wake.mu.Lock()
-	defer b.wake.mu.Unlock()
+// next is closed at the next wake of id.
+func (w *waker) next(id uuid.UUID) <-chan struct{} {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 
-	if b.wake.ch == nil {
-		b.wake.ch = make(map[uuid.UUID]chan struct{})
+	if w.ch == nil {
+		w.ch = make(map[uuid.UUID]chan struct{})
 	}
-	c, ok := b.wake.ch[siteID]
+	c, ok := w.ch[id]
 	if !ok {
 		c = make(chan struct{})
-		b.wake.ch[siteID] = c
+		w.ch[id] = c
 	}
 	return c
 }
 
-// WakeSite tells the sentinels at siteID that are waiting for commands to
-// ask again.
-func (b *Business) WakeSite(siteID uuid.UUID) {
-	b.wake.mu.Lock()
-	defer b.wake.mu.Unlock()
+func (w *waker) wake(id uuid.UUID) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 
-	if c, ok := b.wake.ch[siteID]; ok {
+	if c, ok := w.ch[id]; ok {
 		close(c)
-		delete(b.wake.ch, siteID)
+		delete(w.ch, id)
 	}
 }
+
+// Changed is closed the next time something at siteID changes that its
+// sentinels should hear of. Take it before reading the commands, so a
+// change between the read and the wait is not missed.
+func (b *Business) Changed(siteID uuid.UUID) <-chan struct{} { return b.wake.next(siteID) }
+
+// WakeSite tells the sentinels at siteID that are waiting for commands to
+// ask again.
+func (b *Business) WakeSite(siteID uuid.UUID) { b.wake.wake(siteID) }

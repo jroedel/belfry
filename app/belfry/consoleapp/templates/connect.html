@@ -1,0 +1,49 @@
+{{define "content"}}
+{{$d := .Data}}
+<p><a href="/sites/{{$d.Site.ID}}">{{$d.Site.Name}}</a> · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}">{{$d.Sentinel.Name}}</a></p>
+<h1>Switch stance</h1>
+<p>A <strong>connect</strong> joins one of {{$d.Site.Name}}'s own Wi-Fi networks on a radio the sentinel has to spare, and runs its probes over that connection, while the sentinel keeps reaching belfry as it does now. Its join's phases and first probes reach its page within seconds. It goes back to passive by itself at the end you choose, or when you stop it.</p>
+{{if $d.HasStance}}{{with $d.Stance}}
+<p class="error">It runs a <strong>{{.Kind}}</strong> stance until {{.Until.Format "2006-01-02 15:04"}} UTC, started by {{.By.Label}}{{if .By.OnBehalfOf}} (Claude, on their behalf){{end}}. A connect replaces it.</p>
+{{end}}{{end}}
+
+{{if not $d.Networks}}
+<p class="muted">The site's declared state names no network a sentinel can join. A connect joins only those: <a href="/sites/{{$d.Site.ID}}/declared">declare the site's networks</a> first.</p>
+{{else}}
+<form class="stack" method="post" action="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/connect">
+  <label>Network
+    <select name="network" required>
+      {{range $d.Networks}}<option value="{{.SSID}}"{{if not .Usable}} disabled{{end}}>{{.SSID}} ({{.Security}}{{if not .Usable}}, no password saved{{end}})</option>{{end}}
+    </select>
+  </label>
+  <p class="muted">A network whose password isn't saved can't be joined: <a href="/sites/{{$d.Site.ID}}/passwords">save it first</a>.</p>
+  {{with $d.Radios}}
+  <label>Radio
+    <select name="iface">
+      <option value="">any one to spare</option>
+      {{range .}}<option>{{.}}</option>{{end}}
+    </select>
+  </label>
+  {{end}}
+  <label>Band
+    <select name="band"><option value="">any</option><option value="2.4">2.4 GHz</option><option value="5">5 GHz</option><option value="6">6 GHz</option></select>
+  </label>
+  <label>Access points <input name="bssids" placeholder="any; or BSSIDs, such as 00:00:5e:00:53:01"></label>
+  <label>Security
+    <select name="security"><option value="">as the network offers</option><option>wpa2-psk</option><option>wpa3-sae</option><option>wpa3-transition</option><option>owe</option><option>open</option></select>
+  </label>
+  <label>Fast roaming
+    <select name="fast_roaming"><option value="">as the network offers</option><option value="on">only with it</option><option value="off">only without it</option></select>
+  </label>
+  <label>PMF
+    <select name="pmf"><option value="">capable</option><option>required</option><option>off</option></select>
+  </label>
+  <label>MAC address
+    <select name="mac"><option value="">the sentinel's own</option><option value="random">random</option></select>
+  </label>
+  <label>For <input name="minutes" type="number" min="5" max="240" value="30"> minutes</label>
+  <label>Why <input name="reason" maxlength="500" placeholder="for the audit"></label>
+  <div class="actions"><button>Connect</button></div>
+</form>
+{{end}}
+{{end}}

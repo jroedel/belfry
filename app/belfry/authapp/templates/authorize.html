@@ -5,7 +5,7 @@
 <p class="muted">Nothing was sent to it. If you were setting up Claude, start the connection again from Claude.</p>
 {{else}}
 <h1>Connect {{.Data.Client.ClientName}}?</h1>
-<p><strong>{{.Data.Client.ClientName}}</strong> <span class="muted">({{.Data.Host}})</span> asks to read belfry as you, {{.Person.Label}}: every site you can see, and nothing more. It can't approve proposals, change roles, enrol sentinels or open remote sessions.</p>
+<p><strong>{{.Data.Client.ClientName}}</strong> <span class="muted">({{.Data.Host}})</span> asks to use belfry as you, {{.Person.Label}}: to read every site you can see, and nothing more. Where you are an admin, and the site allows it, it can also move a sentinel onto one of the site's own declared networks for a while, and have it check or scan now; each move is audited in your name, and the sentinel goes back by itself. It can't approve proposals, change the declared state or settings, change roles, enrol sentinels or open remote sessions.</p>
 <p class="muted">It gets a key, which appears on <a href="/me">your page</a>, where you can revoke it at any time.</p>
 <form class="stack" method="post" action="/oauth/authorize">
   {{range $k, $vs := .Data.Params}}{{range $vs}}<input type="hidden" name="{{$k}}" value="{{.}}">

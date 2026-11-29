@@ -428,6 +428,14 @@ func connect(log *slog.Logger, sites *sitebus.Business, sentinels *sentinelbus.B
 	})
 	sites.OnProbesChanged(sentinels.WakeSite)
 	sentinels.UseUpdateHold(sites.SiteHold)
+	sentinels.UseConnect(sentinelbus.ConnectSources{
+		Network: func(ctx context.Context, siteID uuid.UUID, ssid string) (sentinelbus.DeclaredNetwork, bool, error) {
+			n, ok, err := declared.SiteNetwork(ctx, siteID, ssid)
+			return sentinelbus.DeclaredNetwork{SSID: n.SSID, Security: n.Security, PMF: n.PMF, FT: n.FT, Bands: n.Bands}, ok, err
+		},
+		Seal:            sites.SealWiFiPassword,
+		ClaudeMaySwitch: sites.SiteClaudeMaySwitch,
+	})
 	sentinels.OnRolledBack(func(ctx context.Context, siteID uuid.UUID, sentinel, from, to string) {
 		if err := sites.HoldAfterRollback(ctx, siteID, sentinel, from, to); err != nil {
 			log.Error("holding a site's sentinels after a rollback", "site", siteID.String(), "err", err)

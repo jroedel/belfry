@@ -126,6 +126,22 @@ func (s *Store) UpdateHold(ctx context.Context, siteID uuid.UUID) (string, error
 	return *hold, nil
 }
 
+func (s *Store) ClaudeMaySwitch(ctx context.Context, siteID uuid.UUID) (bool, error) {
+	var on bool
+	if err := s.db.QueryRow(ctx, "SELECT claude_may_switch FROM site WHERE id = $1", siteID).Scan(&on); err != nil {
+		return false, notFound(err)
+	}
+	return on, nil
+}
+
+func (s *Store) SetClaudeMaySwitch(ctx context.Context, siteID uuid.UUID, on bool) error {
+	tag, err := s.db.Exec(ctx, "UPDATE site SET claude_may_switch = $2 WHERE id = $1", siteID, on)
+	if err == nil && tag.RowsAffected() == 0 {
+		return sitebus.ErrNotFound
+	}
+	return err
+}
+
 func (s *Store) SetUpdateHold(ctx context.Context, siteID uuid.UUID, version string) error {
 	var v any
 	if version != "" {
