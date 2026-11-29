@@ -1,0 +1,169 @@
+package consoleapp
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jroedel/belfry/business/domain/proposalbus"
+	"github.com/jroedel/belfry/business/domain/sentinelbus"
+	"github.com/jroedel/belfry/business/domain/sitebus"
+)
+
+// A proposal's page (docs/09, "Proposals"): made to fit a phone, so an
+// admin reads the reasoning and the effect and approves without scrolling
+// through tables. Approving a stance starts it at once; a network the
+// site hasn't declared needs the approver's statement that they are
+// authorised to test it, and a password the site hasn't saved is typed
+// here, used once, and kept nowhere.
+
+type proposalView struct {
+	Site     sitebus.Site
+	Sentinel sentinelbus.Sentinel
+	P        proposalbus.Proposal
+	State    proposalbus.State
+	Admin    bool
+	// Params is what is proposed, written out; Minutes its duration, for
+	// a stance.
+	Params  string
+	Minutes int
+	Waiting bool
+}
+
+func (a app) proposalPage(w http.ResponseWriter, r request) {
+	siteID, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+	id, ok := a.pathID(w, r, "proposal")
+	if !ok {
+		return
+	}
+	site, err := a.Sites.Site(r.ctx(), r.access, siteID)
+	if !a.answer(w, r, "reading a site", err) {
+		return
+	}
+	p, err := a.Proposals.Proposal(r.ctx(), r.access, siteID, id)
+	if !a.answer(w, r, "reading a proposal", err) {
+		return
+	}
+	s, err := a.Sentinels.Sentinel(r.ctx(), r.access, siteID, p.SentinelID)
+	if !a.answer(w, r, "reading a sentinel", err) {
+		return
+	}
+
+	now := a.Now()
+	v := proposalView{Site: site, Sentinel: s, P: p, State: p.Now(now), Admin: r.access.CanAdmin(siteID)}
+	v.Waiting = v.State == proposalbus.StateProposed
+	v.Params = describe(p)
+	if p.Kind == proposalbus.KindStance {
+		var sp proposalbus.StanceParams
+		json.Unmarshal(p.Params, &sp)
+		v.Minutes = sp.Minutes
+	}
+	a.render(w, r, http.StatusOK, "proposal", "Proposal", v)
+}
+
+// describe writes a proposal's parameters out for a person, one per line.
+func describe(p proposalbus.Proposal) string {
+	var lines []string
+	add := func(name, v string) {
+		if v != "" {
+			lines = append(lines, name+": "+v)
+		}
+	}
+	switch p.Kind {
+	case proposalbus.KindStop:
+		var sp proposalbus.StopParams
+		json.Unmarshal(p.Params, &sp)
+		add("stop", sp.Kind.String()+" stance, started by "+sp.By)
+		add("would run until", sp.Until.UTC().Format("2006-01-02 15:04")+" UTC")
+	case proposalbus.KindStance:
+		var sp proposalbus.StanceParams
+		json.Unmarshal(p.Params, &sp)
+		add("stance", sp.Stance.String())
+		if c := sp.Connect; c != nil {
+			add("network", c.Network)
+			add("security", c.Security)
+			add("band", c.Band)
+			add("access points", strings.Join(c.BSSIDs, ", "))
+			if c.FT != nil {
+				add("fast roaming", map[bool]string{true: "only with it", false: "only without it"}[*c.FT])
+			}
+			add("PMF", c.PMF)
+			add("MAC", c.MAC)
+			add("path", c.Path)
+		}
+		if jl := sp.JoinLoop; jl != nil {
+			add("network", jl.Network)
+			for _, s := range jl.Settings {
+				b, _ := json.Marshal(s)
+				add("setting", string(b))
+			}
+			add("joins a setting", strconv.Itoa(jl.Joins))
+			add("seconds apart", strconv.Itoa(jl.Gap))
+		}
+		if sp.Minutes > 0 {
+			add("for", strconv.Itoa(sp.Minutes)+" minutes")
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (a app) approveProposal(w http.ResponseWriter, r request) {
+	siteID, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+	id, ok := a.pathID(w, r, "proposal")
+	if !ok {
+		return
+	}
+	minutes := 0
+	if v := strings.TrimSpace(r.PostFormValue("minutes")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			a.answer(w, r, "approving a proposal", fmt.Errorf("%w: the duration is a number of minutes", errForm))
+			return
+		}
+		minutes = n
+	}
+	p, err := a.Proposals.Approve(r.ctx(), a.Now(), r.person, r.access, siteID, id, proposalbus.Approval{
+		Minutes: minutes, Password: r.PostFormValue("password"), Authorised: r.PostFormValue("authorised") == "1", Note: r.PostFormValue("note"),
+	})
+	if !a.answer(w, r, "approving a proposal", err) {
+		return
+	}
+	see(w, r, "/sites/"+siteID.String()+"/sentinels/"+p.SentinelID.String())
+}
+
+func (a app) declineProposal(w http.ResponseWriter, r request) {
+	siteID, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+	id, ok := a.pathID(w, r, "proposal")
+	if !ok {
+		return
+	}
+	err := a.Proposals.Decline(r.ctx(), a.Now(), r.person, r.access, siteID, id, r.PostFormValue("note"))
+	if !a.answer(w, r, "declining a proposal", err) {
+		return
+	}
+	see(w, r, "/sites/"+siteID.String()+"/proposals/"+id.String())
+}
+
+// waitingProposals are the site's proposals waiting for an admin, for its
+// page's inbox.
+func waitingProposals(list []proposalbus.Proposal, now time.Time) []proposalbus.Proposal {
+	var out []proposalbus.Proposal
+	for _, p := range list {
+		if p.Now(now) == proposalbus.StateProposed {
+			out = append(out, p)
+		}
+	}
+	return out
+}

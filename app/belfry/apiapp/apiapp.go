@@ -29,6 +29,7 @@ import (
 	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/declaredbus"
+	"github.com/jroedel/belfry/business/domain/proposalbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
@@ -47,6 +48,7 @@ type Config struct {
 	Sentinels *sentinelbus.Business
 	Alerts    *alertbus.Business
 	Declared  *declaredbus.Business
+	Proposals *proposalbus.Business
 	Audit     *auditbus.Business
 
 	// BaseURL is belfry's public address, for the console links in every
@@ -109,6 +111,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	register(mux, server, a, auditLog)
 	register(mux, server, a, testRuns)
 	register(mux, server, a, getTestRun)
+	register(mux, server, a, proposalsTool)
 
 	// The tools that act (act.go).
 	registerActing(mux, server, a, connectSentinel)
@@ -116,6 +119,11 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	registerActing(mux, server, a, scanNow)
 	registerActing(mux, server, a, stopStance)
 	registerActing(mux, server, a, joinLoop)
+
+	// Proposing changes nothing until an admin approves, but it writes:
+	// a proposal, in the person's name.
+	registerActing(mux, server, a, proposeStance)
+	registerActing(mux, server, a, proposeStop)
 
 	// Stateless, with plain JSON answers: every tool is one request and one
 	// answer, and nothing about a conversation is kept between calls, so
@@ -194,7 +202,7 @@ func serve[In, Out any](mux *http.ServeMux, server *mcp.Server, a app, t tool[In
 		case errors.Is(err, sitebus.ErrNotFound):
 			problem(w, http.StatusNotFound, notFound)
 			return
-		case errors.Is(err, errInvalid), errors.Is(err, sentinelbus.ErrInvalid):
+		case errors.Is(err, errInvalid), errors.Is(err, sentinelbus.ErrInvalid), errors.Is(err, proposalbus.ErrInvalid):
 			problem(w, http.StatusBadRequest, toolError(err).Error())
 			return
 		case errors.Is(err, sitebus.ErrForbidden):
@@ -253,7 +261,7 @@ func toolError(err error) error {
 		return nil
 	case errors.Is(err, sitebus.ErrNotFound):
 		return message(notFound)
-	case errors.Is(err, errInvalid), errors.Is(err, sentinelbus.ErrInvalid):
+	case errors.Is(err, errInvalid), errors.Is(err, sentinelbus.ErrInvalid), errors.Is(err, proposalbus.ErrInvalid):
 		return message(invalidMessage(err))
 	case errors.Is(err, sitebus.ErrForbidden):
 		if _, why, found := strings.Cut(err.Error(), sitebus.ErrForbidden.Error()+": "); found {
