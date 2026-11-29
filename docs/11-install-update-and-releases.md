@@ -154,17 +154,26 @@ on the box").
 3. **Respect belfry's hold**: belfry can hold a site's sentinels at a
    version (an admin's choice, or automatically when another sentinel just
    rolled back that version). The sentinel asks belfry before installing.
-4. **Download** (the service) the asset for this system, `SHA256SUMS` and
-   its signature into `/var/lib/sentinel/update/`, hashing as it streams.
-5. **Verify** (the service): SHA-256 against `SHA256SUMS`, and the
-   signature against the **public key compiled into the binary**. The
-   release has the real key and the tests a test key, and a release gate
-   checks the published binaries carry the real one. Then it marks the
-   release ready, which starts the helper.
-6. **Verify again and smoke-test** (the helper, as root): the same checks,
-   because the helper trusts nothing in a folder the service can write.
-   Then it runs `sentinel.new version` and requires the expected version
-   and architecture.
+4. **Download and verify** (the service), into `/var/lib/sentinel/update/`.
+   `SHA256SUMS` and `SHA256SUMS.sig` first. The signature is checked as
+   `ssh-keygen -Y verify -n belfry-release` would check it, against the
+   **public key compiled into the binary**, before any hash in the file is
+   believed, so a release that isn't genuine costs two small requests.
+   Then the asset for this system is downloaded (at most 256 MiB, within
+   10 minutes), hashed as it streams, and compared with its line in the
+   signed file. The release has the real key and the tests a test key, and
+   a release gate checks the built binaries carry the real one.
+5. **Ask the helper**: the service drops an `update` request
+   ([04](04-the-sentinel.md), "Running on the box"), which starts it.
+6. **Verify again and smoke-test** (the helper, as root): the same checks
+   from the staged files alone, because the helper trusts nothing in a
+   folder the service can write. It reads only regular files, never
+   following a symbolic link, none larger than a release has. Then it
+   copies the binary to `sentinel.new`, runs `sentinel.new version`, and
+   requires this system's architecture and a version **newer than its
+   own** and not refused. `SHA256SUMS` names files, not versions, so the
+   version is taken from the signed binary itself: an old release,
+   genuinely signed and offered again, can't take a sentinel backwards.
 7. **Swap** (the helper) with two renames in `/opt/sentinel/` (`sentinel`
    → `sentinel.old`, `sentinel.new` → `sentinel`), undoing the first if the
    second fails.

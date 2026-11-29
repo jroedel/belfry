@@ -1,0 +1,4 @@
+# Signed fixtures are bytes, not text: a checkout that turned their line
+# endings into CRLF (Git for Windows does by default) would change what was
+# signed, and the signature would no longer check.
+foundation/sshsig/testdata/** -text
