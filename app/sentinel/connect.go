@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jroedel/belfry/business/wire"
@@ -59,6 +60,15 @@ type ConnectStance struct {
 	Apply   func(iface string, addr netip.Prefix, gw netip.Addr, metric uint32) (undo func() error, err error)
 	Ping    func(ctx context.Context, addr netip.Addr) (time.Duration, error)
 	Probes  func(iface string, l dhcp4.Lease) Source
+
+	// Reached is when belfry last answered the sentinel (the runner's
+	// contact), and Moved is called once all traffic has moved onto the
+	// new connection, to drop connections made the old way (path: all).
+	// Unreachable is how long belfry may stay out of reach over it before
+	// the stance reverts: 2 minutes unless set (docs/04, "Connect").
+	Reached     func() time.Time
+	Moved       func()
+	Unreachable time.Duration
 
 	// CtrlDir is where the stance radios' wpa_supplicant keeps its control
 	// sockets, and LocalDir where this end's are made (WPACtrlDir and the
@@ -189,8 +199,10 @@ func (c *ConnectStance) params(set wire.StanceSet) (connectParams, error) {
 	switch {
 	case p.Via != "wifi":
 		return p, fmt.Errorf("this sentinel version connects over wifi only, not %q", p.Via)
-	case p.Path != "test":
-		return p, fmt.Errorf("this sentinel version connects with path test only, not %q", p.Path)
+	case p.Path != "test" && p.Path != "all":
+		return p, fmt.Errorf("this sentinel version connects with path test or all, not %q", p.Path)
+	case p.Path == "all" && c.Reached == nil:
+		return p, errors.New("this sentinel can't tell here whether belfry is reached over a new connection, so it connects with path test only")
 	case p.Network == "" || len(p.Network) > 32:
 		return p, errors.New("a network name is 1 to 32 bytes")
 	case !slices.Contains([]string{"", "2.4", "5", "6"}, p.Band):
@@ -338,8 +350,19 @@ func (c *ConnectStance) Run(ctx context.Context, set wire.StanceSet, emit func(w
 	}
 	password = ""
 
+	// With path: all, belfry must be reached over the new connection, or
+	// the sentinel goes back to how it was connected (docs/04).
+	ctx, give := context.WithCancelCause(ctx)
+	defer give(nil)
+	if p.Path == "all" {
+		go j.watchReach(ctx, give)
+	}
+
 	for {
 		ev, err := radio.Next(ctx)
+		if errors.Is(context.Cause(ctx), errUnreachable) {
+			return errUnreachable
+		}
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -363,7 +386,10 @@ type joining struct {
 	connectedAt                   time.Time
 	bssid                         string
 
-	undo   func() error
+	undo func() error
+	// routed is when the route over the connection went on, in Unix
+	// nanoseconds, 0 while it is off: watchReach reads it.
+	routed atomic.Int64
 	lease  dhcp4.Lease
 	leased bool
 	stop   context.CancelFunc
@@ -464,12 +490,20 @@ func (j *joining) up(ctx context.Context) {
 	j.lease, j.leased = lease, true
 	j.phase("dhcp", asked, time.Now())
 
-	undo, err := c.Apply(iface, lease.Addr, lease.Router, netconf.TestMetric)
+	metric := uint32(netconf.TestMetric)
+	if j.p.Path == "all" {
+		metric = netconf.AllMetric
+	}
+	undo, err := c.Apply(iface, lease.Addr, lease.Router, metric)
 	if err != nil {
 		j.failed("dhcp", "the address couldn't be put on "+iface+": "+err.Error(), time.Now())
 		return
 	}
 	j.undo = undo
+	j.routed.Store(time.Now().UnixNano())
+	if j.p.Path == "all" && c.Moved != nil {
+		c.Moved()
+	}
 
 	if lease.Router.IsValid() {
 		sent := time.Now()
@@ -512,6 +546,7 @@ func (j *joining) down() {
 		j.stop = nil
 	}
 	if j.undo != nil {
+		j.routed.Store(0)
 		if err := j.undo(); err != nil {
 			j.c.Log.Warn("the connection's address couldn't be taken off", "iface", j.p.iface, "err", err)
 		}
@@ -524,3 +559,41 @@ func (j *joining) down() {
 		j.leased = false
 	}
 }
+
+// errUnreachable ends a path: all connect over which belfry wasn't
+// reached; the stance reverts, as unreachable (stance.go).
+var errUnreachable = errors.New("belfry wasn't reached over the new connection")
+
+// watchReach gives up the stance, as unreachable, once the route over the
+// connection has been on for Unreachable without belfry answering since.
+// Leaving takes the route off, and the sentinel reaches belfry the way it
+// did before, with the stance's events.
+func (j *joining) watchReach(ctx context.Context, give context.CancelCauseFunc) {
+	limit := j.c.Unreachable
+	if limit <= 0 {
+		limit = unreachableAfter
+	}
+	tick := time.NewTicker(min(limit/10, 5*time.Second))
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		routed := j.routed.Load()
+		if routed == 0 {
+			continue
+		}
+		since := time.Unix(0, routed)
+		if time.Since(since) > limit && !j.c.Reached().After(since) {
+			j.c.Log.Warn("belfry wasn't reached over the new connection; going back", "iface", j.p.iface, "after", limit)
+			give(errUnreachable)
+			return
+		}
+	}
+}
+
+// unreachableAfter is how long a path: all connect may go without
+// reaching belfry (docs/04).
+const unreachableAfter = 2 * time.Minute

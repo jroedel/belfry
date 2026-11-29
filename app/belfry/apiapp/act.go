@@ -36,6 +36,7 @@ type connectInput struct {
 	FT       *bool    `json:"fast_roaming,omitempty" jsonschema:"true to join only with fast roaming (802.11r), false only without; empty as the network offers"`
 	PMF      string   `json:"pmf,omitempty" jsonschema:"required, capable or off; capable unless given"`
 	MAC      string   `json:"mac,omitempty" jsonschema:"own (the default) or random"`
+	Path     string   `json:"path,omitempty" jsonschema:"test (the default): only the probes use the new connection, and the sentinel keeps reaching belfry as it does; all: everything goes over it, belfry included, the whole client's view. With all, a sentinel that can't reach belfry over it within 2 minutes goes back by itself, as unreachable. Use all only when asked, or when the sentinel has no other connection"`
 	Minutes  int      `json:"minutes,omitempty" jsonschema:"how long before the sentinel goes back to passive by itself: 5 to 240, 30 unless given"`
 	Reason   string   `json:"reason" jsonschema:"why, in a sentence; the site's admins read it in the audit"`
 }
@@ -113,7 +114,7 @@ var connectSentinel = tool[connectInput, connectOutput]{
 		st, err := a.Sentinels.Connect(ctx, a.Now(), c.actor, c.access, siteID, sentinelID, sentinelbus.ConnectRequest{
 			Params: wire.ConnectParams{
 				Network: in.Network, Iface: in.Iface, Band: in.Band, BSSIDs: in.BSSIDs,
-				Security: in.Security, FT: in.FT, PMF: in.PMF, MAC: in.MAC,
+				Security: in.Security, FT: in.FT, PMF: in.PMF, MAC: in.MAC, Path: in.Path,
 			},
 			For: time.Duration(in.Minutes) * time.Minute, Reason: in.Reason,
 		})

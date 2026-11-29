@@ -146,7 +146,10 @@ not destructive, since everything they start ends by itself.
   first traffic), `connected` (the first round of probes over it is in),
   or `refused` and `ended`. Under `observed` are the stance's join, stance
   and `check.ran` events and its probes' measurements, oldest first.
-  Wi-Fi with `path: test` only, for now; `join_loop` comes with test runs.
+  Wi-Fi only, for now. `path` is `test` unless given; `all`, which moves
+  the sentinel's own connection too, only when asked for, and it reverts
+  as `unreachable` when belfry can't be reached over it.
+  `join_loop` comes with test runs.
 - `check_now` and `scan_now` send `check.now` and `scan.now`
   ([05](05-sentinel-protocol.md)) and wait up to 30 seconds for every
   round: one on the sentinel's own link, and one more over a connect
