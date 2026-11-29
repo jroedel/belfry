@@ -33,6 +33,12 @@ type StanceRunner interface {
 	Run(ctx context.Context, set wire.StanceSet, emit func(wire.Item)) error
 }
 
+// stanceChecker is a StanceRunner that can refuse a stance's parameters
+// before the stance is accepted, rather than end it at once.
+type stanceChecker interface {
+	Check(set wire.StanceSet) error
+}
+
 // stanceFile keeps the running stance's id and end across a restart.
 const stanceFile = "stance.json"
 
@@ -88,6 +94,11 @@ func (r *Runner) startStance(ctx context.Context, set wire.StanceSet) string {
 		return fmt.Sprintf("this sentinel can't run %s here", set.Stance.String())
 	case !set.Until.After(r.Client.Now()):
 		return "its end has passed already"
+	}
+	if c, ok := runner.(stanceChecker); ok {
+		if err := c.Check(set); err != nil {
+			return err.Error()
+		}
 	}
 
 	r.stanceMu.Lock()

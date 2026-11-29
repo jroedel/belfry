@@ -22,6 +22,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -42,6 +43,7 @@ import (
 	"github.com/jroedel/belfry/app/sentinel/hub"
 	"github.com/jroedel/belfry/app/sentinel/service"
 	"github.com/jroedel/belfry/business/stores/lite/outbox"
+	"github.com/jroedel/belfry/business/wire"
 	"github.com/jroedel/belfry/foundation/ifaces"
 	"github.com/jroedel/belfry/foundation/logger"
 	"github.com/jroedel/belfry/foundation/netinfo"
@@ -205,7 +207,7 @@ func enrol(args []string, stdout io.Writer) error {
 	}
 
 	fmt.Fprintf(stdout, "Enrolled as %s with %s, and installed as the service sentinel.\n", id.Name, id.Hub)
-	installed(stdout, started)
+	installed(stdout, host, started)
 	return nil
 }
 
@@ -231,7 +233,11 @@ func self() (string, error) {
 	return filepath.EvalSymlinks(p)
 }
 
-func installed(stdout io.Writer, started bool) {
+func installed(stdout io.Writer, host service.Host, started bool) {
+	if radios := host.StanceRadioNames(); len(radios) > 0 {
+		fmt.Fprintf(stdout, "For stances it joins networks on %s, with a wpa_supplicant of its own; NetworkManager leaves %s alone.\n",
+			strings.Join(radios, ", "), map[bool]string{true: "it", false: "them"}[len(radios) == 1])
+	}
 	if started {
 		fmt.Fprintln(stdout, "It is running now and starts at every boot; nothing more needs doing.")
 	} else {
@@ -263,7 +269,7 @@ func installSentinel(args []string, stdout io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "Installed %s as the service sentinel.\n", version)
-	installed(stdout, started)
+	installed(stdout, host, started)
 	return nil
 }
 
@@ -487,6 +493,20 @@ func runSentinel(args []string, stderr io.Writer) error {
 		link.Settings = r.Settings
 		link.Capabilities = r.SetCapabilities
 		link.VLANs = runtime.GOOS == "linux"
+	}
+	// The stances it can run. A fixture runs none; neither does a system
+	// whose radios this build can't drive yet (docs/13).
+	if link != nil && runtime.GOOS == "linux" {
+		key, err := ecdh.X25519().NewPrivateKey(id.SealKey)
+		if err != nil {
+			return fmt.Errorf("the identity's seal key: %w", err)
+		}
+		r.Stances = map[wire.Stance]sentinel.StanceRunner{
+			wire.StanceConnect: &sentinel.ConnectStance{
+				Log: log, SealKey: key, Route: netinfo.DefaultRoute, Settings: r.Settings,
+				CtrlDir: sentinel.WPACtrlDir, LocalDir: *state,
+			},
+		}
 	}
 	if u, why := selfUpdates(); u != nil {
 		r.Updates = u

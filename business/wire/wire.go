@@ -235,6 +235,43 @@ type StanceSet struct {
 	Audit string `json:"audit"`
 }
 
+// ConnectParams are a connect stance's parameters (docs/04, "Connect").
+type ConnectParams struct {
+	// Via is "wifi"; a wired connect to a VLAN comes with declared VLANs.
+	Via string `json:"via"`
+
+	// Iface is the radio to use; empty picks a wireless interface that
+	// doesn't carry the sentinel's own route to belfry.
+	Iface string `json:"iface,omitzero"`
+
+	// Network is the network's name, from the site's declared state.
+	Network string `json:"network"`
+
+	// Band limits the join to "2.4", "5" or "6"; BSSIDs to these access
+	// points.
+	Band   string   `json:"band,omitzero"`
+	BSSIDs []string `json:"bssids,omitzero"`
+
+	// Security is how to join: open, owe, wpa2-psk, wpa3-sae or
+	// wpa3-transition; empty tries WPA2 and WPA3 with a password, and
+	// open without one.
+	Security string `json:"security,omitzero"`
+
+	// FT is fast roaming: true only with it, false only without it, nil
+	// as the network offers.
+	FT *bool `json:"fast_roaming,omitzero"`
+
+	// PMF is required, capable or off; empty is capable.
+	PMF string `json:"pmf,omitzero"`
+
+	// MAC is "own", the default, or "random".
+	MAC string `json:"mac,omitzero"`
+
+	// Path is "test": only the checks use the new connection, and the
+	// sentinel reaches belfry as before. "all" arrives later.
+	Path string `json:"path"`
+}
+
 // StanceStop is stance.stop's body.
 type StanceStop struct {
 	ID string `json:"id"`

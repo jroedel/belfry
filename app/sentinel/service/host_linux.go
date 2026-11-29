@@ -6,12 +6,31 @@ import (
 	"os/user"
 	"strconv"
 
+	"github.com/jroedel/belfry/foundation/ifaces"
+	"github.com/jroedel/belfry/foundation/netinfo"
 	"github.com/jroedel/belfry/foundation/oscmd"
 )
 
 // Default is this machine.
 func Default() (Host, error) {
-	return Host{Run: oscmd.Exec{}, LookupUser: lookupUser, Chown: os.Lchown}, nil
+	return Host{Run: oscmd.Exec{}, LookupUser: lookupUser, Chown: os.Lchown, StanceRadios: stanceRadios}, nil
+}
+
+// stanceRadios are this machine's Wi-Fi interfaces but the one its default
+// route goes over, which a stance must never take.
+func stanceRadios() ([]string, error) {
+	list, err := ifaces.System().List()
+	if err != nil {
+		return nil, err
+	}
+	route, _ := netinfo.DefaultRoute()
+	var out []string
+	for _, i := range list {
+		if i.Wireless && i.Name != route.Iface {
+			out = append(out, i.Name)
+		}
+	}
+	return out, nil
 }
 
 func lookupUser(name string) (uid, gid int, found bool, err error) {

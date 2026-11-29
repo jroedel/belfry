@@ -96,6 +96,11 @@ type Host struct {
 
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
+
+	// StanceRadios finds the Wi-Fi radios to set up for stances
+	// (radios.go): those that don't carry the default route. Nil sets up
+	// none.
+	StanceRadios func() ([]string, error)
 }
 
 func (h Host) path(p string) string { return filepath.Join(h.Root, p) }
@@ -152,6 +157,9 @@ func (h Host) Install(ctx context.Context, self string) (started bool, err error
 	}
 
 	if err := u.Ctl(ctx, "enable", "--now", UnitPath); err != nil {
+		return false, err
+	}
+	if _, err := h.setUpRadios(ctx); err != nil {
 		return false, err
 	}
 	if err := u.Ctl(ctx, "enable", UnitService); err != nil {
@@ -250,6 +258,7 @@ func (h Host) Uninstall(ctx context.Context) (found bool, err error) {
 	if _, err := os.Stat(h.path(HelperDir)); err == nil {
 		_ = u.Ctl(ctx, "stop", rollbackUnit+".timer")
 	}
+	errs = append(errs, h.removeRadios(ctx))
 	errs = append(errs, u.Remove(UnitService, UnitPath, UnitHelper))
 	if len(present) > 0 {
 		errs = append(errs, u.Ctl(ctx, "daemon-reload"))

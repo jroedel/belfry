@@ -47,6 +47,9 @@ type Event struct {
 	Reason string
 	// Locally is true when this end ended the link.
 	Locally bool
+	// FreqMHz is the frequency an attempt is on, from Authenticating and
+	// Associating; 0 otherwise.
+	FreqMHz int
 
 	// Text is the event as the supplicant sent it, without its priority.
 	Text string
@@ -71,8 +74,10 @@ func ParseEvent(raw string) (Event, bool) {
 	switch {
 	case strings.HasPrefix(text, "SME: Trying to authenticate with "):
 		ev.Kind, ev.BSSID = Authenticating, firstWord(strings.TrimPrefix(text, "SME: Trying to authenticate with "))
+		ev.FreqMHz, _ = strconv.Atoi(field(text, "freq"))
 	case strings.HasPrefix(text, "Trying to associate with "):
 		ev.Kind, ev.BSSID = Associating, firstWord(strings.TrimPrefix(text, "Trying to associate with "))
+		ev.FreqMHz, _ = strconv.Atoi(field(text, "freq"))
 	case strings.HasPrefix(text, "Associated with "):
 		ev.Kind, ev.BSSID = Associated, firstWord(strings.TrimPrefix(text, "Associated with "))
 	case strings.HasPrefix(text, "CTRL-EVENT-CONNECTED"):

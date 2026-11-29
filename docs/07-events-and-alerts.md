@@ -28,7 +28,7 @@ belfry remembers what it last said of each sentinel, so each is said once.
 
 | Family | Types (examples) | From |
 |---|---|---|
-| **join** | `join.attempt`, `join.phase` (auth, assoc, handshake, dhcp, first_traffic, with timing and status), `join.failed`, `join.disconnected` (reason, after how long, phase, locally generated or not), `join.roamed`, `join.band_changed` | sentinel (R1, R4) |
+| **join** | `join.attempt`, `join.phase` (auth, assoc, handshake, dhcp, first_traffic, with timing and status), `join.failed`, `join.disconnected` (reason, after how long, phase, locally generated or not), `join.roamed`, `join.band_changed`. Built for a connect stance: `join.attempt` `{network, bssid, band}`; `join.phase` `{phase, ms, status}`; `join.failed` `{phase, reason, after_ms}`; `join.disconnected` `{bssid, reason, after_ms, phase, locally_generated}` | sentinel (R1, R4) |
 | **link** | `link.up`, `link.down`, `link.speed_changed`, `link.vlan_changed`, `link.dhcp_changed`, `link.weak` (signal below threshold for a while) | sentinel (R4–R6) |
 | **probe** | `probe.failing`, `probe.recovered` for gateway, dns, dot, http; `probe.captive_portal` | sentinel (R3) |
 | **port** | `port.bpdu_seen`, `port.topology_change`, `port.lldp_changed`, `port.second_dhcp` | sentinel (R8) |
@@ -74,8 +74,9 @@ defaults, and are edited by the site's admins:
 
 Seven rules work today: **sentinel offline**, **probe failing**, **update
 rolled back**, **join failure loop**, **drift**, **wired link degraded**
-and **stance didn't revert**. The join rule is in place but fires only once
-sentinels report joins, which comes with M7. The drift rules fire only at a
+and **stance didn't revert**. The join rule fires on joins a sentinel
+reports, which today happen during a connect stance: a network that keeps
+refusing it raises the alert. The drift rules fire only at a
 site with an approved declared state
 ([06](06-sites-and-declared-state.md)). Segmentation and port topology
 arrive with the stances that raise their events.

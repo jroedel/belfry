@@ -178,7 +178,9 @@ func (r *Runner) Run(ctx context.Context) error {
 				r.Log.Error("an item could not be queued", "source", source, "err", err)
 				return
 			}
-			if item.Kind == wire.KindEvent.String() {
+			// An event, and anything an active stance reports, goes soon:
+			// a stance's results are wanted at once (docs/05, "Commands").
+			if item.Kind == wire.KindEvent.String() || (item.Stance != "" && item.Stance != wire.StancePassive.String()) {
 				select {
 				case nudge <- struct{}{}:
 				default:

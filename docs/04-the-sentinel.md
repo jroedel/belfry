@@ -249,6 +249,40 @@ off". Its parameters:
   it got, and the first round of probes are sent as soon as they happen, not
   with the next batch ([05](05-sentinel-protocol.md)).
 
+**As built (Linux, `path: test`, Wi-Fi).** The sentinel joins through the
+wpa_supplicant `sentinel install` runs for each stance radio
+([11](11-install-update-and-releases.md)), so the service joins networks
+without root. The parameters, as `stance.set` carries them
+([05](05-sentinel-protocol.md)): `via` (`wifi`), `iface` (empty picks a
+stance radio), `network`, `band`, `bssids`, `security` (`open`, `owe`,
+`wpa2-psk`, `wpa3-sae`, `wpa3-transition`; empty tries WPA2 and WPA3 with a
+password, open without), `fast_roaming` (on only, off only, or as offered),
+`pmf` (`required`, `capable`, `off`) and `mac` (`own` or `random`).
+Enterprise networks and `path: all` are refused before the stance starts;
+so is a stance with no Wi-Fi radio to spare, or one that needs a password
+and carries none.
+
+- Every attempt is reported as it happens: `join.attempt` (`network`,
+  `bssid`, `band`), then a `join.phase` for each of `auth`, `assoc`,
+  `handshake`, `dhcp` and `first_traffic` (`ms`, `status`), or a
+  `join.failed` (`phase`, `reason`, `after_ms`) where it stopped. A wrong
+  password is a `handshake` failure, `WRONG_KEY`. wpa_supplicant tries
+  again by itself; each try is reported, and the stance goes on until its
+  end.
+- Joined, the sentinel gets an address by DHCP and puts it, with a default
+  route, on the radio at metric 4000, so its own routes, the one to belfry
+  included, still win. The first traffic is a ping to the network's
+  gateway. Then the passive probes run over that radio alone (each bound
+  to it), against the network's own gateway and DNS servers and the site's
+  targets, with the stance `connect`.
+- A disconnection is `join.disconnected` (`bssid`, `reason`, `after_ms`,
+  `phase`, `locally_generated`); the address comes off until the next
+  join.
+- Events and observations from a stance go to belfry within seconds, not
+  with the minute's batch.
+- When the stance ends, the sentinel leaves the network, takes the address
+  off and gives the lease back.
+
 ### Segmentation on a trunk port
 
 A sentinel plugged into a trunk port (its native VLAN plus tagged VLANs) can
