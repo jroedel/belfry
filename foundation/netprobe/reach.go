@@ -6,7 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"syscall"
+	"slices"
 	"time"
 )
 
@@ -59,8 +59,7 @@ func TryPing(ctx context.Context, addr netip.Addr) (Reach, time.Duration, error)
 func classify(ctx context.Context, err error) (Reach, error) {
 	var ne net.Error
 	switch {
-	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.EHOSTUNREACH),
-		errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTDOWN):
+	case slices.ContainsFunc(refusals, func(r error) bool { return errors.Is(err, r) }):
 		return Unreachable, nil
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded),
 		errors.As(err, &ne) && ne.Timeout(), ctx.Err() != nil:

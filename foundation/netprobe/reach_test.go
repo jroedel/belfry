@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"os"
-	"syscall"
 	"testing"
 )
 
@@ -44,7 +43,7 @@ func TestTryTCP(t *testing.T) {
 	if r, _ := classify(ctx, errors.New("anything, once the try's time is up")); r != Filtered {
 		t.Errorf("an error after the deadline = %q", r)
 	}
-	if r, _ := classify(t.Context(), &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.EHOSTUNREACH)}); r != Unreachable {
+	if r, _ := classify(t.Context(), &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", refusals[1])}); r != Unreachable {
 		t.Errorf("no route to host = %q", r)
 	}
 	if _, err := classify(t.Context(), errors.New("no such host")); err == nil {
