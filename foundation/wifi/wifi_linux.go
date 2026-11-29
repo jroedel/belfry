@@ -1,6 +1,7 @@
 package wifi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -47,6 +48,38 @@ func (n nl) find(name string) (*mwifi.Interface, error) {
 		}
 	}
 	return nil, fmt.Errorf("%s is not a Wi-Fi interface", name)
+}
+
+func (n nl) AccessPoints(name string) ([]AP, error) {
+	ifi, err := n.find(name)
+	if err != nil {
+		return nil, err
+	}
+	bsss, err := n.c.AccessPoints(ifi)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AP, 0, len(bsss))
+	for _, b := range bsss {
+		akms := make([]uint32, 0, len(b.RSN.AKMs))
+		for _, a := range b.RSN.AKMs {
+			akms = append(akms, uint32(a))
+		}
+		out = append(out, AP{
+			SSID: b.SSID, BSSID: b.BSSID.String(), FreqMHz: b.Frequency,
+			SignalDBm: int(b.Signal / 100), Age: b.LastSeen,
+			Security: Classify(b.RSN.IsInitialized(), akms, b.RSN.Capabilities),
+		})
+	}
+	return out, nil
+}
+
+func (n nl) Scan(ctx context.Context, name string) error {
+	ifi, err := n.find(name)
+	if err != nil {
+		return err
+	}
+	return n.c.Scan(ctx, ifi)
 }
 
 func (n nl) Station(name string) (Station, error) {

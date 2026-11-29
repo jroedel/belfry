@@ -1,6 +1,7 @@
 package sentinel
 
 import (
+	"context"
 	"encoding/json/v2"
 	"log/slog"
 	"net/netip"
@@ -14,11 +15,25 @@ import (
 	"github.com/jroedel/belfry/foundation/wifi"
 )
 
-// fakeWiFi answers Station from a map the test changes.
-type fakeWiFi struct{ stations map[string]wifi.Station }
+// fakeWiFi answers from maps the test changes. A scan makes aps what
+// afterScan holds.
+type fakeWiFi struct {
+	stations       map[string]wifi.Station
+	radios         []string
+	aps, afterScan map[string][]wifi.AP
+	scans          int
+}
 
-func (f *fakeWiFi) Interfaces() ([]string, error) { return nil, nil }
-func (f *fakeWiFi) Close() error                  { return nil }
+func (f *fakeWiFi) Interfaces() ([]string, error) { return f.radios, nil }
+func (f *fakeWiFi) AccessPoints(name string) ([]wifi.AP, error) {
+	return f.aps[name], nil
+}
+func (f *fakeWiFi) Scan(_ context.Context, name string) error {
+	f.scans++
+	f.aps[name] = f.afterScan[name]
+	return nil
+}
+func (f *fakeWiFi) Close() error { return nil }
 func (f *fakeWiFi) Station(name string) (wifi.Station, error) {
 	st := f.stations[name]
 	st.Iface = name
