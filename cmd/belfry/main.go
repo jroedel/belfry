@@ -40,6 +40,7 @@ import (
 	"github.com/jroedel/belfry/business/stores/pg/sentineldb"
 	"github.com/jroedel/belfry/business/stores/pg/sitedb"
 	"github.com/jroedel/belfry/business/stores/pg/userdb"
+	"github.com/jroedel/belfry/business/wire"
 	"github.com/jroedel/belfry/foundation/build"
 	"github.com/jroedel/belfry/foundation/logger"
 	"github.com/jroedel/belfry/foundation/mail"
@@ -403,13 +404,19 @@ type deps struct {
 // sentinels, the settings carry the site's update hold, a sentinel rolling
 // an update back holds its site, an acknowledge link's person is checked
 // against what they may do, and a newly approved declared state is checked
-// for drift at once. The tests' server is wired with it too.
+// for drift at once and its thresholds sent to the site's sentinels. The
+// tests' server is wired with it too.
 func connect(log *slog.Logger, sites *sitebus.Business, sentinels *sentinelbus.Business, alerts *alertbus.Business, declared *declaredbus.Business) {
 	alerts.UseAccess(sites.Access)
 	declared.OnApproved(func(siteID uuid.UUID) {
 		if _, _, err := declared.CheckSite(context.Background(), time.Now(), siteID); err != nil {
 			log.Error("checking a site for drift after an approval", "site", siteID.String(), "err", err)
 		}
+	})
+	declared.OnApproved(sentinels.WakeSite)
+	sentinels.UseThresholds(func(ctx context.Context, siteID uuid.UUID) (wire.Thresholds, error) {
+		t, err := declared.SiteThresholds(ctx, siteID)
+		return wire.Thresholds{WeakDBm: t.WeakDBm}, err
 	})
 	sites.OnProbesChanged(sentinels.WakeSite)
 	sentinels.UseUpdateHold(sites.SiteHold)

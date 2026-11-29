@@ -332,7 +332,7 @@ batch of their own, rather than waiting for the minute. Commands:
 | `stance.stop` | revert to passive now |
 | `check.now`, `scan.now` | run the probes, or scan, at once and send the results ([08](08-claude-and-mcp.md)) |
 | `ssh.listen` | Windows only: forward the tailnet's port 22 to the local OpenSSH server for one person until a time ([13](13-windows-sentinels.md)) |
-| `settings.update` | probe targets, cadences, log filters |
+| `settings.update` | probe targets, cadences, log filters, the update hold, the weak signal |
 | `place.tag` | for a walkabout: the place name and time, tagged by a person on a phone |
 | `update.check` | look for a new release now ([11](11-install-update-and-releases.md)) |
 | `sentinel.uninstall` | none: remove yourself from the machine ("Retiring", above) |
@@ -368,7 +368,12 @@ POST /v1/sentinel/ack
   itself (a development build, or not the installed service) refuses it.
 - **`settings.update`** carries the site's settings whole, including
   `update_hold`, the highest release the site's sentinels may install
-  (absent for none). belfry sends it
+  (absent for none), and `thresholds`, the part of the site's declared
+  thresholds a sentinel judges itself: today `{"weak_dbm": -70}`, absent
+  while the site declares none ([06](06-sites-and-declared-state.md)). A
+  sentinel ignores a member it doesn't know, so an older one keeps its own
+  default. Approving a version of the declared state wakes the site's
+  sentinels, so new thresholds reach them within a long poll. belfry sends it
   whenever the version the sentinel last acknowledged differs from the
   site's, so a sentinel that was off when the settings changed gets them
   when it is back, and one enrolled before a change gets it at once. The

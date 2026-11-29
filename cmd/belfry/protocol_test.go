@@ -345,7 +345,7 @@ func TestAlertsInTheConsole(t *testing.T) {
 		t.Errorf("after acknowledging, the alerts page shows:\n%s", page)
 	}
 
-	rules := url.Values{"offline": {"1"}, "gateway_minutes": {"5"}, "other_minutes": {"10"}, "join_count": {"0"}, "join_within_minutes": {"10"}, "join_clear_minutes": {"30"}}
+	rules := url.Values{"offline": {"1"}, "gateway_minutes": {"5"}, "other_minutes": {"10"}, "join_count": {"0"}, "join_within_minutes": {"10"}, "join_clear_minutes": {"30"}, "drift_minutes": {"30"}}
 	if resp, _ := s.do("POST", site+"/alert-rules", rules, owner); resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("zero failed joins = %d; want 422", resp.StatusCode)
 	}

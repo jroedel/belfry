@@ -25,8 +25,22 @@ func (b *Business) Settings(ctx context.Context, siteID uuid.UUID) (wire.Setting
 			return wire.Settings{}, err
 		}
 	}
+	if b.thresholds != nil {
+		if s.Thresholds, err = b.thresholds(ctx, siteID); err != nil {
+			return wire.Settings{}, err
+		}
+	}
 	s.Version, err = settingsVersion(s)
 	return s, err
+}
+
+// UseThresholds makes fn the source of each site's thresholds, which the
+// settings carry. Without one, or while a site declares none, the
+// settings leave them out and so keep the Version they had: a site's
+// sentinels are sent new settings only once its declared state says
+// something they use.
+func (b *Business) UseThresholds(fn func(ctx context.Context, siteID uuid.UUID) (wire.Thresholds, error)) {
+	b.thresholds = fn
 }
 
 // settingsVersion names s by its content: the first 8 bytes of the SHA-256

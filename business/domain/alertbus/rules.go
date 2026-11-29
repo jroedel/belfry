@@ -14,7 +14,10 @@ import (
 
 // Rules are a site's alert rules (docs/07, "Rules"): each on or off, with
 // its durations. These are the rules whose events exist so far; the rest
-// of docs/07's table arrives with declared state and stances.
+// of docs/07's table arrives with the stances that raise their events.
+//
+// Rules saved before a rule existed don't mention it; they are read over
+// DefaultRules, so the new rule starts at belfry's default for them too.
 type Rules struct {
 	// Sentinel offline: belfry said sentinel.offline; clears on
 	// sentinel.back. Urgent when the site has no other sentinel reporting.
@@ -36,6 +39,16 @@ type Rules struct {
 	JoinCount         int  `json:"join_count"`
 	JoinWithinMinutes int  `json:"join_within_minutes"`
 	JoinClearMinutes  int  `json:"join_clear_minutes"`
+
+	// Drift: a drift.* open for DriftMinutes; clears when the drift does.
+	// A wired link's speed and duplex are the wired rule's instead.
+	Drift        bool `json:"drift"`
+	DriftMinutes int  `json:"drift_minutes"`
+
+	// Wired link degraded: a wired link's speed below the declared speed,
+	// or its duplex not the declared one, as soon as the drift opens;
+	// clears when the drift does.
+	Wired bool `json:"wired"`
 }
 
 // DefaultRules are docs/07's: every rule on, with its numbers.
@@ -45,6 +58,8 @@ func DefaultRules() Rules {
 		Probe:   true, GatewayMinutes: 5, OtherMinutes: 10,
 		Rollback: true,
 		Join:     true, JoinCount: 3, JoinWithinMinutes: 10, JoinClearMinutes: 30,
+		Drift: true, DriftMinutes: 30,
+		Wired: true,
 	}
 }
 
@@ -60,6 +75,7 @@ func (r Rules) Check() (Rules, error) {
 		{"the number of failed joins", r.JoinCount, 1, 100},
 		{"the minutes they fall within", r.JoinWithinMinutes, 1, 1440},
 		{"the quiet minutes that clear it", r.JoinClearMinutes, 1, 1440},
+		{"the drift's minutes", r.DriftMinutes, 1, 1440},
 	} {
 		if n.v < n.min || n.v > n.max {
 			return r, fmt.Errorf("%w: %s must be from %d to %d", ErrInvalid, n.what, n.min, n.max)

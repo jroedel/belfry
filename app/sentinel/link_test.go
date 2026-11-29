@@ -198,6 +198,44 @@ func TestAWeakLinkIsSaidOnceAMinuteIn(t *testing.T) {
 	}
 }
 
+func TestTheSitesWeakThresholdIsUsed(t *testing.T) {
+	r := newLinkRig(t)
+	settings := wire.Settings{Thresholds: wire.Thresholds{WeakDBm: -65}}
+	r.w.Settings = func() wire.Settings { return settings }
+	r.radio.stations["wlan0"] = wifi.Station{Associated: true, SSID: "HOME-MAIN", BSSID: "00:00:5e:00:53:1a", FreqMHz: 5180, SignalDBm: -70}
+
+	weak := func() (said []map[string]string) {
+		for range 7 {
+			r.sample()
+			for _, it := range r.take() {
+				if it.Type == "link.weak" {
+					var body map[string]string
+					if err := json.Unmarshal(it.Body, &body); err != nil {
+						t.Fatal(err)
+					}
+					said = append(said, body)
+				}
+			}
+		}
+		return said
+	}
+
+	// −70 is fine by the default, weak by the site's −65.
+	if got := weak(); len(got) != 1 || got[0]["below_dbm"] != "-65" {
+		t.Errorf("at −70 dBm with the site's −65 = %v; want one link.weak below −65", got)
+	}
+
+	// The site's declared state changes back: the next round uses it.
+	settings = wire.Settings{}
+	r.radio.stations["wlan0"] = wifi.Station{Associated: true, SSID: "HOME-MAIN", BSSID: "00:00:5e:00:53:1a", FreqMHz: 5180, SignalDBm: -60}
+	r.sample()
+	r.take()
+	r.radio.stations["wlan0"] = wifi.Station{Associated: true, SSID: "HOME-MAIN", BSSID: "00:00:5e:00:53:1a", FreqMHz: 5180, SignalDBm: -70}
+	if got := weak(); len(got) != 0 {
+		t.Errorf("at −70 dBm with no site threshold = %v; want nothing (−75 is the default)", got)
+	}
+}
+
 func TestTheMinuteIsSummarised(t *testing.T) {
 	r := newLinkRig(t)
 	for i := range 6 {

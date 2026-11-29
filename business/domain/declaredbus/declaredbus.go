@@ -161,6 +161,17 @@ func (b *Business) Current(ctx context.Context, a sitebus.Access, siteID uuid.UU
 	return v, nil
 }
 
+// SiteThresholds is the site's declared thresholds, zero where its current
+// version says nothing or there is none. It is belfry's own read, for the
+// settings sentinels are sent, so it takes no person's access.
+func (b *Business) SiteThresholds(ctx context.Context, siteID uuid.UUID) (Thresholds, error) {
+	v, err := b.storer.Current(ctx, siteID)
+	if err != nil {
+		return Thresholds{}, fmt.Errorf("reading the declared thresholds: %w", err)
+	}
+	return v.Doc.Thresholds, nil
+}
+
 // Version is one of the site's versions, for a person who may see it.
 func (b *Business) Version(ctx context.Context, a sitebus.Access, siteID uuid.UUID, number int) (Version, error) {
 	if !a.CanView(siteID) {

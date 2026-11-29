@@ -60,9 +60,12 @@ change shows within ten seconds rather than at once.
   interface went away), `link.speed_changed` (`from_mbps`, `to_mbps`),
   `join.roamed` (another BSSID of the same network: `ssid`, `from`, `to`)
   and `join.band_changed` (`from`, `to`).
-- **`link.weak`**: below −75 dBm for a minute, said once until the
-  signal recovers. The threshold is a placeholder until declared state sets
-  it per site (open questions).
+- **`link.weak`** (`signal_dbm`, `below_dbm`): below the site's weak
+  signal for a minute, said once until the signal recovers. The weak signal
+  is the `weak_dbm` threshold of the site's declared state
+  ([06](06-sites-and-declared-state.md)), which reaches the sentinel in its
+  settings; −75 dBm when the site declares none. A change takes effect at
+  the next reading, without a restart.
 - **Metrics**, a minute's summary each: `wifi.rssi_dbm`, `wifi.tx_mbps`,
   `wifi.rx_mbps`, `wifi.retries` (transmit retries in each ten seconds),
   and `wired.speed_mbps`.
@@ -327,9 +330,6 @@ On Linux (Windows: [13](13-windows-sentinels.md)):
   passive.
 
 ## Open questions
-
-- What signal makes a Wi-Fi link weak? −75 dBm for a minute is a
-  placeholder until a site's declared state can say.
 
 - Is the built-in Pi radio good enough for the link role, or should every
   pi5 carry two USB adapters?

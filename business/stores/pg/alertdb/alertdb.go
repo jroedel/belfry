@@ -92,7 +92,7 @@ func (s *Store) SiteRules(ctx context.Context) (map[uuid.UUID]alertbus.Rules, er
 		if err := rows.Scan(&id, &raw); err != nil {
 			return nil, err
 		}
-		var r alertbus.Rules
+		r := alertbus.DefaultRules()
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return nil, err
 		}
@@ -112,7 +112,7 @@ func (s *Store) Rules(ctx context.Context, siteID uuid.UUID) (*alertbus.Rules, e
 	case raw == nil:
 		return nil, nil
 	}
-	var r alertbus.Rules
+	r := alertbus.DefaultRules()
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return nil, err
 	}

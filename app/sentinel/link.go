@@ -44,11 +44,14 @@ type LinkWatch struct {
 	// metrics are summarised (a minute).
 	Every, Summary time.Duration
 
-	// A Wi-Fi link is weak below WeakDBm (−75 dBm) for WeakFor (a
-	// minute): a placeholder until declared state sets thresholds per site
-	// (docs/04, open questions).
-	WeakDBm int
-	WeakFor time.Duration
+	// A Wi-Fi link is weak below WeakDBm for WeakFor (a minute). WeakDBm
+	// comes from the site's declared state through Settings, read each
+	// round so an approved change takes effect without a restart; WeakDBm
+	// here is used when the settings carry none, and −75 dBm when neither
+	// does.
+	Settings func() wire.Settings
+	WeakDBm  int
+	WeakFor  time.Duration
 
 	mu      sync.Mutex
 	missing map[string]bool
@@ -268,7 +271,8 @@ func (w *LinkWatch) measure(emit func(wire.Item), name string, iw *watched, st l
 	}
 	iw.lastRetries, iw.haveRetries = sta.Retries, true
 
-	if sta.SignalDBm == 0 || sta.SignalDBm >= w.WeakDBm {
+	below := w.weakDBm()
+	if sta.SignalDBm == 0 || sta.SignalDBm >= below {
 		iw.weakSince, iw.weakSaid = time.Time{}, false
 		return
 	}
@@ -278,9 +282,20 @@ func (w *LinkWatch) measure(emit func(wire.Item), name string, iw *watched, st l
 	if !iw.weakSaid && now.Sub(iw.weakSince) >= w.WeakFor {
 		iw.weakSaid = true
 		emit(event("link.weak", "", name, map[string]string{
-			"signal_dbm": strconv.Itoa(sta.SignalDBm), "below_dbm": strconv.Itoa(w.WeakDBm),
+			"signal_dbm": strconv.Itoa(sta.SignalDBm), "below_dbm": strconv.Itoa(below),
 		}))
 	}
+}
+
+// weakDBm is the signal below which a link is weak: the site's, else this
+// watch's own.
+func (w *LinkWatch) weakDBm() int {
+	if w.Settings != nil {
+		if v := w.Settings().Thresholds.WeakDBm; v != 0 {
+			return v
+		}
+	}
+	return w.WeakDBm
 }
 
 // summarise emits each interface's minute of numbers, and starts the next.

@@ -173,6 +173,12 @@ offline, drift stays as it was. Opening and clearing each raise a
 A network that is neither declared nor a neighbour's, heard at −70 dBm
 or better, raises `scan.new_network`, at most once a day per name.
 
+Drift that lasts becomes an alert, by the site's **drift** and **wired
+link degraded** rules ([07](07-events-and-alerts.md)). The weak-signal
+threshold is judged by the sentinel itself, so an approved version sends
+it to the site's sentinels in their settings
+([05](05-sentinel-protocol.md)); belfry judges the probe thresholds.
+
 ## Retention
 
 | Data | Kept |

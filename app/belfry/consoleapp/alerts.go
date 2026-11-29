@@ -92,6 +92,9 @@ func (a app) setAlertRules(w http.ResponseWriter, r request) {
 			JoinCount:         number(r.PostFormValue("join_count")),
 			JoinWithinMinutes: number(r.PostFormValue("join_within_minutes")),
 			JoinClearMinutes:  number(r.PostFormValue("join_clear_minutes")),
+			Drift:             r.PostFormValue("drift") != "",
+			DriftMinutes:      number(r.PostFormValue("drift_minutes")),
+			Wired:             r.PostFormValue("wired") != "",
 		}
 	}
 
