@@ -2,7 +2,9 @@ package sentinel
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,5 +79,39 @@ func TestOnlyTheNamedRadiosAreScanned(t *testing.T) {
 	w.scanAll(t.Context(), func(wire.Item) { n++ })
 	if n != 1 {
 		t.Errorf("scanned %d radios; want wlan1 alone", n)
+	}
+}
+
+// A scan that heard nothing says so with an empty list, and the list
+// survives encoding: v0.1.0's omitempty left it out, and belfry dropped
+// every such scan.
+func TestAQuietScanIsSentAsAnEmptyList(t *testing.T) {
+	w, _ := scanRig(nil, nil)
+	item, ok := w.scan(t.Context(), "wlan0")
+	if !ok {
+		t.Fatal("a scan that heard nothing sent nothing; want an empty list")
+	}
+	b, err := json.Marshal(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"aps":[]`) {
+		t.Errorf("the item on the wire = %s; want \"aps\":[]", b)
+	}
+}
+
+// A scan that failed, with nothing recent to fall back on, didn't listen:
+// it sends nothing rather than tell belfry the air is empty.
+func TestAFailedScanSendsNothing(t *testing.T) {
+	w, radio := scanRig(nil, nil)
+	radio.scanErr = errors.New("operation not possible due to RF-kill")
+	if item, ok := w.scan(t.Context(), "wlan0"); ok {
+		t.Errorf("a failed scan sent %+v; want nothing", item)
+	}
+
+	// With something heard in the last two rounds, that is still sent.
+	radio.aps["wlan0"] = []wifi.AP{ap("HOME-MAIN", "00:00:5e:00:53:1a", 5180, -61, 7*time.Minute)}
+	if _, ok := w.scan(t.Context(), "wlan0"); !ok {
+		t.Error("a failed scan with recent results sent nothing; want what was last heard")
 	}
 }

@@ -673,7 +673,7 @@ func (b *Business) ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 				highest = item.Seq
 			}
 
-			item = withoutNUL(item)
+			item = filled(withoutNUL(item))
 			kind, why := acceptable(now, item)
 			if why != "" {
 				// Which item and why, never what it said: the size and the
@@ -764,6 +764,20 @@ func acceptable(now time.Time, item wire.Item) (wire.Kind, string) {
 		return wire.Kind{}, "a NUL that couldn't be taken out"
 	}
 	return kind, ""
+}
+
+// filled gives a scan with no aps and a link with no state the empty
+// document they meant. v0.1.0 sentinels encoded both with json/v2's
+// omitempty, which leaves out [] and {}, so a scan that heard nothing and
+// an interface that went away arrived with nothing, and were dropped.
+func filled(item wire.Item) wire.Item {
+	switch {
+	case item.Kind == wire.KindScan.String() && len(item.APs) == 0:
+		item.APs = jsontext.Value(`[]`)
+	case item.Kind == wire.KindLink.String() && len(item.State) == 0:
+		item.State = jsontext.Value(`{}`)
+	}
+	return item
 }
 
 // withoutNUL takes NUL characters out of an item's text and JSON, since

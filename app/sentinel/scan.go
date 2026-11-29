@@ -120,11 +120,13 @@ func (w *ScanWatch) scan(ctx context.Context, name string) (wire.Item, bool) {
 		w.reportMissing("aps:"+name, "what "+name+" heard can't be read", err)
 		return wire.Item{}, false
 	}
+	failed := false
 	if !w.fresh(aps) {
 		sctx, cancel := context.WithTimeout(ctx, w.ScanTimeout)
 		err := w.WiFi.Scan(sctx, name)
 		cancel()
 		if err != nil {
+			failed = true
 			if ctx.Err() == nil {
 				w.Log.Warn("a scan didn't finish; what was last heard is sent", "iface", name, "err", err)
 			}
@@ -145,6 +147,14 @@ func (w *ScanWatch) scan(ctx context.Context, name string) (wire.Item, bool) {
 			SignalDBm: ap.SignalDBm, Security: ap.Kind, FT: ap.FT, PMF: ap.PMF,
 			AgeS: int(ap.Age.Seconds()),
 		})
+	}
+	// A scan that failed with nothing recent to fall back on heard nothing
+	// because it didn't listen, which is not the same as a quiet room: an
+	// empty list would tell belfry no network is there. Send nothing; the
+	// warning above is in the sentinel's journal (a radio blocked by
+	// rfkill, or an interface that is down).
+	if failed && len(out) == 0 {
+		return wire.Item{}, false
 	}
 	slices.SortFunc(out, func(a, b scannedAP) int { return b.SignalDBm - a.SignalDBm })
 

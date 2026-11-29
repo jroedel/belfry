@@ -217,11 +217,17 @@ type Item struct {
 	Source string `json:"source,omitempty"`
 	Line   string `json:"line,omitempty"`
 
-	// link: what an interface is attached to, now.
-	State jsontext.Value `json:"state,omitempty"`
+	// link: what an interface is attached to, now. An interface that went
+	// away is sent with {}.
+	//
+	// State and APs are omitzero, never omitempty: json/v2's omitempty
+	// leaves out a value that encodes as {} or [], and those say something
+	// here. v0.1.0 used omitempty, so a scan that heard nothing reached
+	// belfry with no aps at all, and belfry dropped it.
+	State jsontext.Value `json:"state,omitzero"`
 
-	// scan: the access points one scan heard.
-	APs jsontext.Value `json:"aps,omitempty"`
+	// scan: the access points one scan heard; [] when it heard none.
+	APs jsontext.Value `json:"aps,omitzero"`
 }
 
 // KindOf reads the item's kind, and reports false for one this build
