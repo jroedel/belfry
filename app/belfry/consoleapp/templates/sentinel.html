@@ -8,6 +8,12 @@
   · enrolled {{$d.Sentinel.EnrolledAt.Format "2006-01-02"}}
   {{if $d.Sentinel.ClockOffsetMS}}· <span class="error">its clock is {{$d.Sentinel.ClockOffsetMS}} ms off belfry's</span>{{end}}
   {{if not $d.Sentinel.RetiredAt.IsZero}}· <span class="error">retired {{$d.Sentinel.RetiredAt.Format "2006-01-02"}}</span>{{end}}</p>
+{{if and $d.Admin $d.Sentinel.RetiredAt.IsZero}}
+<form class="inline" method="post" action="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/update-check">
+  <button class="link">Check for updates now</button>
+  {{if not $d.Sentinel.UpdateCheckRequestedAt.IsZero}}<span class="muted">asked at {{$d.Sentinel.UpdateCheckRequestedAt.Format "15:04"}} UTC; it looks the next time it asks belfry for commands</span>{{end}}
+</form>
+{{end}}
 <p class="muted">Everything below is what the sentinel reported, shown as it sent it.</p>
 
 <h2>Links</h2>

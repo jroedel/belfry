@@ -1,13 +1,16 @@
 package sentineldb_test
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"log/slog"
 	"slices"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jroedel/belfry/business/domain/auditbus"
@@ -567,5 +570,117 @@ func TestGoodbyeRetires(t *testing.T) {
 	}
 	if retired, _ := f.audit.List(ctx, auditbus.Filter{Verb: auditbus.SentinelRetire}); len(retired) != 1 || retired[0].Actor.Kind != auditbus.ActorSentinel {
 		t.Errorf("goodbye was audited as %+v", retired)
+	}
+}
+
+// A site's hold rides in its sentinels' settings: setting it changes their
+// version, so each gets a settings.update. A sentinel rolling an update
+// back holds the site at the version it went back to.
+func TestTheUpdateHold(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	f.sentinels.UseUpdateHold(f.sites.SiteHold)
+	f.sentinels.OnRolledBack(func(ctx context.Context, siteID uuid.UUID, sentinel, from, to string) {
+		if err := f.sites.HoldAfterRollback(ctx, siteID, sentinel, from, to); err != nil {
+			t.Error(err)
+		}
+	})
+	b := f.enrol(t, "a-office")
+
+	before, _ := f.sentinels.Settings(ctx, f.site.ID)
+	if before.UpdateHold != "" {
+		t.Fatalf("a new site holds at %q", before.UpdateHold)
+	}
+
+	if err := f.sites.SetHold(ctx, f.now, f.owner, f.access, f.site.ID, "0.3"); !errors.Is(err, sitebus.ErrInvalid) {
+		t.Errorf("a hold that isn't a version = %v; want ErrInvalid", err)
+	}
+	if err := f.sites.SetHold(ctx, f.now, f.owner, f.access, f.site.ID, "v0.3.0"); err != nil {
+		t.Fatal(err)
+	}
+	held, _ := f.sentinels.Settings(ctx, f.site.ID)
+	if held.UpdateHold != "v0.3.0" || held.Version == before.Version {
+		t.Errorf("held settings = %+v; want the hold, and a new version", held)
+	}
+
+	// A rollback from v0.2.0 to v0.2.1 holds lower; one above the hold
+	// leaves it.
+	report := func(from, to string) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{"from": from, "to": to})
+		cur, _ := f.sentinels.Sentinel(ctx, f.access, f.site.ID, b.sentinel.ID)
+		item := wire.Item{Seq: cur.LastSeq + 1, Kind: "event", At: f.now, Type: "sentinel.update_rolled_back", Body: body}
+		if _, err := f.sentinels.Ingest(ctx, f.now, cur, batch(cur, item)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report("v0.4.0", "v0.4.1")
+	if hold, _ := f.sites.SiteHold(ctx, f.site.ID); hold != "v0.3.0" {
+		t.Errorf("a rollback above the hold made it %q", hold)
+	}
+	report("v0.2.0", "v0.2.1")
+	if hold, _ := f.sites.SiteHold(ctx, f.site.ID); hold != "v0.2.0" {
+		t.Errorf("after a rollback from v0.2.0, the hold is %q", hold)
+	}
+	entries, _ := f.audit.List(ctx, auditbus.Filter{Verb: auditbus.SiteUpdate})
+	var byBelfry int
+	for _, e := range entries {
+		if e.Actor.Kind == auditbus.ActorBelfry {
+			byBelfry++
+		}
+	}
+	if byBelfry != 1 {
+		t.Errorf("belfry's holds audited %d times; want once", byBelfry)
+	}
+
+	if err := f.sites.SetHold(ctx, f.now, f.owner, f.access, f.site.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := f.sentinels.Settings(ctx, f.site.ID); after.UpdateHold != "" || after.Version != before.Version {
+		t.Errorf("lifting the hold left %+v", after)
+	}
+}
+
+// Check for updates now is an update.check, sent until the sentinel
+// answers it.
+func TestAnUpdateCheckIsSentUntilAnswered(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	b := f.enrol(t, "a-office")
+	current := func() sentinelbus.Sentinel {
+		s, _ := f.sentinels.Sentinel(ctx, f.access, f.site.ID, b.sentinel.ID)
+		return s
+	}
+	hasCheck := func() (string, bool) {
+		cmds, err := f.sentinels.Commands(ctx, current())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range cmds {
+			if c.Kind.Equal(wire.CommandUpdateCheck) {
+				return c.ID, true
+			}
+		}
+		return "", false
+	}
+
+	if _, ok := hasCheck(); ok {
+		t.Fatal("an update.check nobody asked for")
+	}
+	if err := f.sentinels.RequestUpdateCheck(ctx, f.now, f.owner, f.access, f.site.ID, b.sentinel.ID); err != nil {
+		t.Fatal(err)
+	}
+	id, ok := hasCheck()
+	if !ok {
+		t.Fatal("no update.check after asking")
+	}
+	if _, ok := hasCheck(); !ok {
+		t.Error("the update.check went once and not again before an answer")
+	}
+	if err := f.sentinels.Ack(ctx, f.now, current(), []wire.Ack{{ID: id, Outcome: wire.OutcomeDone}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := hasCheck(); ok {
+		t.Error("the update.check was sent after its answer")
 	}
 }

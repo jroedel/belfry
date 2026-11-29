@@ -92,6 +92,10 @@ func (r *Runner) checkUpdate(ctx context.Context) {
 		r.Log.Debug("no update to install")
 		return
 	}
+	if hold := r.Settings().UpdateHold; hold != "" && selfupdate.Newer(hold, rel.Version) {
+		r.Log.Info("an update waits: the site holds its sentinels at an earlier version", "version", rel.Version, "hold", hold)
+		return
+	}
 
 	if err := u.Checker.Stage(ctx, rel, r.updateDir()); err != nil {
 		if ctx.Err() == nil {

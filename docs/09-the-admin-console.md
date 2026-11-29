@@ -24,6 +24,13 @@ possible, and works on a phone as well as a laptop.
 | **Audit** | The site's audit log, newest first, filterable by person, verb and object | |
 | **Settings** | Probe targets, thresholds, time zone, places, saved Wi-Fi passwords (names only, never shown again), whether Claude may change how sentinels connect and run join loops | Type a declared network's password once, replace or remove it ([05](05-sentinel-protocol.md)); turn Claude's direct switching off or on |
 
+**Updates**, on the Site screen: whether the site's sentinels are held at a
+version, and for an admin a field to hold them at one or lift the hold
+([11](11-install-update-and-releases.md), step 3). Each sentinel's version
+is in the sentinels table. On the Sentinel screen an admin can press
+*Check for updates now*, which reaches it the next time it asks for
+commands.
+
 Viewers see the same screens without the buttons.
 
 ## On a phone

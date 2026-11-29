@@ -97,6 +97,7 @@ type siteOutput struct {
 	Site      Site        `json:"site"`
 	Sentinels []Sentinel  `json:"sentinels"`
 	Probes    wire.Probes `json:"probe_targets" jsonschema:"what the site's sentinels probe, besides each link's own gateway and DNS servers"`
+	Hold      string      `json:"update_hold,omitempty" jsonschema:"the highest release the site's sentinels may install, when it holds them"`
 	Events    Page[Event] `json:"events" jsonschema:"the last day's events at the site, newest first"`
 }
 
@@ -182,13 +183,18 @@ var siteStatus = tool[siteInput, siteOutput]{
 			return siteOutput{}, err
 		}
 
+		hold, err := a.Sites.Hold(ctx, c.access, id)
+		if err != nil {
+			return siteOutput{}, err
+		}
+
 		now := a.Now()
 		evs, err := a.Sentinels.Events(ctx, now, c.access, id, sentinelbus.History{Since: now.Add(-24 * time.Hour), Limit: 50})
 		if err != nil {
 			return siteOutput{}, err
 		}
 
-		out := siteOutput{Site: a.site(c, s), Probes: probes.Probes, Events: paged(evs, event, eventAt)}
+		out := siteOutput{Site: a.site(c, s), Probes: probes.Probes, Hold: hold, Events: paged(evs, event, eventAt)}
 		for _, sn := range ss {
 			out.Sentinels = append(out.Sentinels, a.sentinel(now, sn))
 		}

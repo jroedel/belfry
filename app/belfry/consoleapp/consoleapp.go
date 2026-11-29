@@ -92,6 +92,8 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("POST /sites/{site}/members/{person}/role", a.signedIn(a.changeRole))
 	mux.Handle("POST /sites/{site}/members/{person}/remove", a.signedIn(a.removeMember))
 	mux.Handle("POST /sites/{site}/sentinels", a.signedIn(a.addSentinel))
+	mux.Handle("POST /sites/{site}/update-hold", a.signedIn(a.setHold))
+	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/update-check", a.signedIn(a.checkUpdate))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}", a.signedIn(a.sentinel))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.confirmRemove("retire")))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.retireSentinel))
@@ -244,6 +246,7 @@ type siteView struct {
 	Owner       bool
 	Roles       []sitebus.Role
 	Me          uuid.UUID
+	Hold        string
 }
 
 type sentinelRow struct {
@@ -282,6 +285,11 @@ func (a app) site(w http.ResponseWriter, r request) {
 		return
 	}
 
+	hold, err := a.Sites.Hold(r.ctx(), r.access, id)
+	if !a.answer(w, r, "reading the update hold", err) {
+		return
+	}
+
 	now := a.Now()
 
 	sentinelRows := make([]sentinelRow, 0, len(sentinels))
@@ -304,7 +312,40 @@ func (a app) site(w http.ResponseWriter, r request) {
 		Owner:       r.access.Owner,
 		Roles:       []sitebus.Role{sitebus.RoleAdmin, sitebus.RoleViewer},
 		Me:          r.person.ID,
+		Hold:        hold,
 	})
+}
+
+// setHold holds the site's sentinels at a version, or lifts the hold.
+func (a app) setHold(w http.ResponseWriter, r request) {
+	id, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+	version := strings.TrimSpace(r.PostFormValue("version"))
+	if r.PostFormValue("lift") != "" {
+		version = ""
+	}
+	if !a.answer(w, r, "setting the update hold", a.Sites.SetHold(r.ctx(), a.Now(), r.person, r.access, id, version)) {
+		return
+	}
+	see(w, r, "/sites/"+id.String())
+}
+
+// checkUpdate asks a sentinel to look for an update now.
+func (a app) checkUpdate(w http.ResponseWriter, r request) {
+	siteID, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+	sentinelID, ok := a.pathID(w, r, "sentinel")
+	if !ok {
+		return
+	}
+	if !a.answer(w, r, "asking a sentinel to check for an update", a.Sentinels.RequestUpdateCheck(r.ctx(), a.Now(), r.person, r.access, siteID, sentinelID)) {
+		return
+	}
+	see(w, r, "/sites/"+siteID.String()+"/sentinels/"+sentinelID.String())
 }
 
 func invitationState(inv sitebus.Invitation, now time.Time) string {

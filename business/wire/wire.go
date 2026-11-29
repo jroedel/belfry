@@ -90,6 +90,10 @@ type Settings struct {
 	// Probes is where the passive probes go (docs/04, "Probe targets").
 	Probes Probes `json:"probes"`
 
+	// UpdateHold is the highest release the sentinel may install, "" for
+	// none (docs/11, "Sentinels update themselves", step 3).
+	UpdateHold string `json:"update_hold,omitempty"`
+
 	// Version names these settings. belfry works it out from the rest; a
 	// sentinel keeps it and acknowledges it, which is how belfry knows
 	// whether a sentinel still needs a settings.update.
