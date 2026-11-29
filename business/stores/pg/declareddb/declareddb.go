@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
@@ -163,4 +164,61 @@ func (s *Store) Sentinels(ctx context.Context, siteID uuid.UUID) ([]uuid.UUID, e
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+func (s *Store) Earliest(ctx context.Context, siteID uuid.UUID, since time.Time) (time.Time, error) {
+	// An interface whose link hasn't changed since before the window has
+	// been reporting all along: its last row before since counts as since.
+	var t *time.Time
+	err := s.db.QueryRow(ctx, `
+		SELECT least(
+			(SELECT min(at) FROM link WHERE site_id = $1 AND at >= $2),
+			(SELECT min(at) FROM scan WHERE site_id = $1 AND at >= $2),
+			(SELECT $2::timestamptz WHERE EXISTS (SELECT 1 FROM link WHERE site_id = $1 AND at < $2)))`,
+		siteID, since).Scan(&t)
+	if err != nil || t == nil {
+		return time.Time{}, err
+	}
+	return t.UTC(), nil
+}
+
+func (s *Store) Links(ctx context.Context, siteID uuid.UUID, since time.Time) ([]declaredbus.LinkRow, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT sentinel_id, iface, $2::timestamptz, state FROM (
+			SELECT DISTINCT ON (l.sentinel_id, l.iface) l.sentinel_id, l.iface, l.state
+			FROM link l WHERE l.site_id = $1 AND l.at < $2
+			ORDER BY l.sentinel_id, l.iface, l.at DESC, l.seq DESC
+		) before
+		UNION ALL
+		SELECT sentinel_id, iface, at, state FROM link WHERE site_id = $1 AND at >= $2
+		ORDER BY 1, 2, 3`, siteID, since)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (declaredbus.LinkRow, error) {
+		var (
+			r     declaredbus.LinkRow
+			state []byte
+		)
+		err := row.Scan(&r.Sentinel, &r.Iface, &r.At, &state)
+		r.At, r.State = r.At.UTC(), state
+		return r, err
+	})
+}
+
+func (s *Store) Scans(ctx context.Context, siteID uuid.UUID, since time.Time) ([]declaredbus.ScanRow, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT sentinel_id, iface, at, aps FROM scan WHERE site_id = $1 AND at >= $2 ORDER BY at`, siteID, since)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (declaredbus.ScanRow, error) {
+		var (
+			r   declaredbus.ScanRow
+			aps []byte
+		)
+		err := row.Scan(&r.Sentinel, &r.Iface, &r.At, &aps)
+		r.At, r.APs = r.At.UTC(), aps
+		return r, err
+	})
 }

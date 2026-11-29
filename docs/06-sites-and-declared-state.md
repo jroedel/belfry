@@ -90,6 +90,41 @@ should have it written for them without looking:
 Adoption can be run again at any time. It then produces a **diff against the
 current version** rather than a fresh draft.
 
+**As built.** Adoption reads the last **7 days** of the site's link rows
+and scans. It is offered on the site page once a sentinel has reported for
+a **day** and nothing is declared or drafted. The console's button works
+sooner, with a warning and a "draft anyway" tick.
+
+- **Links:** for each sentinel interface, the state it held longest while
+  up: network and band, VLAN, the IPv4 subnet of its first address,
+  gateway, and for wired links speed and duplex.
+- **Networks:** each name heard in scans is suggested by how well and how
+  often it was heard:
+  - **declared** as the site's when heard at −70 dBm or better in at least
+    half of some sentinel's scans, with the security and PMF heard most,
+    fast roaming if most of its access points offer it, the bands heard,
+    and channels left to the access points;
+  - **listed as a neighbour's** when heard in at least a fifth;
+  - **left out** when rarer.
+
+  A hidden network can be declared but not listed as a neighbour, since
+  neighbours are listed by name.
+- **Findings**, shown above the draft:
+  - one name heard with more than one security;
+  - fast roaming or PMF that differs between a network's access points;
+  - a wired link under 100 Mbit/s or at half duplex;
+  - a gateway or subnet that changed during the week.
+- **How often each item was seen** is shown beside it, including the
+  names left out, so the reviewer can add one by hand.
+- **Thresholds** start at belfry's defaults; **places** are typed by the
+  admin.
+
+With a current version, adoption keeps every declared item as it is and
+adds only what is new: an interface, network or neighbour not yet
+declared. A difference in something already declared is drift, not
+adoption. Adoption never replaces a draft that is waiting: approve or
+discard it first.
+
 ## Drift
 
 Drift is any difference between the declared state and what sentinels
@@ -128,8 +163,6 @@ partition is dropped only after its rollups are confirmed written.
 
 ## Open questions
 
-- How long should a sentinel run before adoption is offered: a day, or a
-  fixed number of scans and links?
 - Should the declared state be exportable and importable as a file, for
   setting up a similar site, or kept for review in version control outside
   this repository?

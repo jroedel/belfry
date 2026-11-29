@@ -110,6 +110,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("POST /sites/{site}/declared/draft", a.signedIn(a.saveDeclared))
 	mux.Handle("POST /sites/{site}/declared/approve", a.signedIn(a.approveDeclared))
 	mux.Handle("POST /sites/{site}/declared/discard", a.signedIn(a.discardDeclared))
+	mux.Handle("POST /sites/{site}/declared/adopt", a.signedIn(a.adoptDeclared))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/update-check", a.signedIn(a.checkUpdate))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}", a.signedIn(a.sentinel))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.confirmRemove("retire")))
@@ -284,6 +285,8 @@ type siteView struct {
 	Me          uuid.UUID
 	Hold        string
 	Alerts      []alertbus.Alert
+	// Adopt is true when the declared state is ready to be drafted.
+	Adopt bool
 }
 
 type sentinelRow struct {
@@ -334,6 +337,27 @@ func (a app) site(w http.ResponseWriter, r request) {
 		return
 	}
 
+	// Offered once the sentinels have reported for a day and nothing is
+	// declared or drafted (docs/06, "Adopt, then review").
+	adopt := false
+	if r.access.CanAdmin(id) {
+		cur, err := a.Declared.Current(r.ctx(), r.access, id)
+		if !a.answer(w, r, "reading the declared state", err) {
+			return
+		}
+		_, drafted, err := a.Declared.Draft(r.ctx(), r.access, id)
+		if !a.answer(w, r, "reading the draft", err) {
+			return
+		}
+		if cur.Number == 0 && !drafted {
+			ready, err := a.Declared.Ready(r.ctx(), now, r.access, id)
+			if !a.answer(w, r, "reading when sentinels started reporting", err) {
+				return
+			}
+			adopt = ready.Ready
+		}
+	}
+
 	sentinelRows := make([]sentinelRow, 0, len(sentinels))
 	for _, sn := range sentinels {
 		sentinelRows = append(sentinelRows, sentinelRow{Sentinel: sn, Status: sn.Status(now)})
@@ -356,6 +380,7 @@ func (a app) site(w http.ResponseWriter, r request) {
 		Me:          r.person.ID,
 		Hold:        hold,
 		Alerts:      openAlerts(alerts),
+		Adopt:       adopt,
 	})
 }
 
