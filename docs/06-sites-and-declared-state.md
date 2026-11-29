@@ -182,6 +182,22 @@ to its end are left out, here and when a draft is adopted from a week of
 reports. Opening and clearing each raise a
 `drift.*` event ([07](07-events-and-alerts.md)).
 
+**VLANs and reachability** are judged when a segmentation run sums up
+([04](04-the-sentinel.md), "Segmentation on a trunk port"), against the
+version current then, never by the minute check:
+
+| Part | Drift when |
+|---|---|
+| VLANs (`drift.vlan`) | the VLAN couldn't be brought up, or got no address by DHCP; or its address isn't in the declared subnet; or its gateway isn't the declared one |
+| Reachability (`drift.reachability`) | a `must` target was unreachable or filtered; a `must_not` target was reachable |
+
+Each VLAN, and each target of each VLAN, is its own drift, named "eth0
+vlan 30" or "eth0 vlan 30 → printer.example.org:631". A run clears those
+it found as declared. A target the run couldn't try (a host name its DNS
+couldn't look up, another VLAN's gateway it didn't know yet) is no
+evidence: its drift stays as it was. The minute check clears one only
+when the declared state stops naming it.
+
 A network that is neither declared nor a neighbour's, heard at −70 dBm
 or better, raises `scan.new_network`, at most once a day per name.
 

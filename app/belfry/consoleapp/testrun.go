@@ -69,6 +69,10 @@ func (a app) testRun(w http.ResponseWriter, r request) {
 	if !a.answer(w, r, "reading a test run", err) {
 		return
 	}
+	if run.Kind == wire.StanceSegmentation {
+		a.segRun(w, r, site, run, samples)
+		return
+	}
 	if run.Kind == wire.StanceWalkabout {
 		v, ok := a.walkData(w, r, siteID, run, samples)
 		if ok {

@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -508,6 +509,10 @@ func runSentinel(args []string, stderr io.Writer) error {
 		r.Stances = map[wire.Stance]sentinel.StanceRunner{
 			wire.StanceConnect:  connect,
 			wire.StanceJoinLoop: &sentinel.JoinLoopStance{C: connect},
+		}
+		// Segmentation tries "the internet" as belfry itself (docs/04).
+		r.Stances[wire.StanceSegmentation] = &sentinel.SegmentationStance{
+			Log: log, Internet: net.JoinHostPort(base.Hostname(), cmp.Or(base.Port(), "443")),
 		}
 		if walk := openWiFi(log); walk != nil {
 			defer walk.Close()

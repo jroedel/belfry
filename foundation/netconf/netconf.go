@@ -1,6 +1,7 @@
 // Package netconf puts an address and a default route on one interface,
 // and takes them off again, without disturbing how the rest of the
-// machine reaches the network.
+// machine reaches the network. It also makes and deletes the VLAN
+// subinterfaces such an interface can be.
 //
 // Both go in at a high metric. The address's own subnet route and the
 // default route then lose to the machine's routes whenever both could

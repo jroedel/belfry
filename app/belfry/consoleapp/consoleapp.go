@@ -82,6 +82,8 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 		"testrun":     "templates/testrun.html",
 		"walkstart":   "templates/walkstart.html",
 		"walkabout":   "templates/walkabout.html",
+		"segstart":    "templates/segstart.html",
+		"segrun":      "templates/segrun.html",
 		"proposal":    "templates/proposal.html",
 		"me":          "templates/me.html",
 		"alerts":      "templates/alerts.html",
@@ -134,6 +136,8 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("GET /sites/{site}/runs/{run}", a.signedIn(a.testRun))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/walkabout", a.signedIn(a.walkaboutForm))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/walkabout", a.signedIn(a.walkabout))
+	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/segmentation", a.signedIn(a.segmentationForm))
+	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/segmentation", a.signedIn(a.segmentation))
 	mux.Handle("GET /sites/{site}/runs/{run}/live", a.signedIn(a.walkLivePart))
 	mux.Handle("POST /sites/{site}/runs/{run}/tag", a.signedIn(a.tagPlace))
 	mux.Handle("POST /sites/{site}/runs/{run}/tags/{tag}/undo", a.signedIn(a.untagPlace))

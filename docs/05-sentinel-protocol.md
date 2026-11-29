@@ -348,6 +348,7 @@ batch of their own, rather than waiting for the minute. Commands:
 | Command | Body |
 |---|---|
 | `stance.set` | the stance, its parameters, `until` (an absolute UTC time), and the audit id. Built: `{"id", "stance", "params", "until", "sealed", "audit"}`, id `stance-<id>`; `sealed` is a network password sealed to the sentinel, when the stance needs one |
+| `stance.set` for segmentation | its `params` are `{"iface", "vlans": [{"id", "name", "gateway", "must", "must_not"}], "run"}`, each target `{"host"` or `"vlan"` or `"internet", "port", "label"}`, label as the declared state writes it ([06](06-sites-and-declared-state.md)) |
 | `stance.stop` | revert to passive now. Built: `{"id"}`, id `stop-<id>` |
 | `check.now`, `scan.now` | run the probes, or scan, at once and send the results ([08](08-claude-and-mcp.md)). Built: no body |
 | `ssh.listen` | Windows only: forward the tailnet's port 22 to the local OpenSSH server for one person until a time ([13](13-windows-sentinels.md)) |

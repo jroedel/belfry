@@ -1,0 +1,28 @@
+{{define "content"}}
+{{$d := .Data}}
+<p><a href="/sites/{{$d.Site.ID}}">{{$d.Site.Name}}</a> · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}">{{$d.Sentinel.Name}}</a></p>
+<h1>Test segmentation</h1>
+<p>A <strong>segmentation run</strong> checks the site's firewall rules from the inside. On its trunk port, {{$d.Sentinel.Name}} brings each VLAN below up in turn, gets an address by DHCP, and tries what must and must not be reachable from it: a TCP connect where a port is given, a ping otherwise, and nothing else. Then it takes the VLAN down again. Its own link stays as it is. Anything that differs from the declared state opens drift, and anything reachable that mustn't be raises an urgent alert.</p>
+{{if not $d.VLANs}}
+<p class="muted">The declared state names no VLANs on {{$d.Sentinel.Name}}'s trunk ports. <a href="/sites/{{$d.Site.ID}}/declared/draft">Declare them</a>, with what each must and must not reach, then come back.</p>
+{{else}}
+<table>
+  <thead><tr><th>Trunk</th><th>VLAN</th><th>Must reach</th><th>Must not reach</th></tr></thead>
+  <tbody>
+  {{range $d.VLANs}}
+  <tr><td>{{.Iface}}</td><td>{{.ID}}{{with .Name}} <span class="muted">{{.}}</span>{{end}}</td>
+    <td>{{range $i, $t := .Must}}{{if $i}}, {{end}}{{$t}}{{end}}</td>
+    <td>{{range $i, $t := .MustNot}}{{if $i}}, {{end}}{{$t}}{{end}}</td></tr>
+  {{end}}
+  </tbody>
+</table>
+<form class="stack" method="post" action="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/segmentation">
+  {{if gt (len $d.Trunks) 1}}
+  <label>Trunk <select name="iface">{{range $d.Trunks}}<option>{{.}}</option>{{end}}</select></label>
+  {{end}}
+  <label>Minutes, at most <input name="minutes" type="number" min="5" max="20" placeholder="as long as its VLANs need"></label>
+  <label>Why <input name="reason" maxlength="500" placeholder="for the audit"></label>
+  <div class="actions"><button>Start the run</button></div>
+</form>
+{{end}}
+{{end}}
