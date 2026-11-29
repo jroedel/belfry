@@ -421,19 +421,28 @@ func runSentinel(args []string, stderr io.Writer) error {
 		sources = append(sources, f)
 	} else {
 		prober = &sentinel.Prober{Log: log}
-		radio, err := wifi.Open()
-		if err != nil {
-			log.Warn("Wi-Fi can't be read here", "err", err)
-		} else {
-			defer radio.Close()
+		// One nl80211 client each, so a scan, which can take seconds,
+		// never holds up the link reader.
+		openWiFi := func() wifi.Reader {
+			radio, err := wifi.Open()
+			if err != nil {
+				log.Warn("Wi-Fi can't be read here", "err", err)
+				return nil
+			}
+			return radio
 		}
-		link := &sentinel.LinkWatch{
-			Log: log, Ifaces: ifaces.System().List, WiFi: radio, Route: netinfo.DefaultRoute,
+		link := &sentinel.LinkWatch{Log: log, Ifaces: ifaces.System().List, WiFi: openWiFi(), Route: netinfo.DefaultRoute}
+		scan := &sentinel.ScanWatch{Log: log, WiFi: openWiFi()}
+		for _, r := range []wifi.Reader{link.WiFi, scan.WiFi} {
+			if r != nil {
+				defer r.Close()
+			}
 		}
 		if *only != "" {
 			link.Only = strings.Split(*only, ",")
+			scan.Only = link.Only
 		}
-		sources = append(sources, prober, link)
+		sources = append(sources, prober, link, scan)
 	}
 
 	id, err := sentinel.LoadIdentity(*state)
@@ -460,7 +469,7 @@ func runSentinel(args []string, stderr io.Writer) error {
 	}
 	log.Info("starting", "version", version, "sentinel", id.Name, "hub", id.Hub, "sources", strings.Join(names, ","))
 	if prober != nil {
-		log.Info("this build reads no scans or journal yet")
+		log.Info("this build reads no journal yet")
 	}
 
 	r := &sentinel.Runner{

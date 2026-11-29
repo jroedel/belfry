@@ -70,6 +70,22 @@ change shows within ten seconds rather than at once.
   Where nl80211 or `/sys/class/net` can't be read, the sentinel logs once
   that the ability is missing and reports what it can.
 
+**What the scan reader sends** (R7). Every five minutes, a scan item for
+each Wi-Fi radio: every access point heard in the last two rounds, with its
+network, BSSID, band, channel, signal, security, fast roaming and PMF.
+- **Passive where it can be.** It reads the scan results the kernel already
+  keeps first: where NetworkManager or `wpa_supplicant` runs, they scan
+  regularly, and reading what they heard puts nothing on the air. Only when
+  nothing heard is newer than five minutes does the sentinel scan itself,
+  which sends probe requests as any client does.
+- **Security** is read from each access point's RSN element: `open`,
+  `owe`, `wpa2-psk`, `wpa3-sae`, `wpa3-transition`, `wpa2-enterprise`,
+  `wpa3-enterprise-192` or `other`. A network with no RSN element shows as
+  `open`, which WEP and WPA1-only networks do too.
+- **Not yet**: the Wi-Fi generation (HT, VHT, HE, EHT) of what it heard,
+  and belfry's findings from scans (`scan.mixed_security`, `scan.overlap`,
+  `scan.new_network`, [07](07-events-and-alerts.md)).
+
 **What the probes send.** Each target is its own series, named by the
 item's `target` ([05](05-sentinel-protocol.md)): `gateway` for the link's
 own, and otherwise the server as the site's settings name it. A probe that

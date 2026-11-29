@@ -268,6 +268,11 @@ events:
   with nothing to say is left out. An interface that went away is sent
   once with an empty state. These are also the identity hints a link
   gives: its MAC and addresses at any time ([08](08-claude-and-mcp.md)).
+- **A scan's `aps`** lists what a radio heard, strongest first: `ssid`,
+  `bssid`, `band`, `channel`, `freq_mhz`, `signal_dbm`, `security`, `ft`
+  (fast roaming offered, left out when not), `pmf` (`required`, `capable`
+  or `off`) and `age_s`, how long ago it was last heard
+  ([04](04-the-sentinel.md), "What the scan reader sends").
 - **`target`** names the server a probe's observation or event is about,
   as the site's settings name it, or `gateway` for the link's own; it is
   absent from items about no one server. Each target is its own series:
