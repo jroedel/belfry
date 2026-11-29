@@ -283,6 +283,16 @@ func (b *Business) ProposeStance(ctx context.Context, now time.Time, actor audit
 		return Proposal{}, fmt.Errorf("%w: a %s stance can't be proposed yet: sentinels can't run it so far; connect, join loops, walkabouts and segmentation can", ErrInvalid, cmp.Or(sp.Stance.String(), "missing"))
 	}
 
+	// A connect to a VLAN joins one the declared state names, with no
+	// password: approving it checks the VLAN.
+	if sp.Connect != nil && sp.Connect.Via == "vlan" {
+		params, err := json.Marshal(sp)
+		if err != nil {
+			return Proposal{}, err
+		}
+		return b.propose(ctx, now, actor, s, KindStance, params, req.Reasoning, req.Effect, Proposal{})
+	}
+
 	network, security := sp.network()
 	network = strings.TrimSpace(network)
 	if network == "" || len(network) > 32 {

@@ -332,3 +332,68 @@ func TestAPathAllConnectGivesUpWhenBelfryIsUnreachable(t *testing.T) {
 		t.Errorf("undone %d, left %v; want the route off and the network left", g.undone.Load(), g.radio.left)
 	}
 }
+
+// A connect via vlan makes the VLAN's subinterface on the trunk, asks DHCP
+// until it gets an address, runs the probes over the subinterface alone,
+// and takes it all down when it ends. No wpa_supplicant is involved.
+func TestAConnectToAVLAN(t *testing.T) {
+	g := newConnectRig(t)
+	vlanRetry = 5 * time.Millisecond
+	t.Cleanup(func() { vlanRetry = 30 * time.Second })
+	var made, deleted atomic.Int32
+	g.c.AddVLAN = func(parent string, id int) (string, func() error, error) {
+		if parent != "eth0" || id != 20 {
+			t.Errorf("AddVLAN(%s, %d)", parent, id)
+		}
+		made.Add(1)
+		return "eth0.20", func() error { deleted.Add(1); return nil }, nil
+	}
+	lease := g.c.Lease
+	var asked atomic.Int32
+	g.c.Lease = func(ctx context.Context, iface string) (dhcp4.Lease, error) {
+		if asked.Add(1) == 1 {
+			return dhcp4.Lease{}, errors.New("no offer")
+		}
+		return lease(ctx, iface)
+	}
+	g.c.Radio = func(context.Context, string) (Radio, error) {
+		t.Error("a VLAN connect opened a wpa_supplicant")
+		return nil, errors.New("no")
+	}
+
+	for _, bad := range []string{`{"via":"vlan","iface":"wlan0","vlan":20,"path":"test"}`, `{"via":"vlan","iface":"eth0","vlan":0,"path":"test"}`, `{"via":"vlan","iface":"eth9","vlan":20,"path":"test"}`} {
+		if err := g.c.Check(g.set(t, bad, "")); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- g.c.Run(ctx, g.set(t, `{"via":"vlan","iface":"eth0","vlan":20,"path":"test"}`, ""), func(it wire.Item) { g.items <- it })
+	}()
+
+	if it, b := g.next(t, "join.failed"); it.Iface != "eth0.20" || b["phase"] != "dhcp" || b["reason"] != "no offer" {
+		t.Errorf("the first try = %+v %v", it, b)
+	}
+	for _, phase := range []string{"dhcp", "first_traffic"} {
+		if _, b := g.next(t, "join.phase"); b["phase"] != phase {
+			t.Errorf("phase = %v; want %s", b, phase)
+		}
+	}
+	if obs, _ := g.next(t, "observation"); obs.Stance != "connect" {
+		t.Errorf("an observation over the VLAN has stance %q", obs.Stance)
+	}
+	if !slices.Equal(g.applied, []string{"eth0.20", "192.0.2.41/24", "192.0.2.1"}) {
+		t.Errorf("applied %v", g.applied)
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("Run = %v", err)
+	}
+	<-g.stopped
+	if made.Load() != 1 || deleted.Load() != 1 || g.undone.Load() != 1 || g.release.Load() != 1 {
+		t.Errorf("made %d, deleted %d, undone %d, released %d", made.Load(), deleted.Load(), g.undone.Load(), g.release.Load())
+	}
+}

@@ -61,6 +61,10 @@ type ConnectStance struct {
 	Ping    func(ctx context.Context, addr netip.Addr) (time.Duration, error)
 	Probes  func(iface string, l dhcp4.Lease) Source
 
+	// AddVLAN makes a VLAN subinterface of a trunk, for a connect via
+	// vlan: netconf.AddVLAN unless set.
+	AddVLAN func(parent string, id int) (name string, undo func() error, err error)
+
 	// Reached is when belfry last answered the sentinel (the runner's
 	// contact), and Moved is called once all traffic has moved onto the
 	// new connection, to drop connections made the old way (path: all).
@@ -103,6 +107,9 @@ func (c *ConnectStance) defaults() {
 		}
 		if c.Probes == nil {
 			c.Probes = c.boundProber
+		}
+		if c.AddVLAN == nil {
+			c.AddVLAN = netconf.AddVLAN
 		}
 		if c.Ifaces == nil {
 			c.Ifaces = ifaces.System().List
@@ -196,9 +203,12 @@ func (c *ConnectStance) params(set wire.StanceSet) (connectParams, error) {
 	if err := json.Unmarshal(set.Params, &p.ConnectParams); err != nil {
 		return p, fmt.Errorf("its parameters aren't what this sentinel version expects: %v", err)
 	}
+	if p.Via == "vlan" {
+		return c.vlanParams(p)
+	}
 	switch {
 	case p.Via != "wifi":
-		return p, fmt.Errorf("this sentinel version connects over wifi only, not %q", p.Via)
+		return p, fmt.Errorf("this sentinel version connects via wifi or vlan, not %q", p.Via)
 	case p.Path != "test" && p.Path != "all":
 		return p, fmt.Errorf("this sentinel version connects with path test or all, not %q", p.Path)
 	case p.Path == "all" && c.Reached == nil:
@@ -222,6 +232,29 @@ func (c *ConnectStance) params(set wire.StanceSet) (connectParams, error) {
 		return p, err
 	}
 	p.iface = iface
+	return p, nil
+}
+
+// vlanParams checks a connect to a VLAN on a trunk: the trunk is a wired
+// interface here, and the VLAN an id.
+func (c *ConnectStance) vlanParams(p connectParams) (connectParams, error) {
+	switch {
+	case p.Path != "test" && p.Path != "all":
+		return p, fmt.Errorf("this sentinel version connects with path test or all, not %q", p.Path)
+	case p.Path == "all" && c.Reached == nil:
+		return p, errors.New("this sentinel can't tell here whether belfry is reached over a new connection, so it connects with path test only")
+	case p.VLAN < 1 || p.VLAN > 4094:
+		return p, fmt.Errorf("a VLAN's id is from 1 to 4094, not %d", p.VLAN)
+	}
+	list, err := c.Ifaces()
+	if err != nil {
+		return p, fmt.Errorf("the interfaces can't be read: %v", err)
+	}
+	i := slices.IndexFunc(list, func(in ifaces.Info) bool { return in.Name == p.Iface })
+	if i < 0 || list[i].Wireless || list[i].VLAN != 0 {
+		return p, fmt.Errorf("%q is not a wired interface here that can carry VLANs", p.Iface)
+	}
+	p.iface = netconf.VLANName(p.Iface, p.VLAN)
 	return p, nil
 }
 
@@ -317,6 +350,9 @@ func (c *ConnectStance) Run(ctx context.Context, set wire.StanceSet, emit func(w
 	if err != nil {
 		return err
 	}
+	if p.Via == "vlan" {
+		return c.runVLAN(ctx, p, emit)
+	}
 
 	var password string
 	if len(set.Sealed) > 0 {
@@ -372,6 +408,53 @@ func (c *ConnectStance) Run(ctx context.Context, set wire.StanceSet, emit func(w
 		j.heard(ctx, ev)
 	}
 }
+
+// runVLAN connects to a VLAN on a trunk: it makes the VLAN's subinterface,
+// gets an address by DHCP and starts the probes over it, as a Wi-Fi
+// connect does once it is joined; and takes it all down when the stance
+// ends. There is no join to follow: a VLAN without an address is tried
+// again every 30 seconds, each failure reported as a Wi-Fi one is.
+func (c *ConnectStance) runVLAN(ctx context.Context, p connectParams, emit func(wire.Item)) error {
+	name, undo, err := c.AddVLAN(p.Iface, p.VLAN)
+	if err != nil {
+		return fmt.Errorf("VLAN %d couldn't be brought up on %s: %v", p.VLAN, p.Iface, err)
+	}
+	defer func() {
+		if err := undo(); err != nil {
+			c.Log.Warn("a VLAN subinterface couldn't be deleted", "iface", name, "err", err)
+		}
+	}()
+	p.iface = name
+
+	j := &joining{c: c, p: p, emit: emit, start: time.Now()}
+	defer j.down()
+
+	ctx, give := context.WithCancelCause(ctx)
+	defer give(nil)
+	if p.Path == "all" {
+		go j.watchReach(ctx, give)
+	}
+
+	for {
+		// Until the probes run: no lease, no address, or no first
+		// traffic. up takes down whatever the last try left first.
+		if j.stop == nil {
+			j.start = time.Now()
+			j.up(ctx)
+		}
+		select {
+		case <-ctx.Done():
+			if errors.Is(context.Cause(ctx), errUnreachable) {
+				return errUnreachable
+			}
+			return nil
+		case <-time.After(vlanRetry):
+		}
+	}
+}
+
+// vlanRetry is how long a connect via vlan waits before asking DHCP again.
+var vlanRetry = 30 * time.Second
 
 // joining follows one connect's joins: each attempt's phases, and the
 // address and probes while it is joined.
