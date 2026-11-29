@@ -22,12 +22,16 @@ import (
 	"github.com/jroedel/belfry/business/stores/pg/sitedb"
 	"github.com/jroedel/belfry/business/stores/pg/userdb"
 	"github.com/jroedel/belfry/business/wire"
+	"github.com/jroedel/belfry/foundation/mail"
 	"github.com/jroedel/belfry/foundation/pgdb"
 )
 
 type fixture struct {
 	t         *testing.T
 	pool      *pgxpool.Pool
+	users     *userbus.Business
+	sites     *sitebus.Business
+	mail      *mail.Recorder
 	sentinels *sentinelbus.Business
 	alerts    *alertbus.Business
 	audit     *auditbus.Business
@@ -48,9 +52,11 @@ func setup(t *testing.T) fixture {
 	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), "https://belfry.example.org")
 	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
 
-	f := fixture{t: t, pool: pool, sentinels: sentinels, audit: audit,
-		alerts: alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool)),
-		now:    time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)}
+	rec := &mail.Recorder{}
+	alerts := alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool), rec, "https://belfry.example.org")
+	alerts.UseAccess(sites.Access)
+	f := fixture{t: t, pool: pool, users: users, sites: sites, mail: rec, sentinels: sentinels, audit: audit, alerts: alerts,
+		now: time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)}
 
 	const secret = "s"
 	req, err := users.BootstrapRequest(ctx, f.now, secret, secret, "owner@example.org", "", "")

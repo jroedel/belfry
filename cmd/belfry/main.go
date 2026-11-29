@@ -114,8 +114,8 @@ func run() error {
 	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
 	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), cfg.Server.BaseURL)
 	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
-	connect(log, sites, sentinels)
-	alerts := alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool))
+	alerts := alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool), sender, cfg.Server.BaseURL)
+	connect(log, sites, sentinels, alerts)
 
 	// The partitions sentinels' reports go in are made before serving, so
 	// the first batch never waits on DDL, and then every hour, so a new
@@ -165,9 +165,10 @@ func keepPartitions(ctx context.Context, log *slog.Logger, sentinels *sentinelbu
 }
 
 // sweep raises sentinel.silent and sentinel.offline every minute until ctx
-// ends, then opens and clears alerts on what that left (docs/07). The alerts
-// come second so an offline sentinel's alert opens in the same minute its
-// event is raised. A failure is logged and tried again next minute.
+// ends, then opens and clears alerts on what that left, then mails what is
+// due (docs/07). In that order, so an offline sentinel's alert opens, and
+// is mailed, in the same minute its event is raised. A failure is logged
+// and tried again next minute.
 func sweep(ctx context.Context, log *slog.Logger, sentinels *sentinelbus.Business, alerts *alertbus.Business) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
@@ -182,6 +183,9 @@ func sweep(ctx context.Context, log *slog.Logger, sentinels *sentinelbus.Busines
 			}
 			if _, _, err := alerts.Evaluate(ctx, now); err != nil && ctx.Err() == nil {
 				log.Error("opening and clearing alerts", "err", err)
+			}
+			if _, err := alerts.Notify(ctx, now); err != nil && ctx.Err() == nil {
+				log.Error("mailing alerts", "err", err)
 			}
 		}
 	}
@@ -384,11 +388,12 @@ type deps struct {
 	fetcher oauth.Fetcher
 }
 
-// connect ties the site and sentinel buses together: a change to a site's
-// settings wakes its sentinels, the settings carry the site's update hold,
-// and a sentinel rolling an update back holds its site. The tests' server
-// is wired with it too.
-func connect(log *slog.Logger, sites *sitebus.Business, sentinels *sentinelbus.Business) {
+// connect ties the buses together: a change to a site's settings wakes its
+// sentinels, the settings carry the site's update hold, a sentinel rolling
+// an update back holds its site, and an acknowledge link's person is
+// checked against what they may do. The tests' server is wired with it too.
+func connect(log *slog.Logger, sites *sitebus.Business, sentinels *sentinelbus.Business, alerts *alertbus.Business) {
+	alerts.UseAccess(sites.Access)
 	sites.OnProbesChanged(sentinels.WakeSite)
 	sentinels.UseUpdateHold(sites.SiteHold)
 	sentinels.OnRolledBack(func(ctx context.Context, siteID uuid.UUID, sentinel, from, to string) {

@@ -1,0 +1,27 @@
+{{define "content"}}
+{{with .Data}}
+{{if .Done}}
+<h1>Acknowledged</h1>
+<p>You acknowledged this alert. Its reminders stop; it clears when what caused it ends.</p>
+{{else}}
+<h1>Acknowledge this alert?</h1>
+{{end}}
+<table class="fields">
+  <tbody>
+  <tr><th>Site</th><td>{{.View.SiteName}}</td></tr>
+  <tr><th>Sentinel</th><td>{{.View.Alert.SentinelName}}</td></tr>
+  <tr><th>What happened</th><td>{{.View.Alert.Summary}}</td></tr>
+  <tr><th>Opened</th><td>{{.View.Alert.OpenedAt.Format "2006-01-02 15:04"}} UTC</td></tr>
+  <tr><th>State</th><td><span class="status {{.View.Alert.State}}">{{.View.Alert.State}}</span></td></tr>
+  </tbody>
+</table>
+{{if not .Done}}
+<p>As {{.View.Person.Label}}. This says someone is on it and stops the reminders. The link works once.</p>
+<form method="post" action="/alerts/acknowledge">
+  <input type="hidden" name="token" value="{{.Token}}">
+  <button>Acknowledge</button>
+</form>
+{{end}}
+<p><a href="/sites/{{.View.Alert.SiteID}}/alerts">The site's alerts</a> (you may need to sign in)</p>
+{{end}}
+{{end}}

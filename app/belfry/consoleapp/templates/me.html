@@ -2,6 +2,36 @@
 <p><a href="/">Sites</a></p>
 <h1>{{.Person.Label}}</h1>
 
+<h2>Alert mail</h2>
+<p>belfry mails you when an alert opens at a site you're subscribed to, again after 12 hours (at most twice) while nobody has acknowledged it, and once when it clears. Admins are subscribed by default; viewers choose.</p>
+{{with .Data.Alerts}}
+<table>
+  <thead><tr><th>Site</th><th>Mail</th><th></th></tr></thead>
+  <tbody>
+  {{range .}}
+  <tr>
+    <td><a href="/sites/{{.Site.ID}}/alerts">{{.Site.Name}}</a></td>
+    <td>{{if .Subscribed}}on{{else}}<span class="muted">off</span>{{end}}{{if .Default}} <span class="muted">(the default)</span>{{end}}</td>
+    <td><form class="inline" method="post" action="/me/subscriptions/{{.Site.ID}}">
+      {{if .Subscribed}}<button class="link" name="on" value="0">Stop mail</button>{{else}}<button class="link" name="on" value="1">Mail me</button>{{end}}
+    </form></td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<p class="muted">You don't see any sites yet.</p>
+{{end}}
+
+<h3>Quiet hours</h3>
+<p>During your quiet hours, read in each site's own time zone, mail waits until they end, except an urgent alert: a sentinel offline with no other sentinel at its site reporting. An alert that opens and clears within them arrives as one message.</p>
+<form class="inline" method="post" action="/me/quiet">
+  <label>From <input name="start" value="{{.Data.QuietStart}}" pattern="[0-2][0-9]:[0-5][0-9]" placeholder="22:00" required></label>
+  <label>to <input name="end" value="{{.Data.QuietEnd}}" pattern="[0-2][0-9]:[0-5][0-9]" placeholder="07:00" required></label>
+  <button>Save</button>
+  {{if .Data.QuietStart}}<button class="link" name="clear" value="1" formnovalidate>No quiet hours</button>{{end}}
+</form>
+
 <h2>Keys for Claude</h2>
 <p>A key lets Claude, or another MCP client, read belfry as you: exactly the sites you can see, and no more. It can't approve proposals, change roles, enrol sentinels or open remote sessions, whatever your role. Claude connecting through OAuth makes its own key, which appears here; you can also make one by hand for a client that takes a key.</p>
 
