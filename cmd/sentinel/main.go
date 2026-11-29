@@ -30,6 +30,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -433,18 +434,8 @@ func runSentinel(args []string, stderr io.Writer) error {
 	} else {
 		checkNow, scanNow = &sentinel.Bell{}, &sentinel.Bell{}
 		prober = &sentinel.Prober{Log: log, Asked: checkNow}
-		// One nl80211 client each, so a scan, which can take seconds,
-		// never holds up the link reader.
-		openWiFi := func() wifi.Reader {
-			radio, err := wifi.Open()
-			if err != nil {
-				log.Warn("Wi-Fi can't be read here", "err", err)
-				return nil
-			}
-			return radio
-		}
-		link = &sentinel.LinkWatch{Log: log, Ifaces: ifaces.System().List, WiFi: openWiFi(), Route: netinfo.DefaultRoute}
-		scan := &sentinel.ScanWatch{Log: log, WiFi: openWiFi(), Asked: scanNow}
+		link = &sentinel.LinkWatch{Log: log, Ifaces: ifaces.System().List, WiFi: openWiFi(log), Route: netinfo.DefaultRoute}
+		scan := &sentinel.ScanWatch{Log: log, WiFi: openWiFi(log), Asked: scanNow}
 		for _, r := range []wifi.Reader{link.WiFi, scan.WiFi} {
 			if r != nil {
 				defer r.Close()
@@ -518,6 +509,10 @@ func runSentinel(args []string, stderr io.Writer) error {
 			wire.StanceConnect:  connect,
 			wire.StanceJoinLoop: &sentinel.JoinLoopStance{C: connect},
 		}
+		if walk := openWiFi(log); walk != nil {
+			defer walk.Close()
+			r.Stances[wire.StanceWalkabout] = &sentinel.WalkaboutStance{Log: log, WiFi: walk, Route: netinfo.DefaultRoute}
+		}
 	}
 	if u, why := selfUpdates(); u != nil {
 		r.Updates = u
@@ -525,4 +520,16 @@ func runSentinel(args []string, stderr io.Writer) error {
 		log.Info("this sentinel doesn't update itself", "why", why)
 	}
 	return r.Run(ctx)
+}
+
+// openWiFi opens a Wi-Fi reader, or says why it can't and returns nil.
+// Each reader that scans gets its own nl80211 client, so a scan, which can
+// take seconds, never holds up the link reader or a walkabout's samples.
+func openWiFi(log *slog.Logger) wifi.Reader {
+	radio, err := wifi.Open()
+	if err != nil {
+		log.Warn("Wi-Fi can't be read here", "err", err)
+		return nil
+	}
+	return radio
 }

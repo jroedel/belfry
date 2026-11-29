@@ -116,8 +116,15 @@ type StanceParams struct {
 	Minutes int         `json:"minutes"`
 
 	// One of these, by Stance.
-	Connect  *wire.ConnectParams `json:"connect,omitzero"`
-	JoinLoop *JoinLoop           `json:"join_loop,omitzero"`
+	Connect   *wire.ConnectParams `json:"connect,omitzero"`
+	JoinLoop  *JoinLoop           `json:"join_loop,omitzero"`
+	Walkabout *Walkabout          `json:"walkabout,omitzero"`
+}
+
+// Walkabout is a proposed walkabout: the radio to sample, empty for the
+// one that carries the sentinel's link.
+type Walkabout struct {
+	Iface string `json:"iface,omitzero"`
 }
 
 // JoinLoop is a proposed join loop: sentinelbus.JoinLoopRequest's
@@ -218,21 +225,37 @@ func (b *Business) ProposeStance(ctx context.Context, now time.Time, actor audit
 	}
 	sp := req.Params
 	switch {
+	case sp.Stance == wire.StanceWalkabout:
+		// Someone carries the sentinel, so only a person can start it,
+		// by approving; it joins no network, so needs no password.
+		sp.Connect, sp.JoinLoop = nil, nil
+		sp.Walkabout = cmp.Or(sp.Walkabout, &Walkabout{})
+		sp.Minutes = cmp.Or(sp.Minutes, 30)
+		if sp.Minutes < 10 || sp.Minutes > 60 {
+			return Proposal{}, fmt.Errorf("%w: a walkabout lasts 10 to 60 minutes", ErrInvalid)
+		}
+		params, err := json.Marshal(sp)
+		if err != nil {
+			return Proposal{}, err
+		}
+		effect := cmp.Or(strings.TrimSpace(req.Effect), fmt.Sprintf(
+			"Whoever approves carries %s about for up to %d minutes, tapping each place on the walkabout page; it samples its link every second.", s.Name, sp.Minutes))
+		return b.propose(ctx, now, actor, s, KindStance, params, req.Reasoning, effect, Proposal{})
 	case sp.Stance == wire.StanceConnect && sp.Connect != nil:
-		sp.JoinLoop = nil
+		sp.JoinLoop, sp.Walkabout = nil, nil
 		sp.Minutes = cmp.Or(sp.Minutes, 30)
 		if sp.Minutes < 5 || sp.Minutes > 240 {
 			return Proposal{}, fmt.Errorf("%w: a connect lasts 5 to 240 minutes", ErrInvalid)
 		}
 	case sp.Stance == wire.StanceJoinLoop && sp.JoinLoop != nil:
-		sp.Connect = nil
+		sp.Connect, sp.Walkabout = nil, nil
 		if sp.Minutes < 0 || sp.Minutes > 60 {
 			return Proposal{}, fmt.Errorf("%w: a join loop lasts at most 60 minutes; 0 lets it take what its joins need", ErrInvalid)
 		}
 	case sp.Stance == wire.StanceConnect || sp.Stance == wire.StanceJoinLoop:
 		return Proposal{}, fmt.Errorf("%w: say the %s's parameters", ErrInvalid, sp.Stance.String())
 	default:
-		return Proposal{}, fmt.Errorf("%w: a %s stance can't be proposed yet: sentinels can't run it so far; connect and join loops can", ErrInvalid, cmp.Or(sp.Stance.String(), "missing"))
+		return Proposal{}, fmt.Errorf("%w: a %s stance can't be proposed yet: sentinels can't run it so far; connect, join loops and walkabouts can", ErrInvalid, cmp.Or(sp.Stance.String(), "missing"))
 	}
 
 	network, security := sp.network()
@@ -403,6 +426,10 @@ func (b *Business) Approve(ctx context.Context, now time.Time, approver userbus.
 			},
 		}
 		switch {
+		case sp.Walkabout != nil:
+			_, _, err = b.sentinels.StartWalkabout(ctx, now, actor, a, siteID, p.SentinelID, sentinelbus.WalkaboutRequest{
+				Iface: sp.Walkabout.Iface, For: time.Duration(minutes) * time.Minute, Reason: reason, Approved: approved,
+			})
 		case sp.Connect != nil:
 			_, err = b.sentinels.Connect(ctx, now, actor, a, siteID, p.SentinelID, sentinelbus.ConnectRequest{
 				Params: *sp.Connect, For: time.Duration(minutes) * time.Minute, Reason: reason, Approved: approved,
@@ -429,6 +456,16 @@ func (b *Business) Approve(ctx context.Context, now time.Time, approver userbus.
 		if errors.Is(err, declaredbus.ErrStale) {
 			return Proposal{}, cmp.Or(b.expire(ctx, now, p, "overtaken: another version of the declared state was approved since"), ErrOvertaken)
 		}
+		return p, err
+
+	case KindPlaces:
+		var pp PlacesParams
+		if err := json.Unmarshal(p.Params, &pp); err != nil {
+			return Proposal{}, err
+		}
+		_, err := b.sites.AddPlaces(ctx, actor, a, siteID, pp.Names, func(ctx context.Context, tx pgdb.DB) error {
+			return record(ctx, tx, uuid.UUID{}, false)
+		})
 		return p, err
 
 	case KindSettings:

@@ -208,7 +208,7 @@ func (s *Store) Links(ctx context.Context, siteID uuid.UUID, since time.Time) ([
 
 func (s *Store) Scans(ctx context.Context, siteID uuid.UUID, since time.Time) ([]declaredbus.ScanRow, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT sentinel_id, iface, at, aps FROM scan WHERE site_id = $1 AND at >= $2 ORDER BY at`, siteID, since)
+		SELECT sentinel_id, iface, at, aps FROM scan WHERE site_id = $1 AND at >= $2`+notWalking("scan")+` ORDER BY at`, siteID, since)
 	if err != nil {
 		return nil, err
 	}

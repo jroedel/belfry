@@ -25,14 +25,23 @@ func TestCSPReplacesADirectiveRatherThanRepeatingIt(t *testing.T) {
 	}
 }
 
-func TestPolicyAllowsNoScript(t *testing.T) {
+// The one script a page may run is live.js, from this site: nothing
+// inline, nothing evaluated, nothing from elsewhere, so text a sentinel
+// reported can never run as a script in a person's browser.
+func TestPolicyAllowsOnlyThisSitesScript(t *testing.T) {
 	policy := Policy()
 
 	for _, path := range []string{"/", "/healthz", "/style.css"} {
 		p := policy(httptest.NewRequest("GET", path, nil))
 
-		if strings.Contains(p.ContentSecurityPolicy, "script-src") {
-			t.Errorf("%s: Content-Security-Policy = %q allows a script", path, p.ContentSecurityPolicy)
+		for d := range strings.SplitSeq(p.ContentSecurityPolicy, "; ") {
+			name, _, _ := strings.Cut(d, " ")
+			if (name == "script-src" || name == "connect-src") && d != name+" 'self'" {
+				t.Errorf("%s: %q allows more than this site", path, d)
+			}
+		}
+		if !strings.Contains(p.ContentSecurityPolicy, "script-src 'self'") {
+			t.Errorf("%s: Content-Security-Policy = %q doesn't name live.js's source", path, p.ContentSecurityPolicy)
 		}
 		if !strings.HasPrefix(p.ContentSecurityPolicy, "default-src 'none'") {
 			t.Errorf("%s: Content-Security-Policy = %q", path, p.ContentSecurityPolicy)

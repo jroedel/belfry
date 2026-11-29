@@ -31,6 +31,10 @@ var (
 	// finds follows as items, ended by a check.ran or scan.ran event.
 	CommandCheckNow = newCommandKind("check.now")
 	CommandScanNow  = newCommandKind("scan.now")
+	// CommandPlaceTag tells a walkabout where its sentinel is now, as
+	// PlaceTag: from then on, its samples carry the tag. Its id is
+	// "tag-<run>-<tag>", "-none" for no place, and is answered done.
+	CommandPlaceTag = newCommandKind("place.tag")
 )
 
 func newCommandKind(value string) CommandKind {

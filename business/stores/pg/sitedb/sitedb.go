@@ -142,6 +142,25 @@ func (s *Store) SetClaudeMaySwitch(ctx context.Context, siteID uuid.UUID, on boo
 	return err
 }
 
+func (s *Store) Places(ctx context.Context, siteID uuid.UUID) ([]string, error) {
+	var places []string
+	if err := s.db.QueryRow(ctx, "SELECT places FROM site WHERE id = $1", siteID).Scan(&places); err != nil {
+		return nil, notFound(err)
+	}
+	return places, nil
+}
+
+func (s *Store) SetPlaces(ctx context.Context, siteID uuid.UUID, places []string) error {
+	if places == nil {
+		places = []string{}
+	}
+	tag, err := s.db.Exec(ctx, "UPDATE site SET places = $2 WHERE id = $1", siteID, places)
+	if err == nil && tag.RowsAffected() == 0 {
+		return sitebus.ErrNotFound
+	}
+	return err
+}
+
 func (s *Store) SetUpdateHold(ctx context.Context, siteID uuid.UUID, version string) error {
 	var v any
 	if version != "" {

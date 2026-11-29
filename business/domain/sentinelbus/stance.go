@@ -335,7 +335,7 @@ func (b *Business) stanceCommands(ctx context.Context, s Sentinel) ([]wire.Comma
 		return []wire.Command{{ID: stopCommand + st.ID.String(), Kind: wire.CommandStanceStop, Body: body}}, nil
 	}
 	if !st.AcceptedAt.IsZero() {
-		return nil, nil
+		return b.tagCommands(ctx, st)
 	}
 
 	body, err := json.Marshal(wire.StanceSet{

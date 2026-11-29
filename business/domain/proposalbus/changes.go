@@ -1,11 +1,14 @@
 package proposalbus
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 	"uuid"
 
@@ -123,4 +126,43 @@ func adminOf(a sitebus.Access, siteID uuid.UUID) error {
 		return fmt.Errorf("%w: only the site's admins make proposals; a viewer's Claude reads and nothing more", sitebus.ErrForbidden)
 	}
 	return nil
+}
+
+// PlacesParams is what a places proposal proposes: names to add to the
+// site's places, for walkabouts.
+type PlacesParams struct {
+	Names []string `json:"names"`
+}
+
+// ProposePlaces proposes adding names to the site's places, as actor.
+func (b *Business) ProposePlaces(ctx context.Context, now time.Time, actor auditbus.Actor, a sitebus.Access, siteID uuid.UUID, names []string, reasoning, effect string) (Proposal, error) {
+	if err := adminOf(a, siteID); err != nil {
+		return Proposal{}, err
+	}
+	have, err := b.sites.Places(ctx, a, siteID)
+	if err != nil {
+		return Proposal{}, err
+	}
+	var add []string
+	for _, n := range names {
+		n, err := sitebus.CleanPlace(n)
+		if err != nil {
+			return Proposal{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+		if !slices.ContainsFunc(slices.Concat(have, add), func(p string) bool { return strings.EqualFold(p, n) }) {
+			add = append(add, n)
+		}
+	}
+	switch {
+	case len(add) == 0:
+		return Proposal{}, fmt.Errorf("%w: name at least one place the site doesn't have yet; it has %q", ErrInvalid, have)
+	case len(have)+len(add) > sitebus.MaxPlaces:
+		return Proposal{}, fmt.Errorf("%w: a site has at most %d places, and this one has %d", ErrInvalid, sitebus.MaxPlaces, len(have))
+	}
+	params, err := json.Marshal(PlacesParams{Names: add})
+	if err != nil {
+		return Proposal{}, err
+	}
+	effect = cmp.Or(strings.TrimSpace(effect), "The walkabout page gets a button for each: "+strings.Join(add, ", ")+".")
+	return b.propose(ctx, now, actor, sentinelbus.Sentinel{SiteID: siteID}, KindPlaces, params, reasoning, effect, Proposal{})
 }

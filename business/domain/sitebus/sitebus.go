@@ -155,6 +155,10 @@ type Storer interface {
 	ClaudeMaySwitch(ctx context.Context, siteID uuid.UUID) (bool, error)
 	SetClaudeMaySwitch(ctx context.Context, siteID uuid.UUID, on bool) error
 
+	// Places is the site's places, in order (places.go).
+	Places(ctx context.Context, siteID uuid.UUID) ([]string, error)
+	SetPlaces(ctx context.Context, siteID uuid.UUID, places []string) error
+
 	// A site's saved Wi-Fi passwords (wifi.go). SetWiFiPassword reports
 	// whether it replaced one; WiFiPassword is ErrNotFound when none is
 	// saved for the name.
