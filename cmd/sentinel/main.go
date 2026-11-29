@@ -1,15 +1,26 @@
 // Command sentinel is belfry's sentinel (docs/04): it sits on a network its
 // admins are authorized to test, and reports what it sees to belfry.
 //
+//	sudo ./sentinel enrol [--hub HOST] CODE
+//	sudo sentinel install
+//	sudo sentinel uninstall
 //	sentinel version
-//	sentinel enrol [--hub HOST] [--state DIR] CODE
+//	sentinel enrol --no-install [--hub HOST] [--state DIR] CODE
 //	sentinel run   [--state DIR] [--fixture FILE] [--every DURATION]
+//	sentinel helper
 //
-// install, uninstall, uplink and update arrive with the milestones that
-// need them (docs/01, "Order of work").
+// The first line is the whole installation (docs/11, "Installing a
+// sentinel"): run once as root, enrol enrols the sentinel, installs it as a
+// service that starts at every boot, and starts it. --no-install, or a
+// --state of its own, enrols in place instead, for development and fixture
+// mode. helper is the root helper systemd runs on the service's behalf.
+//
+// uplink and update arrive with the milestones that need them (docs/01,
+// "Order of work").
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -27,6 +38,7 @@ import (
 	"github.com/jroedel/belfry/app/sentinel"
 	"github.com/jroedel/belfry/app/sentinel/fixture"
 	"github.com/jroedel/belfry/app/sentinel/hub"
+	"github.com/jroedel/belfry/app/sentinel/service"
 	"github.com/jroedel/belfry/business/stores/lite/outbox"
 	"github.com/jroedel/belfry/foundation/logger"
 )
@@ -52,10 +64,22 @@ type usageError struct{ msg string }
 
 func (e usageError) Error() string { return e.msg }
 
+// Seams for the tests: who is running this, the machine it installs on,
+// and where this program is.
+var (
+	geteuid    = os.Geteuid
+	newHost    = service.Default
+	executable = os.Executable
+)
+
 const usage = `usage:
+  sudo ./sentinel enrol [--hub HOST] CODE   enrol, install as a service, and start
+  sudo sentinel install                     install or replace the binary and the service
+  sudo sentinel uninstall                   remove the sentinel from this machine
   sentinel version
-  sentinel enrol [--hub HOST] [--state DIR] CODE
-  sentinel run   [--state DIR] [--fixture FILE] [--every DURATION]`
+  sentinel enrol --no-install [--hub HOST] [--state DIR] CODE
+  sentinel run   [--state DIR] [--fixture FILE] [--every DURATION]
+  sentinel helper                           the root helper, run by systemd`
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
@@ -70,6 +94,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return enrol(args[1:], stdout)
 	case "run":
 		return runSentinel(args[1:], stderr)
+	case "install":
+		return installSentinel(args[1:], stdout)
+	case "uninstall":
+		return uninstallSentinel(args[1:], stdout)
+	case "helper":
+		return helper(args[1:], stdout)
 	case "help", "-h", "--help":
 		fmt.Fprintln(stdout, usage)
 		return nil
@@ -112,7 +142,8 @@ func defaultState() string {
 func enrol(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("enrol", flag.ContinueOnError)
 	hubAddr := fs.String("hub", hub.Default, "belfry's host name")
-	state := fs.String("state", defaultState(), "where the sentinel keeps its identity and outbox")
+	state := fs.String("state", "", "enrol in place, keeping the identity and outbox here, without installing")
+	noInstall := fs.Bool("no-install", false, "enrol in place, without installing as a service: for development and fixture mode")
 	if err := fs.Parse(args); err != nil {
 		return usageError{err.Error()}
 	}
@@ -120,16 +151,158 @@ func enrol(args []string, stdout io.Writer) error {
 		return usageError{"enrol takes one enrolment code, like ABCD-EFGH, from the site's page in belfry's console"}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	id, err := sentinel.Enrol(ctx, *state, *hubAddr, fs.Arg(0), version)
+	// A service always keeps its state in the one place its unit names, so
+	// a --state of its own means the sentinel is run by hand.
+	if *noInstall || *state != "" {
+		dir := cmp.Or(*state, defaultState())
+		id, err := sentinel.Enrol(ctx, dir, *hubAddr, fs.Arg(0), version)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Enrolled as %s with %s. Its identity is in %s.\n", id.Name, id.Hub, dir)
+		return nil
+	}
+
+	// Refused before the code is spent: a sentinel enrolled without being
+	// installed would stop at the next reboot, and the code is single use.
+	host, err := installer("enrolling installs the sentinel as a service that starts at every boot, which")
+	if err != nil {
+		return err
+	}
+	if host.Enrolled() {
+		name := "a sentinel"
+		if id, err := sentinel.LoadIdentity(service.StateDir); err == nil {
+			name = id.Name
+		}
+		return fmt.Errorf("%s is already enrolled on this machine. To enrol it again, run sudo %s uninstall first; to replace its binary, sudo ./sentinel install", name, service.Bin)
+	}
+	prog, err := self()
 	if err != nil {
 		return err
 	}
 
-	fmt.Fprintf(stdout, "Enrolled as %s with %s. Its identity is in %s.\n", id.Name, id.Hub, *state)
+	// Enrolled first, so a mistyped or spent code leaves nothing installed.
+	id, err := sentinel.Enrol(ctx, service.StateDir, *hubAddr, fs.Arg(0), version)
+	if err != nil {
+		return err
+	}
+	started, err := host.Install(ctx, prog)
+	if err != nil {
+		return fmt.Errorf("enrolled as %s, but installing it failed: %w. Once that is fixed, sudo ./sentinel install finishes the job", id.Name, err)
+	}
+
+	fmt.Fprintf(stdout, "Enrolled as %s with %s, and installed as the service sentinel.\n", id.Name, id.Hub)
+	installed(stdout, started)
 	return nil
+}
+
+// installer is the machine to install on, if this user may: what says what
+// needs root.
+func installer(what string) (service.Host, error) {
+	host, err := newHost()
+	if err != nil {
+		return service.Host{}, err
+	}
+	if geteuid() != 0 {
+		return service.Host{}, fmt.Errorf("%s needs root: run it again with sudo in front", what)
+	}
+	return host, nil
+}
+
+// self is this program's own file, which is what gets installed.
+func self() (string, error) {
+	p, err := executable()
+	if err != nil {
+		return "", fmt.Errorf("couldn't find this program's own file to install it: %w", err)
+	}
+	return filepath.EvalSymlinks(p)
+}
+
+func installed(stdout io.Writer, started bool) {
+	if started {
+		fmt.Fprintln(stdout, "It is running now and starts at every boot; nothing more needs doing.")
+	} else {
+		fmt.Fprintf(stdout, "It starts once it is enrolled: sudo %s enrol --hub <belfry> CODE, with a code from the site's page in belfry's console.\n", service.Bin)
+	}
+	fmt.Fprintf(stdout, "Program: %s. State: %s.\n", service.Bin, service.StateDir)
+	fmt.Fprintln(stdout, "To watch it: systemctl status sentinel, and journalctl -u sentinel -f.")
+	fmt.Fprintf(stdout, "To remove it: sudo %s uninstall.\n", service.Bin)
+}
+
+func installSentinel(args []string, stdout io.Writer) error {
+	if len(args) != 0 {
+		return usageError{"install takes no arguments"}
+	}
+	host, err := installer("installing the sentinel as a service")
+	if err != nil {
+		return err
+	}
+	prog, err := self()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	started, err := host.Install(ctx, prog)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Installed %s as the service sentinel.\n", version)
+	installed(stdout, started)
+	return nil
+}
+
+func uninstallSentinel(args []string, stdout io.Writer) error {
+	if len(args) != 0 {
+		return usageError{"uninstall takes no arguments"}
+	}
+	host, err := installer("removing the sentinel")
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	found, err := host.Uninstall(ctx)
+	switch {
+	case err != nil:
+		return fmt.Errorf("the sentinel is only partly removed: %w. Running uninstall again removes the rest", err)
+	case !found:
+		fmt.Fprintln(stdout, "No sentinel is installed on this machine.")
+	default:
+		fmt.Fprintf(stdout, "Removed the sentinel: its service, %s, %s with its identity, and the user %s.\n", service.BinDir, service.StateDir, service.User)
+	}
+	return nil
+}
+
+// helper is the root helper: systemd starts it when the service asks for
+// something, and it prints what it did to the journal.
+func helper(args []string, stdout io.Writer) error {
+	if len(args) != 0 {
+		return usageError{"helper takes no arguments"}
+	}
+	host, err := installer("the helper")
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	done, unknown, err := host.Handle(ctx)
+	for _, name := range unknown {
+		fmt.Fprintf(stdout, "ignored a request this version doesn't know: %q\n", name)
+	}
+	for _, r := range done {
+		fmt.Fprintf(stdout, "asked to %s\n", r)
+	}
+	return err
 }
 
 func runSentinel(args []string, stderr io.Writer) error {

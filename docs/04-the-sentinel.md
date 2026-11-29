@@ -245,13 +245,21 @@ VLANs) and reports it. belfry offers only the stances a sentinel can run.
 
 On Linux (Windows: [13](13-windows-sentinels.md)):
 
-- **Root only for three things**, each a separate, short step:
-  `sentinel install` (users, unit, files), `sentinel enrol` (joining the
-  tailnet, storing the keys) and the **update helper**, a small root-owned
-  systemd unit that swaps in a release the service has downloaded and
-  verified ([11](11-install-update-and-releases.md)).
-- **The service runs as its own user**, with only the capabilities it needs
-  (`CAP_NET_ADMIN`, `CAP_NET_RAW`); no root shell.
+- **Root only for installing and removing it**, each a short step a
+  person runs: `sentinel enrol`, which installs too (user, units, files,
+  keys, and later joining the tailnet), `sentinel install` and `sentinel
+  uninstall` ([11](11-install-update-and-releases.md)).
+- **Afterwards, root only through the helper**: a root-owned systemd unit,
+  started by a `.path` unit when the service drops an empty file named for
+  a request in `/var/lib/sentinel/requests/`. It does a fixed set of
+  things: `uninstall`, `disable` (stop, and don't start at boot) and, with
+  self-update, `update`. It reads the file's name and never its contents,
+  so nothing the service writes, and nothing belfry sends it, becomes an
+  argument to a command run as root.
+- **The service runs as its own user**, `sentinel`, with only the
+  capabilities it needs (`CAP_NET_ADMIN`, `CAP_NET_RAW`); no root shell.
+  systemd restarts it whenever it stops, however often, and starts it at
+  boot once it is enrolled.
 - Owns the Wi-Fi interfaces it is given. It drives `wpa_supplicant` itself, so
   nothing else (NetworkManager) may manage them.
 - Keeps an outbox in SQLite and sends from it ([05](05-sentinel-protocol.md)).

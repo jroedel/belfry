@@ -1,0 +1,348 @@
+package service_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/jroedel/belfry/app/sentinel/service"
+	"github.com/jroedel/belfry/foundation/oscmd"
+)
+
+// fakeHost is a Host in a temporary folder: commands are recorded, the
+// user sentinel exists once useradd has run (or from the start), and
+// chown records instead of changing anything.
+type fakeHost struct {
+	service.Host
+	rec     *oscmd.Recorder
+	user    bool
+	chowned []string
+}
+
+func newFakeHost(t *testing.T) *fakeHost {
+	t.Helper()
+	f := &fakeHost{rec: &oscmd.Recorder{}}
+	f.Host = service.Host{
+		Root: t.TempDir(),
+		Run:  runFunc(f.run),
+		LookupUser: func(name string) (int, int, bool, error) {
+			if name != service.User {
+				t.Errorf("looked up user %q", name)
+			}
+			return 990, 990, f.user, nil
+		},
+		Chown: func(p string, uid, gid int) error {
+			if uid != 990 || gid != 990 {
+				t.Errorf("chown %s to %d:%d", p, uid, gid)
+			}
+			rel, _ := filepath.Rel(f.Root, p)
+			f.chowned = append(f.chowned, "/"+filepath.ToSlash(rel))
+			return nil
+		},
+	}
+	return f
+}
+
+func (f *fakeHost) run(ctx context.Context, name string, args ...string) error {
+	switch name {
+	case "useradd":
+		f.user = true
+	case "userdel":
+		f.user = false
+	}
+	return f.rec.Run(ctx, name, args...)
+}
+
+type runFunc func(ctx context.Context, name string, args ...string) error
+
+func (r runFunc) Run(ctx context.Context, name string, args ...string) error {
+	return r(ctx, name, args...)
+}
+
+func (f *fakeHost) file(p string) string { return filepath.Join(f.Root, p) }
+
+func program(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "sentinel-linux-arm64")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func enrol(t *testing.T, f *fakeHost) {
+	t.Helper()
+	if err := os.MkdirAll(f.file(service.StateDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.file(service.StateDir), "identity.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A fresh machine, enrolled a moment ago as root: everything is made, in
+// an order where nothing starts before it can run, and the service starts.
+func TestInstallOnAFreshMachineStartsAnEnrolledSentinel(t *testing.T) {
+	f := newFakeHost(t)
+	enrol(t, f)
+
+	started, err := f.Install(t.Context(), program(t, "v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !started {
+		t.Error("an enrolled sentinel was not started")
+	}
+
+	want := []string{
+		"useradd --system --user-group --no-create-home --home-dir /var/lib/sentinel --shell /usr/sbin/nologin --comment belfry sentinel sentinel",
+		"systemctl daemon-reload",
+		"systemctl enable --now sentinel-helper.path",
+		"systemctl enable sentinel.service",
+		"systemctl restart sentinel.service",
+	}
+	if got := f.rec.Calls(); !slices.Equal(got, want) {
+		t.Errorf("commands:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	if b, _ := os.ReadFile(f.file(service.Bin)); string(b) != "v1" {
+		t.Errorf("installed binary %q", b)
+	}
+	if info, _ := os.Stat(f.file(service.Bin)); info.Mode().Perm() != 0o755 {
+		t.Errorf("binary mode %v", info.Mode())
+	}
+	if info, _ := os.Stat(f.file(service.StateDir)); info.Mode().Perm() != 0o700 {
+		t.Errorf("state folder mode %v", info.Mode())
+	}
+
+	// The identity root wrote is the sentinel's now, and so is the folder it
+	// will ask its helper through.
+	for _, p := range []string{service.StateDir, service.StateDir + "/identity.json", service.RequestsDir} {
+		if !slices.Contains(f.chowned, p) {
+			t.Errorf("%s was not given to the sentinel; chowned %v", p, f.chowned)
+		}
+	}
+
+	unit, _ := os.ReadFile(f.file("/etc/systemd/system/sentinel.service"))
+	for _, line := range []string{
+		"User=sentinel", "ExecStart=/opt/sentinel/sentinel run", "Restart=always",
+		"AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW", "ConditionPathExists=/var/lib/sentinel/identity.json",
+		"RestartPreventExitStatus=3", "WantedBy=multi-user.target",
+	} {
+		if !strings.Contains(string(unit), "\n"+line+"\n") {
+			t.Errorf("sentinel.service lacks %q", line)
+		}
+	}
+	if !strings.Contains(string(unit), "\nRestartPreventExitStatus="+strconv.Itoa(service.ExitStopped)+"\n") {
+		t.Error("the unit and ExitStopped disagree")
+	}
+	path, _ := os.ReadFile(f.file("/etc/systemd/system/sentinel-helper.path"))
+	if !strings.Contains(string(path), "\nDirectoryNotEmpty="+service.RequestsDir+"\n") {
+		t.Errorf("sentinel-helper.path watches something else:\n%s", path)
+	}
+	helper, _ := os.ReadFile(f.file("/etc/systemd/system/sentinel-helper.service"))
+	if !strings.Contains(string(helper), "\nExecStart=/opt/sentinel/sentinel helper\n") {
+		t.Errorf("sentinel-helper.service runs something else:\n%s", helper)
+	}
+}
+
+// Installed without a code yet, it waits: enabled for boot, not started.
+func TestInstallBeforeEnrolmentDoesNotStart(t *testing.T) {
+	f := newFakeHost(t)
+
+	started, err := f.Install(t.Context(), program(t, "v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started || slices.Contains(f.rec.Calls(), "systemctl restart sentinel.service") {
+		t.Error("a sentinel with no identity was started")
+	}
+	if f.Enrolled() || !f.Installed() {
+		t.Errorf("enrolled %v, installed %v", f.Enrolled(), f.Installed())
+	}
+}
+
+// Installing again, with a newer binary, replaces it and restarts the
+// service, and makes no user and reloads nothing that didn't change.
+func TestInstallAgainReplacesTheBinaryAndRestarts(t *testing.T) {
+	f := newFakeHost(t)
+	enrol(t, f)
+	if _, err := f.Install(t.Context(), program(t, "v1")); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.rec.Calls())
+
+	if _, err := f.Install(t.Context(), program(t, "v2")); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{
+		"systemctl enable --now sentinel-helper.path",
+		"systemctl enable sentinel.service",
+		"systemctl restart sentinel.service",
+	}
+	if got := f.rec.Calls()[before:]; !slices.Equal(got, want) {
+		t.Errorf("the second install ran:\n%s", strings.Join(got, "\n"))
+	}
+	if b, _ := os.ReadFile(f.file(service.Bin)); string(b) != "v2" {
+		t.Errorf("installed binary %q after the second install", b)
+	}
+	if entries, _ := os.ReadDir(f.file(service.BinDir)); len(entries) != 1 {
+		t.Errorf("left beside the binary: %v", entries)
+	}
+}
+
+// The installed copy running its own install keeps itself, and refreshes
+// the rest.
+func TestInstallFromTheInstalledCopy(t *testing.T) {
+	f := newFakeHost(t)
+	if _, err := f.Install(t.Context(), program(t, "v1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Install(t.Context(), f.file(service.Bin)); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(f.file(service.Bin)); string(b) != "v1" {
+		t.Errorf("installed binary %q", b)
+	}
+}
+
+func TestInstallStopsAtAFailure(t *testing.T) {
+	f := newFakeHost(t)
+	enrol(t, f)
+	f.rec.Fail = map[string]error{"systemctl enable --now sentinel-helper.path": errors.New("no systemd")}
+
+	if _, err := f.Install(t.Context(), program(t, "v1")); err == nil || !strings.Contains(err.Error(), "no systemd") {
+		t.Errorf("install = %v, want systemd's refusal", err)
+	}
+	if slices.Contains(f.rec.Calls(), "systemctl restart sentinel.service") {
+		t.Error("the service was started after a step failed")
+	}
+}
+
+func TestUninstallRemovesEverything(t *testing.T) {
+	f := newFakeHost(t)
+	enrol(t, f)
+	if _, err := f.Install(t.Context(), program(t, "v1")); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.rec.Calls())
+
+	found, err := f.Uninstall(t.Context())
+	if err != nil || !found {
+		t.Fatalf("uninstall = %v, %v", found, err)
+	}
+
+	want := []string{
+		"systemctl disable --now sentinel.service",
+		"systemctl disable --now sentinel-helper.path",
+		"systemctl daemon-reload",
+		"userdel sentinel",
+	}
+	if got := f.rec.Calls()[before:]; !slices.Equal(got, want) {
+		t.Errorf("uninstall ran:\n%s", strings.Join(got, "\n"))
+	}
+	for _, p := range []string{service.BinDir, service.StateDir, "/etc/systemd/system/sentinel.service",
+		"/etc/systemd/system/sentinel-helper.path", "/etc/systemd/system/sentinel-helper.service"} {
+		if _, err := os.Lstat(f.file(p)); err == nil {
+			t.Errorf("%s is still there", p)
+		}
+	}
+
+	// And again: nothing to do, and nothing run.
+	before = len(f.rec.Calls())
+	found, err = f.Uninstall(t.Context())
+	if err != nil || found {
+		t.Errorf("second uninstall = %v, %v", found, err)
+	}
+	if got := f.rec.Calls()[before:]; len(got) != 0 {
+		t.Errorf("second uninstall ran %v", got)
+	}
+}
+
+// One failed step doesn't leave the rest behind.
+func TestUninstallCarriesOnPastAFailure(t *testing.T) {
+	f := newFakeHost(t)
+	if _, err := f.Install(t.Context(), program(t, "v1")); err != nil {
+		t.Fatal(err)
+	}
+	f.rec.Fail = map[string]error{"systemctl disable --now sentinel.service": errors.New("busy")}
+
+	if _, err := f.Uninstall(t.Context()); err == nil {
+		t.Error("the failure was not reported")
+	}
+	if _, err := os.Lstat(f.file(service.Bin)); err == nil || f.user {
+		t.Error("a failure early on stopped the rest")
+	}
+}
+
+func TestTheHelperDoesWhatItIsAsked(t *testing.T) {
+	f := newFakeHost(t)
+	if _, err := f.Install(t.Context(), program(t, "v1")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := service.Ask(f.file(service.StateDir), service.RequestDisable); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.rec.Calls())
+	done, unknown, err := f.Handle(t.Context())
+	if err != nil || !slices.Equal(done, []service.Request{service.RequestDisable}) || len(unknown) != 0 {
+		t.Fatalf("handle = %v, %v, %v", done, unknown, err)
+	}
+	if got := f.rec.Calls()[before:]; !slices.Equal(got, []string{"systemctl disable --now sentinel.service"}) {
+		t.Errorf("disable ran %v", got)
+	}
+	if entries, _ := os.ReadDir(f.file(service.RequestsDir)); len(entries) != 0 {
+		t.Errorf("requests left behind: %v", entries)
+	}
+
+	// Nothing waiting: nothing done.
+	before = len(f.rec.Calls())
+	if done, _, err := f.Handle(t.Context()); err != nil || len(done) != 0 || len(f.rec.Calls()) != before {
+		t.Errorf("an empty folder did %v, %v", done, err)
+	}
+
+	// Uninstall wins over a disable asked alongside.
+	service.Ask(f.file(service.StateDir), service.RequestDisable)
+	service.Ask(f.file(service.StateDir), service.RequestUninstall)
+	done, _, err = f.Handle(t.Context())
+	if err != nil || !slices.Equal(done, []service.Request{service.RequestUninstall}) {
+		t.Fatalf("handle = %v, %v", done, err)
+	}
+	if f.Installed() || f.user {
+		t.Error("the helper's uninstall left the sentinel installed")
+	}
+}
+
+// A name the helper doesn't know is removed, reported, and nothing is run;
+// in particular, a file's contents are never read.
+func TestTheHelperIgnoresWhatItDoesNotKnow(t *testing.T) {
+	f := newFakeHost(t)
+	dir := f.file(service.RequestsDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "rm -rf"), []byte("uninstall"), 0o600)
+	os.WriteFile(filepath.Join(dir, "update"), nil, 0o600)
+
+	done, unknown, err := f.Handle(t.Context())
+	if err != nil || len(done) != 0 {
+		t.Fatalf("handle = %v, %v", done, err)
+	}
+	slices.Sort(unknown)
+	if !slices.Equal(unknown, []string{"rm -rf", "update"}) {
+		t.Errorf("unknown = %q", unknown)
+	}
+	if got := f.rec.Calls(); len(got) != 0 {
+		t.Errorf("ran %v", got)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("left %v", entries)
+	}
+}

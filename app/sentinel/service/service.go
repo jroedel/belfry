@@ -1,0 +1,310 @@
+// Package service installs the sentinel as a service that starts at every
+// boot, removes it again, and is the root helper that does both on the
+// service's behalf (docs/11, "Installing a sentinel").
+//
+// A sentinel is meant to be run once by a person and never touched again:
+// `sudo ./sentinel enrol --hub … CODE` enrols it, copies it to
+// /opt/sentinel, makes it a user of its own, and starts it under systemd.
+// From then on it is systemd's to keep running, and the console's to
+// remove.
+//
+// The service never runs as root (docs/04). It runs as the user sentinel
+// with the two capabilities its probes need. The few things that do need
+// root after installation (removing itself, stopping itself for good, and,
+// with milestone 4, replacing its own binary) are asked of a root helper:
+// the service drops an empty file named for the request in its requests
+// folder, a systemd .path unit starts the helper, and the helper does that
+// one fixed thing. The helper reads names, never contents, so nothing the
+// service writes, and nothing belfry tells the service, becomes an argument
+// to a command run as root.
+//
+// Linux only for now: Windows' service (docs/13) arrives with its own pull
+// request, and until then Default says so instead of pretending.
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"github.com/jroedel/belfry/foundation/install"
+	"github.com/jroedel/belfry/foundation/oscmd"
+	"github.com/jroedel/belfry/foundation/systemd"
+)
+
+// Where an installed sentinel lives. The units name these paths as they
+// are; Host.Root only moves where this package reads and writes, for tests.
+const (
+	BinDir   = "/opt/sentinel"
+	Bin      = BinDir + "/sentinel"
+	StateDir = "/var/lib/sentinel"
+	User     = "sentinel"
+
+	// RequestsDir is where the service asks its helper for things.
+	RequestsDir = StateDir + "/requests"
+
+	// identityFile is app/sentinel's identity file, which says the sentinel
+	// is enrolled: the service is started only once it exists.
+	identityFile = "identity.json"
+)
+
+// The units, by name.
+const (
+	UnitService = "sentinel.service"
+	UnitPath    = "sentinel-helper.path"
+	UnitHelper  = "sentinel-helper.service"
+)
+
+// ExitStopped is the exit status with which the service says it has asked
+// its helper to stop or remove it, and must not be restarted meanwhile.
+const ExitStopped = 3
+
+// ErrUnsupported means this operating system has no service to install yet.
+var ErrUnsupported = errors.New("installing the sentinel as a service is built for Linux only so far; run it by hand with --no-install")
+
+// Host is the machine the sentinel is installed on: where its files go and
+// how its commands are run. Default is the real one; tests give a folder
+// and a recorder.
+type Host struct {
+	// Root is put in front of every path this package reads or writes; ""
+	// on a real machine.
+	Root string
+
+	Run oscmd.Runner
+
+	// LookupUser finds a user's ids; found is false when there is no such
+	// user.
+	LookupUser func(name string) (uid, gid int, found bool, err error)
+
+	// Chown changes a file's owner without following a symbolic link.
+	Chown func(path string, uid, gid int) error
+}
+
+func (h Host) path(p string) string { return filepath.Join(h.Root, p) }
+
+func (h Host) units() systemd.Units {
+	return systemd.Units{Dir: h.path(systemd.Dir), Run: h.Run}
+}
+
+// Enrolled reports whether the installed sentinel has an identity.
+func (h Host) Enrolled() bool {
+	_, err := os.Stat(filepath.Join(h.path(StateDir), identityFile))
+	return err == nil
+}
+
+// Installed reports whether the sentinel's service is installed.
+func (h Host) Installed() bool { return h.units().Exists(UnitService) }
+
+// Install installs the program at self as the sentinel's service, or
+// brings an installed one up to date: the binary, its user, its state
+// folder and the units. It starts (or restarts) the service when the
+// sentinel is enrolled, and reports whether it did. Run twice, it changes
+// nothing the second time but the restart.
+func (h Host) Install(ctx context.Context, self string) (started bool, err error) {
+	if err := h.copyBinary(self); err != nil {
+		return false, err
+	}
+
+	uid, gid, err := h.ensureUser(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	if err := h.ownState(uid, gid); err != nil {
+		return false, err
+	}
+
+	u := h.units()
+	changed := false
+	for _, unit := range []struct{ name, text string }{
+		{UnitService, serviceUnit}, {UnitPath, pathUnit}, {UnitHelper, helperUnit},
+	} {
+		c, err := u.Write(unit.name, []byte(unit.text))
+		if err != nil {
+			return false, fmt.Errorf("writing the unit %s: %w", unit.name, err)
+		}
+		changed = changed || c
+	}
+	if changed {
+		if err := u.Ctl(ctx, "daemon-reload"); err != nil {
+			return false, err
+		}
+	}
+
+	if err := u.Ctl(ctx, "enable", "--now", UnitPath); err != nil {
+		return false, err
+	}
+	if err := u.Ctl(ctx, "enable", UnitService); err != nil {
+		return false, err
+	}
+
+	if !h.Enrolled() {
+		return false, nil
+	}
+	if err := u.Ctl(ctx, "restart", UnitService); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// copyBinary puts self at Bin, unless self already is it: running the
+// installed copy's install only refreshes the units.
+func (h Host) copyBinary(self string) error {
+	target := h.path(Bin)
+	if a, err := os.Stat(self); err == nil {
+		if b, err := os.Stat(target); err == nil && os.SameFile(a, b) {
+			return nil
+		}
+	}
+	_, err := install.Copy(self, h.path(BinDir), filepath.Base(Bin))
+	return err
+}
+
+// ensureUser makes the sentinel's system user, with a group of its own, if
+// it isn't there yet.
+func (h Host) ensureUser(ctx context.Context) (uid, gid int, err error) {
+	uid, gid, found, err := h.LookupUser(User)
+	switch {
+	case err != nil:
+		return 0, 0, err
+	case found:
+		return uid, gid, nil
+	}
+
+	if err := h.Run.Run(ctx, "useradd", "--system", "--user-group", "--no-create-home",
+		"--home-dir", StateDir, "--shell", "/usr/sbin/nologin", "--comment", "belfry sentinel", User); err != nil {
+		return 0, 0, fmt.Errorf("making the user %s: %w", User, err)
+	}
+
+	uid, gid, found, err = h.LookupUser(User)
+	switch {
+	case err != nil:
+		return 0, 0, err
+	case !found:
+		return 0, 0, fmt.Errorf("useradd made no user %s", User)
+	}
+	return uid, gid, nil
+}
+
+// ownState makes the state and requests folders, readable by the sentinel
+// alone, and gives the sentinel everything in them: an identity enrolled as
+// root a moment ago, or one from a sentinel run by hand before.
+func (h Host) ownState(uid, gid int) error {
+	state := h.path(StateDir)
+	if err := os.MkdirAll(h.path(RequestsDir), 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(state, 0o700); err != nil {
+		return err
+	}
+	return filepath.WalkDir(state, func(p string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return h.Chown(p, uid, gid)
+	})
+}
+
+// Uninstall removes the sentinel from the machine: the service and the
+// helper, the binary, the state folder with its identity, and its user. It
+// carries on past a step that fails, so as much as possible is gone, and
+// reports what failed. found is false when there was nothing to remove.
+func (h Host) Uninstall(ctx context.Context) (found bool, err error) {
+	u := h.units()
+	var errs []error
+
+	present := []string{}
+	for _, name := range []string{UnitService, UnitPath, UnitHelper} {
+		if u.Exists(name) {
+			present = append(present, name)
+		}
+	}
+
+	// Stop the service and the path unit, never the helper: Uninstall may
+	// be running inside it, and stopping it would stop this.
+	for _, name := range []string{UnitService, UnitPath} {
+		if u.Exists(name) {
+			errs = append(errs, u.Ctl(ctx, "disable", "--now", name))
+		}
+	}
+	errs = append(errs, u.Remove(UnitService, UnitPath, UnitHelper))
+	if len(present) > 0 {
+		errs = append(errs, u.Ctl(ctx, "daemon-reload"))
+	}
+
+	for _, dir := range []string{BinDir, StateDir} {
+		if _, err := os.Lstat(h.path(dir)); err == nil {
+			found = true
+		}
+		errs = append(errs, os.RemoveAll(h.path(dir)))
+	}
+
+	_, _, userFound, err := h.LookupUser(User)
+	errs = append(errs, err)
+	if userFound {
+		errs = append(errs, h.Run.Run(ctx, "userdel", User))
+	}
+
+	return found || userFound || len(present) > 0, errors.Join(errs...)
+}
+
+// Disable stops the service and keeps it from starting at boot. Its files
+// stay, so `sentinel enrol` with a new code, or `sentinel uninstall`, is
+// all a person needs afterwards.
+func (h Host) Disable(ctx context.Context) error {
+	return h.units().Ctl(ctx, "disable", "--now", UnitService)
+}
+
+// Handle is the root helper: it takes every request waiting in the
+// requests folder and does it. Each request's file is removed before it is
+// done, so a request that fails isn't tried again and again by the path
+// unit; the service asks again if it still wants it. A name the helper
+// doesn't know is removed and reported, never acted on.
+func (h Host) Handle(ctx context.Context) (done []Request, unknown []string, err error) {
+	dir := h.path(RequestsDir)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+
+	asked := map[Request]bool{}
+	for _, e := range entries {
+		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, err
+		}
+		r, err := ParseRequest(e.Name())
+		if err != nil {
+			unknown = append(unknown, e.Name())
+			continue
+		}
+		asked[r] = true
+	}
+
+	switch {
+	case asked[RequestUninstall]:
+		// Removing the sentinel also stops it; a disable asked alongside has
+		// nothing left to do.
+		_, err := h.Uninstall(ctx)
+		return []Request{RequestUninstall}, unknown, err
+	case asked[RequestDisable]:
+		return []Request{RequestDisable}, unknown, h.Disable(ctx)
+	}
+	return nil, unknown, nil
+}
+
+// Ask asks the helper for r, from a sentinel whose state folder is
+// stateDir. A sentinel run by hand has no helper; its request is written
+// all the same, and nothing acts on it.
+func Ask(stateDir string, r Request) error {
+	dir := filepath.Join(stateDir, filepath.Base(RequestsDir))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, r.String()), nil, 0o600)
+}
