@@ -272,7 +272,13 @@ events:
   `bssid`, `band`, `channel`, `freq_mhz`, `signal_dbm`, `security`, `ft`
   (fast roaming offered, left out when not), `pmf` (`required`, `capable`
   or `off`) and `age_s`, how long ago it was last heard
-  ([04](04-the-sentinel.md), "What the scan reader sends").
+  ([04](04-the-sentinel.md), "What the scan reader sends"). A scan that
+  heard nothing sends `"aps": []`. A scan that failed (a radio blocked by
+  rfkill, an interface that is down) with nothing heard in the last two
+  rounds sends no scan item at all, and says why in the sentinel's
+  journal: an empty list would claim the air is empty. v0.1.0 left out an
+  empty `aps` and an empty `state`; belfry takes either missing document
+  as `[]` or `{}`.
 - **A network's name** (`ssid`, in a link's state and in a scan) is sent
   as text: NUL bytes are left out and bytes that aren't UTF-8 become
   U+FFFD, since an SSID is any 32 bytes and neither JSON nor Postgres

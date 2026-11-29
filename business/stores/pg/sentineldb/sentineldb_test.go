@@ -314,6 +314,30 @@ func TestANULIsTakenOutOfAScan(t *testing.T) {
 	}
 }
 
+// v0.1.0 sentinels left out an empty aps or state (json/v2's omitempty),
+// so a scan that heard nothing and an interface that went away arrived
+// with no document. They are kept as [] and {}.
+func TestAMissingScanListOrLinkStateIsKeptEmpty(t *testing.T) {
+	f := setup(t)
+	b := f.enrol(t, "a-office")
+	at := f.now.Add(-time.Minute)
+
+	res, err := f.sentinels.Ingest(t.Context(), f.now, b.sentinel, batch(b.sentinel,
+		wire.Item{Seq: 1, Kind: "scan", At: at, Iface: "wlan0"},
+		wire.Item{Seq: 2, Kind: "link", At: at, Iface: "wlan1"}))
+	if err != nil || res.New != 2 || res.Dropped != 0 {
+		t.Fatalf("an empty scan and a gone link = %+v, %v; want both kept", res, err)
+	}
+
+	var aps, state string
+	if err := f.pool.QueryRow(t.Context(), "SELECT (SELECT aps::text FROM scan), (SELECT state::text FROM link)").Scan(&aps, &state); err != nil {
+		t.Fatal(err)
+	}
+	if aps != "[]" || state != "{}" {
+		t.Errorf("stored aps %s and state %s; want [] and {}", aps, state)
+	}
+}
+
 func TestABatchMakesAMissingPartition(t *testing.T) {
 	f := setup(t)
 	b := f.enrol(t, "a-office")

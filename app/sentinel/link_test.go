@@ -22,6 +22,7 @@ type fakeWiFi struct {
 	radios         []string
 	aps, afterScan map[string][]wifi.AP
 	scans          int
+	scanErr        error
 }
 
 func (f *fakeWiFi) Interfaces() ([]string, error) { return f.radios, nil }
@@ -30,6 +31,9 @@ func (f *fakeWiFi) AccessPoints(name string) ([]wifi.AP, error) {
 }
 func (f *fakeWiFi) Scan(_ context.Context, name string) error {
 	f.scans++
+	if f.scanErr != nil {
+		return f.scanErr
+	}
 	f.aps[name] = f.afterScan[name]
 	return nil
 }
