@@ -91,6 +91,12 @@ func (b *Business) Probes(ctx context.Context, a Access, siteID uuid.UUID) (Prob
 // A sentinel hears of the change the next time it asks for commands, as a
 // settings.update (docs/05, "Commands").
 func (b *Business) SetProbes(ctx context.Context, now time.Time, actor userbus.Person, a Access, siteID uuid.UUID, p *wire.Probes) error {
+	return b.SetProbesThen(ctx, now, actor, a, siteID, p, nil)
+}
+
+// SetProbesThen is SetProbes with then run in its transaction: approving a
+// proposal records the approval with the change it makes.
+func (b *Business) SetProbesThen(ctx context.Context, now time.Time, actor userbus.Person, a Access, siteID uuid.UUID, p *wire.Probes, then func(ctx context.Context, tx pgdb.DB) error) error {
 	switch {
 	case !a.CanView(siteID):
 		return ErrNotFound
@@ -117,7 +123,7 @@ func (b *Business) SetProbes(ctx context.Context, now time.Time, actor userbus.P
 			return err
 		}
 
-		return b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
+		err = b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
 			Actor:      personActor(actor),
 			Verb:       auditbus.SiteUpdate,
 			SiteID:     siteID,
@@ -126,6 +132,10 @@ func (b *Business) SetProbes(ctx context.Context, now time.Time, actor userbus.P
 			Before:     auditbus.JSON(map[string]any{"probes": before}),
 			After:      auditbus.JSON(map[string]any{"probes": p}),
 		})
+		if err == nil && then != nil {
+			err = then(ctx, tx)
+		}
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("changing a site's probe targets: %w", err)
