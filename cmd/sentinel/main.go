@@ -56,6 +56,9 @@ func main() {
 		if _, ok := errors.AsType[usageError](err); ok {
 			os.Exit(2)
 		}
+		if _, ok := errors.AsType[sentinel.Stopped](err); ok {
+			os.Exit(service.ExitStopped)
+		}
 		os.Exit(1)
 	}
 }
@@ -229,7 +232,7 @@ func installed(stdout io.Writer, started bool) {
 	}
 	fmt.Fprintf(stdout, "Program: %s. State: %s.\n", service.Bin, service.StateDir)
 	fmt.Fprintln(stdout, "To watch it: systemctl status sentinel, and journalctl -u sentinel -f.")
-	fmt.Fprintf(stdout, "To remove it: sudo %s uninstall.\n", service.Bin)
+	fmt.Fprintf(stdout, "To remove it: Uninstall on its page in belfry's console, or sudo %s uninstall here.\n", service.Bin)
 }
 
 func installSentinel(args []string, stdout io.Writer) error {
@@ -269,6 +272,8 @@ func uninstallSentinel(args []string, stdout io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
+	goodbye(ctx, filepath.Join(host.Root, service.StateDir), stdout)
+
 	found, err := host.Uninstall(ctx)
 	switch {
 	case err != nil:
@@ -279,6 +284,27 @@ func uninstallSentinel(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "Removed the sentinel: its service, %s, %s with its identity, and the user %s.\n", service.BinDir, service.StateDir, service.User)
 	}
 	return nil
+}
+
+// goodbye tells belfry the sentinel enrolled in state is going, so belfry
+// retires it and its page says so. Being unable to is no reason not to
+// uninstall: the person is told to retire it in the console instead.
+func goodbye(ctx context.Context, state string, stdout io.Writer) {
+	id, err := sentinel.LoadIdentity(state)
+	if err != nil {
+		return
+	}
+	base, err := hub.Parse(id.Hub)
+	if err == nil {
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		err = sentinel.NewClient(base, id).Goodbye(ctx)
+	}
+	if err != nil {
+		fmt.Fprintf(stdout, "belfry couldn't be told that %s is going (%v). Retire it on its page in the console.\n", id.Name, err)
+		return
+	}
+	fmt.Fprintf(stdout, "Told %s that %s is going; it is retired there.\n", id.Hub, id.Name)
 }
 
 // helper is the root helper: systemd starts it when the service asks for

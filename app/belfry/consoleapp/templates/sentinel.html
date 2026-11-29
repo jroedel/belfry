@@ -80,10 +80,13 @@
 {{end}}
 
 {{if and $d.Admin $d.Sentinel.RetiredAt.IsZero}}
-<h2>Retire</h2>
-<p class="muted">Retiring revokes its key: it can send nothing more. Its reports stay.</p>
-<form method="post" action="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/retire">
-  <button class="danger">Retire {{$d.Sentinel.Name}}</button>
-</form>
+<h2>Remove</h2>
+{{if $d.Sentinel.UninstallRequestedAt.IsZero}}
+<p class="muted">Uninstalling removes it from its machine, and retires it. Retiring stops it and leaves its files. Its reports stay either way.</p>
+<p><a class="danger" href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/uninstall">Uninstall {{$d.Sentinel.Name}}…</a> · <a class="danger" href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/retire">Retire {{$d.Sentinel.Name}}…</a></p>
+{{else}}
+<p>Uninstall asked for at {{$d.Sentinel.UninstallRequestedAt.Format "2006-01-02 15:04"}} UTC. {{$d.Sentinel.Name}} removes itself the next time it asks belfry for commands, and is retired then.</p>
+<p><a class="danger" href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/retire">Retire it without waiting…</a></p>
+{{end}}
 {{end}}
 {{end}}

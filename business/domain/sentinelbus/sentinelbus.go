@@ -62,6 +62,10 @@ var (
 	// ErrUnauthorized covers every way a sentinel's request can fail its
 	// check. Which way is logged, never answered.
 	ErrUnauthorized = errors.New("the request is not from an enrolled sentinel")
+	// ErrRetired means the request is signed by a sentinel that was retired.
+	// Unlike ErrUnauthorized it is answered as such, so the sentinel stops
+	// rather than trying again forever (docs/05, "Retiring").
+	ErrRetired = errors.New("the sentinel was retired")
 	// ErrProtocol means the sentinel speaks a protocol this belfry no longer
 	// accepts.
 	ErrProtocol = errors.New("this sentinel is too old for belfry; update it")
@@ -74,18 +78,22 @@ var (
 
 // Sentinel is one enrolled box.
 type Sentinel struct {
-	ID            uuid.UUID
-	SiteID        uuid.UUID
-	Name          string
-	Profile       Profile
-	EnrolledAt    time.Time
-	RetiredAt     time.Time // zero while in use
-	Version       string
-	OS, Arch      string
-	Hostname      string
-	LastSeq       int64
-	LastSeenAt    time.Time // zero until its first batch
-	ClockOffsetMS int64
+	ID         uuid.UUID
+	SiteID     uuid.UUID
+	Name       string
+	Profile    Profile
+	EnrolledAt time.Time
+	RetiredAt  time.Time // zero while in use
+
+	// UninstallRequestedAt is when a person asked the sentinel to uninstall
+	// itself; zero when nobody has. It is retired once it answers.
+	UninstallRequestedAt time.Time
+	Version              string
+	OS, Arch             string
+	Hostname             string
+	LastSeq              int64
+	LastSeenAt           time.Time // zero until its first batch
+	ClockOffsetMS        int64
 
 	// SettingsVersion is the settings it last acknowledged, or was enrolled
 	// with.
@@ -140,6 +148,13 @@ type Storer interface {
 	// Retire retires the sentinel and revokes its keys, and reports false
 	// when it was already retired.
 	Retire(ctx context.Context, id uuid.UUID, now time.Time) (bool, error)
+
+	// RequestUninstall marks the sentinel as asked to uninstall itself, and
+	// reports false when it was already asked, or is retired.
+	RequestUninstall(ctx context.Context, id uuid.UUID, now time.Time) (bool, error)
+
+	// LatestKey is the sentinel's newest key, revoked or not.
+	LatestKey(ctx context.Context, sentinelID uuid.UUID) (Key, error)
 
 	// LockSentinel reads the sentinel and holds its row until the
 	// transaction ends, so two batches from one sentinel are stored one
@@ -398,8 +413,85 @@ func (b *Business) Retire(ctx context.Context, now time.Time, actor userbus.Pers
 	return nil
 }
 
+// RequestUninstall asks a sentinel to uninstall itself from its machine
+// (docs/05, "Commands"). It gets the command the next time it asks for
+// commands, and is retired once it answers. Only the site's admins and
+// owners may; asking twice is not an error.
+func (b *Business) RequestUninstall(ctx context.Context, now time.Time, actor userbus.Person, a sitebus.Access, siteID, sentinelID uuid.UUID) error {
+	switch {
+	case !a.CanView(siteID):
+		return sitebus.ErrNotFound
+	case !a.CanAdmin(siteID):
+		return sitebus.ErrForbidden
+	}
+
+	s, err := b.storer.SentinelByID(ctx, sentinelID)
+	switch {
+	case errors.Is(err, ErrNotFound) || (err == nil && s.SiteID != siteID):
+		return sitebus.ErrNotFound
+	case err != nil:
+		return fmt.Errorf("reading a sentinel: %w", err)
+	case !s.RetiredAt.IsZero():
+		return fmt.Errorf("%w: %s is retired already; uninstall it on the machine with sudo /opt/sentinel/sentinel uninstall", ErrInvalid, s.Name)
+	}
+
+	err = b.inTx(ctx, func(tx pgdb.DB) error {
+		asked, err := b.storer.WithTx(tx).RequestUninstall(ctx, sentinelID, now)
+		if err != nil || !asked {
+			return err
+		}
+
+		return b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
+			Actor:      personActor(actor),
+			Verb:       auditbus.SentinelUninstall,
+			SiteID:     siteID,
+			ObjectType: "sentinel",
+			ObjectID:   sentinelID.String(),
+			Before:     auditbus.JSON(map[string]string{"name": s.Name}),
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("asking a sentinel to uninstall: %w", err)
+	}
+
+	b.WakeSite(siteID)
+	return nil
+}
+
+// Goodbye retires s at its own word: it is being uninstalled on its machine
+// (docs/05, "Retiring").
+func (b *Business) Goodbye(ctx context.Context, now time.Time, s Sentinel) error {
+	return b.retireBySentinel(ctx, now, s, "uninstalled on its machine")
+}
+
+// retireBySentinel retires s, recording the sentinel itself as who did it,
+// and why.
+func (b *Business) retireBySentinel(ctx context.Context, now time.Time, s Sentinel, why string) error {
+	err := b.inTx(ctx, func(tx pgdb.DB) error {
+		retired, err := b.storer.WithTx(tx).Retire(ctx, s.ID, now)
+		if err != nil || !retired {
+			return err
+		}
+
+		return b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
+			Actor:      auditbus.Actor{Kind: auditbus.ActorSentinel, ID: s.ID.String(), Label: s.Name},
+			Verb:       auditbus.SentinelRetire,
+			SiteID:     s.SiteID,
+			ObjectType: "sentinel",
+			ObjectID:   s.ID.String(),
+			Before:     auditbus.JSON(map[string]string{"name": s.Name}),
+			Reason:     why,
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("retiring a sentinel: %w", err)
+	}
+	return nil
+}
+
 // Authenticate checks a signed request and returns the sentinel that made
-// it. Every failure is ErrUnauthorized, wrapping the reason for the log.
+// it. Every failure is ErrUnauthorized, wrapping the reason for the log,
+// but one: a request truly signed by a retired sentinel is ErrRetired.
 func (b *Business) Authenticate(ctx context.Context, now time.Time, header, method, pathQuery string, body []byte) (Sentinel, error) {
 	sig, err := wire.ParseAuthorization(header)
 	if err != nil {
@@ -414,7 +506,7 @@ func (b *Business) Authenticate(ctx context.Context, now time.Time, header, meth
 	key, err := b.storer.LiveKey(ctx, id)
 	switch {
 	case errors.Is(err, ErrNotFound):
-		return Sentinel{}, fmt.Errorf("%w: sentinel %s has no live key", ErrUnauthorized, id)
+		return Sentinel{}, b.whyNoKey(ctx, now, id, sig, method, pathQuery, body)
 	case err != nil:
 		return Sentinel{}, fmt.Errorf("reading a sentinel's key: %w", err)
 	}
@@ -428,10 +520,36 @@ func (b *Business) Authenticate(ctx context.Context, now time.Time, header, meth
 	case err != nil:
 		return Sentinel{}, fmt.Errorf("reading a sentinel: %w", err)
 	case !s.RetiredAt.IsZero():
-		return Sentinel{}, fmt.Errorf("%w: sentinel %s is retired", ErrUnauthorized, id)
+		return Sentinel{}, fmt.Errorf("%w: sentinel %s", ErrRetired, id)
 	}
 
 	return s, nil
+}
+
+// whyNoKey says why sentinel id has no live key: ErrRetired when it was
+// retired and the request really is its own, which only its last key's
+// signature proves; ErrUnauthorized otherwise. Without that proof, saying
+// "retired" would tell anyone who guessed an id what became of it.
+func (b *Business) whyNoKey(ctx context.Context, now time.Time, id uuid.UUID, sig wire.Signature, method, pathQuery string, body []byte) error {
+	key, err := b.storer.LatestKey(ctx, id)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return fmt.Errorf("%w: sentinel %s has no key", ErrUnauthorized, id)
+	case err != nil:
+		return fmt.Errorf("reading a sentinel's key: %w", err)
+	}
+	if err := sig.Verify(key.SignKey, now, method, pathQuery, body); err != nil {
+		return fmt.Errorf("%w: sentinel %s has no live key, and: %w", ErrUnauthorized, id, err)
+	}
+
+	s, err := b.storer.SentinelByID(ctx, id)
+	switch {
+	case err != nil:
+		return fmt.Errorf("reading a sentinel: %w", err)
+	case s.RetiredAt.IsZero():
+		return fmt.Errorf("%w: sentinel %s has no live key", ErrUnauthorized, id)
+	}
+	return fmt.Errorf("%w: sentinel %s", ErrRetired, id)
 }
 
 // IngestResult is what Ingest did with a batch.

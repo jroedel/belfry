@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jroedel/belfry/app/sentinel/service"
 	"github.com/jroedel/belfry/business/wire"
 )
 
@@ -43,7 +44,7 @@ func (r *Runner) checkCommands(ctx context.Context, changed chan<- struct{}) {
 
 	acks := make([]wire.Ack, 0, len(ans.Commands))
 	for _, c := range ans.Commands {
-		if ack, ok := r.do(c, changed); ok {
+		if ack, ok := r.do(ctx, c, changed); ok {
 			acks = append(acks, ack)
 		}
 	}
@@ -51,12 +52,24 @@ func (r *Runner) checkCommands(ctx context.Context, changed chan<- struct{}) {
 		return
 	}
 
-	if err := r.Client.Ack(ctx, acks); err != nil && ctx.Err() == nil {
-		r.logCommandsError("belfry could not be told what was done; it will ask again", err)
+	if err := r.Client.Ack(ctx, acks); err != nil {
+		if ctx.Err() == nil {
+			r.logCommandsError("belfry could not be told what was done; it will ask again", err)
+		}
+		return
+	}
+
+	// Only once belfry knows: it retires the sentinel on this answer, and a
+	// sentinel that removed itself first would leave belfry asking forever.
+	if r.uninstalling.Load() {
+		r.halt(service.RequestUninstall, "belfry asked this sentinel to uninstall itself; it removes itself now")
 	}
 }
 
 func (r *Runner) logCommandsError(msg string, err error) {
+	if r.retired(err) {
+		return
+	}
 	if pe, ok := errors.AsType[*ProtocolError](err); ok {
 		r.Log.Error(msg, "status", pe.Status, "said", pe.Message)
 		return
@@ -66,10 +79,17 @@ func (r *Runner) logCommandsError(msg string, err error) {
 
 // do carries out one command and returns its answer. ok is false when
 // there is nothing to answer yet, and belfry should send it again.
-func (r *Runner) do(c wire.Command, changed chan<- struct{}) (ack wire.Ack, ok bool) {
+func (r *Runner) do(ctx context.Context, c wire.Command, changed chan<- struct{}) (ack wire.Ack, ok bool) {
 	ack = wire.Ack{ID: c.ID, Outcome: wire.OutcomeDone}
 
 	switch {
+	case c.Kind == wire.CommandUninstall:
+		// What is still in the outbox goes first; the rest of the answer
+		// waits for the acknowledgement (checkCommands).
+		r.uninstalling.Store(true)
+		r.send(ctx)
+		return ack, true
+
 	case c.Kind == wire.CommandSettings:
 		var s wire.Settings
 		if err := json.Unmarshal(c.Body, &s); err != nil {

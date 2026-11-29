@@ -179,3 +179,21 @@ func (c *Client) Ack(ctx context.Context, acks []wire.Ack) error {
 func (c *Client) SyncClock(ctx context.Context) error {
 	return c.do(ctx, http.MethodGet, wire.PathTime, nil, false, false, &wire.TimeAnswer{})
 }
+
+// Retired reports whether err is belfry saying this sentinel was retired
+// (docs/05, "Retiring"): the one refusal a sentinel acts on rather than
+// retries.
+func Retired(err error) bool {
+	pe, ok := errors.AsType[*ProtocolError](err)
+	return ok && pe.Status == http.StatusGone
+}
+
+// Goodbye tells belfry this sentinel is being uninstalled, so belfry
+// retires it. One already retired is no error.
+func (c *Client) Goodbye(ctx context.Context) error {
+	err := c.do(ctx, http.MethodPost, wire.PathRetire, nil, false, true, nil)
+	if Retired(err) {
+		return nil
+	}
+	return err
+}

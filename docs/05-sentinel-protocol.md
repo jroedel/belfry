@@ -106,6 +106,31 @@ sentinel frees its name.
 **Retiring** a sentinel (console, audited) revokes its key in belfry and
 removes its node from the tailnet. It can't send anything after that.
 
+A sentinel leaves in one of three ways, all of them a person's (Claude can
+neither retire nor uninstall, [08](08-claude-and-mcp.md)):
+
+- **Uninstall**, on its page in the console: belfry sends it
+  `sentinel.uninstall` (below). It sends what is still in its outbox,
+  answers *done*, and has its root helper remove it from the machine
+  ([11](11-install-update-and-releases.md)). belfry retires it on that
+  answer, recorded as the sentinel's own act. A sentinel that is off or out
+  of reach gets the command when it is back; until then its page says the
+  uninstall is waiting, and a person can retire it instead.
+- **Retire**, on its page in the console: its key is revoked at once. If
+  it is still running, belfry answers its next request with **410 Gone**
+  and `wire.RetiredMessage`, which only its own last key's signature gets
+  (any other request is 401 as before, so nobody learns from belfry that a
+  sentinel was retired). On a 410 the sentinel has its helper stop it and
+  keep it from starting at boot, leaving its files, and logs how to enrol
+  it again or remove it. Before this, a retired sentinel was answered 401
+  and kept trying forever.
+- **`sudo sentinel uninstall`** on the machine: before removing anything,
+  it says goodbye with `POST /v1/sentinel/retire`, signed like a batch with
+  an empty body, and belfry retires it (204), recorded as the sentinel's
+  own act. Asked again, the answer is 410, which counts as done. If belfry
+  can't be reached, the sentinel is removed all the same and the command
+  says to retire it in the console.
+
 ## Identity, and its secrets
 
 A sentinel holds as little as possible:
@@ -284,6 +309,7 @@ batch of their own, rather than waiting for the minute. Commands:
 | `settings.update` | probe targets, cadences, log filters |
 | `place.tag` | for a walkabout: the place name and time, tagged by a person on a phone |
 | `update.check` | look for a new release now ([11](11-install-update-and-releases.md)) |
+| `sentinel.uninstall` | none: remove yourself from the machine ("Retiring", above) |
 
 The sentinel acknowledges each command (`POST /v1/sentinel/ack`) with
 *accepted*, *refused* (with why: no such radio, a stance already running,
@@ -318,6 +344,13 @@ POST /v1/sentinel/ack
   them again. A *refused* settings.update is recorded as answered, so the
   same settings aren't sent every minute to a sentinel that can't use them;
   changed settings go out again. belfry logs the refusal.
+- **`sentinel.uninstall`**, with the id `uninstall`, is sent alone while a
+  person's request for it stands: nothing else matters to a sentinel about
+  to go. The sentinel removes itself only once belfry has its *done*, since
+  belfry retires it on that answer and would otherwise keep asking a
+  sentinel that is gone. If the acknowledgement is lost and the sentinel's
+  next request is answered 410, it removes itself then. A *refused*
+  uninstall stays asked for; its page shows it until a person retires it.
 - A command of a kind the sentinel doesn't know is refused, with its
   version in the reason, and the others in the same answer are still done.
 

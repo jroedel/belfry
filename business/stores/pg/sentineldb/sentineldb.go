@@ -111,22 +111,24 @@ func (s *Store) InsertKey(ctx context.Context, k sentinelbus.Key) error {
 }
 
 const sentinelColumns = `id, site_id, name, profile, enrolled_at, retired_at, version, os, arch, hostname,
-	last_seq, last_seen_at, clock_offset_ms, settings_version`
+	last_seq, last_seen_at, clock_offset_ms, settings_version, uninstall_requested_at`
 
 func scanSentinel(row pgx.Row) (sentinelbus.Sentinel, error) {
 	var (
 		sn              sentinelbus.Sentinel
 		profile         string
 		retired, seenAt *time.Time
+		uninstall       *time.Time
 	)
 	err := row.Scan(&sn.ID, &sn.SiteID, &sn.Name, &profile, &sn.EnrolledAt, &retired, &sn.Version, &sn.OS,
-		&sn.Arch, &sn.Hostname, &sn.LastSeq, &seenAt, &sn.ClockOffsetMS, &sn.SettingsVersion)
+		&sn.Arch, &sn.Hostname, &sn.LastSeq, &seenAt, &sn.ClockOffsetMS, &sn.SettingsVersion, &uninstall)
 	if err != nil {
 		return sn, notFound(err)
 	}
 
 	sn.Profile, err = sentinelbus.ParseProfile(profile)
 	sn.EnrolledAt, sn.RetiredAt, sn.LastSeenAt = sn.EnrolledAt.UTC(), orZeroTime(retired), orZeroTime(seenAt)
+	sn.UninstallRequestedAt = orZeroTime(uninstall)
 	return sn, err
 }
 
@@ -152,6 +154,21 @@ func (s *Store) LiveKey(ctx context.Context, sentinelID uuid.UUID) (sentinelbus.
 	err := s.db.QueryRow(ctx, `
 		SELECT id, sentinel_id, sign_key, seal_key, created_at
 		FROM sentinel_key WHERE sentinel_id = $1 AND revoked_at IS NULL`, sentinelID).
+		Scan(&k.ID, &k.SentinelID, &sign, &k.SealKey, &k.CreatedAt)
+	k.SignKey = sign
+	return k, notFound(err)
+}
+
+// LatestKey is the sentinel's newest key, revoked or not: what a retired
+// sentinel still signs with.
+func (s *Store) LatestKey(ctx context.Context, sentinelID uuid.UUID) (sentinelbus.Key, error) {
+	var (
+		k    sentinelbus.Key
+		sign []byte
+	)
+	err := s.db.QueryRow(ctx, `
+		SELECT id, sentinel_id, sign_key, seal_key, created_at
+		FROM sentinel_key WHERE sentinel_id = $1 ORDER BY created_at DESC LIMIT 1`, sentinelID).
 		Scan(&k.ID, &k.SentinelID, &sign, &k.SealKey, &k.CreatedAt)
 	k.SignKey = sign
 	return k, notFound(err)
@@ -184,6 +201,13 @@ func (s *Store) Retire(ctx context.Context, id uuid.UUID, now time.Time) (bool, 
 
 	_, err = s.db.Exec(ctx, "UPDATE sentinel_key SET revoked_at = $2 WHERE sentinel_id = $1 AND revoked_at IS NULL", id, now)
 	return err == nil, err
+}
+
+func (s *Store) RequestUninstall(ctx context.Context, id uuid.UUID, now time.Time) (bool, error) {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE sentinel SET uninstall_requested_at = $2
+		WHERE id = $1 AND retired_at IS NULL AND uninstall_requested_at IS NULL`, id, now)
+	return err == nil && tag.RowsAffected() == 1, err
 }
 
 func (s *Store) Seen(ctx context.Context, sn sentinelbus.Sentinel) error {

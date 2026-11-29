@@ -14,9 +14,7 @@
     <td><span class="status {{.Status}}">{{.Status}}</span>{{if not .LastSeenAt.IsZero}}<br><span class="muted">{{.LastSeenAt.Format "2006-01-02 15:04:05"}} UTC</span>{{end}}</td>
     <td>{{.Version}}</td>
     {{if $.Data.Admin}}<td>
-      <form class="inline" method="post" action="/sites/{{$.Data.Site.ID}}/sentinels/{{.ID}}/retire">
-        <button class="link danger">Retire</button>
-      </form>
+      <a class="danger" href="/sites/{{$.Data.Site.ID}}/sentinels/{{.ID}}/uninstall">Uninstall…</a> · <a class="danger" href="/sites/{{$.Data.Site.ID}}/sentinels/{{.ID}}/retire">Retire…</a>
     </td>{{end}}
   </tr>
   {{end}}
