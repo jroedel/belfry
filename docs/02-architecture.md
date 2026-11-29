@@ -210,7 +210,11 @@ business/wire/         the protocol's types, shared by both binaries
 foundation/            mail, oauth, otp, webauthn, tsnet, selfupdate, keyring,
                        wifi (one interface: link, scan, connect, events),
                        ieparse (access points' information elements),
-                       Linux: nl80211, wpactl, dhcpwatch, vlan, bpdu, led;
+                       seal (passwords at rest and sealed to a sentinel),
+                       netprobe (probes, optionally bound to one interface),
+                       Linux: nl80211, wpactl (wpa_supplicant's control
+                       socket), dhcp4 (a lease for one interface), netconf
+                       (an address and route on it), vlan, bpdu, led;
                        Windows: wlanapi, eventlog, winsvc, dpapi;
                        logger
 deploy/                belfry's deploy scripts; deploy/sentinel/: install

@@ -29,7 +29,7 @@ func Ping(ctx context.Context, addr netip.Addr) (time.Duration, error) {
 	addr = addr.Unmap()
 	v4 := addr.Is4()
 
-	conn, privileged, err := listenICMP(v4)
+	conn, privileged, err := listenICMP(ctx, v4)
 	if err != nil {
 		return 0, err
 	}
@@ -84,10 +84,23 @@ func Ping(ctx context.Context, addr netip.Addr) (time.Duration, error) {
 	}
 }
 
-func listenICMP(v4 bool) (*icmp.PacketConn, bool, error) {
+// listenICMP opens an unprivileged ping socket where it may, and a raw one
+// otherwise. A ping bound to an interface (OnInterface) always uses a raw
+// one, since only a socket made with its options set can be bound before
+// use, which icmp.ListenPacket's ping socket isn't.
+func listenICMP(ctx context.Context, v4 bool) (net.PacketConn, bool, error) {
 	unprivileged, raw, all := "udp6", "ip6:ipv6-icmp", "::"
 	if v4 {
 		unprivileged, raw, all = "udp4", "ip4:icmp", "0.0.0.0"
+	}
+
+	if iface := boundTo(ctx); iface != "" {
+		lc := net.ListenConfig{Control: bindControl(iface)}
+		c, err := lc.ListenPacket(ctx, raw, all)
+		if err != nil {
+			return nil, false, fmt.Errorf("%w on %s: %v", ErrNoICMP, iface, err)
+		}
+		return c, true, nil
 	}
 
 	if c, err := icmp.ListenPacket(unprivileged, all); err == nil {
