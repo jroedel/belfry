@@ -95,6 +95,18 @@ Pi OS Lite (64-bit), or any systemd Linux (Windows:
      starts it at boot, and `sentinel-helper.path` and
      `sentinel-helper.service`, the root helper ([04](04-the-sentinel.md),
      "Running on the box");
+   - for each Wi-Fi radio that doesn't carry the box's default route (a
+     **stance radio**: on a Pi on Ethernet, `wlan0`), writes
+     `/etc/sentinel/wpa_supplicant.conf` and the unit template
+     `sentinel-wpa@.service`, and starts `sentinel-wpa@wlan0`: a
+     wpa_supplicant of the sentinel's own, running as root as
+     wpa_supplicant must, with no network of its own and its control
+     socket in `/run/sentinel-wpa`, which only the group `sentinel` may
+     use. Where NetworkManager runs, it writes
+     `/etc/NetworkManager/conf.d/90-sentinel.conf` so NetworkManager
+     leaves those radios alone, and reloads it. A connect stance joins
+     networks through that wpa_supplicant ([04](04-the-sentinel.md),
+     "Connect"). The radio the box reaches belfry over is never one;
    - enables them and starts the service.
 
    It prints where everything is. Without `sudo` it refuses before it
@@ -105,6 +117,11 @@ Afterwards, `systemctl status sentinel` shows it running, and
 `journalctl -u sentinel -f` follows its log. The site's page in the console
 shows it heard from within a minute. After a reboot, it reports again on
 its own.
+
+**After an update that brings something to install** (stance radios came
+with connect), run `sudo /opt/sentinel/sentinel install` once: self-update
+replaces the program, but never changes the system around it. It says
+which radios it set up.
 
 **To replace the binary** before self-update exists, put the new one on the
 box and run `sudo ./sentinel install`. It swaps the program in place,

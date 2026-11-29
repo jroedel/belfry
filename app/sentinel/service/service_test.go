@@ -351,3 +351,58 @@ func TestTheHelperIgnoresWhatItDoesNotKnow(t *testing.T) {
 		t.Errorf("left %v", entries)
 	}
 }
+
+// A machine with a spare Wi-Fi radio gets a wpa_supplicant for it, and
+// NetworkManager is told to leave it; uninstalling takes both away.
+func TestInstallSetsUpStanceRadios(t *testing.T) {
+	f := newFakeHost(t)
+	f.StanceRadios = func() ([]string, error) { return []string{"wlan0"}, nil }
+	if err := os.MkdirAll(f.file("/etc/NetworkManager/conf.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.Install(t.Context(), program(t, "v1")); err != nil {
+		t.Fatal(err)
+	}
+	calls := f.rec.Calls()
+	nm, wpa := slices.Index(calls, "systemctl try-reload-or-restart NetworkManager.service"), slices.Index(calls, "systemctl enable --now sentinel-wpa@wlan0.service")
+	if nm < 0 || wpa < 0 || nm > wpa {
+		t.Errorf("commands:\n%s\nwant NetworkManager reloaded, then the radio's wpa_supplicant started", strings.Join(calls, "\n"))
+	}
+	if b, _ := os.ReadFile(f.file("/etc/NetworkManager/conf.d/90-sentinel.conf")); !strings.Contains(string(b), "unmanaged-devices=interface-name:wlan0\n") {
+		t.Errorf("NetworkManager's file:\n%s", b)
+	}
+	if b, _ := os.ReadFile(f.file(service.WPAConf)); !strings.Contains(string(b), "ctrl_interface=DIR=/run/sentinel-wpa GROUP=sentinel") {
+		t.Errorf("wpa_supplicant's file:\n%s", b)
+	}
+	if b, _ := os.ReadFile(f.file("/etc/systemd/system/" + service.UnitWPA)); !strings.Contains(string(b), "-i %i") {
+		t.Errorf("the unit:\n%s", b)
+	}
+
+	// Installed again, nothing about NetworkManager changes.
+	f.rec = &oscmd.Recorder{}
+	if _, err := f.Install(t.Context(), program(t, "v1")); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(f.rec.Calls(), "systemctl try-reload-or-restart NetworkManager.service") {
+		t.Error("a second install reloaded NetworkManager")
+	}
+
+	// systemctl enable's link, which the recorder didn't make.
+	wants := f.file("/etc/systemd/system/multi-user.target.wants")
+	os.MkdirAll(wants, 0o755)
+	os.WriteFile(filepath.Join(wants, "sentinel-wpa@wlan0.service"), nil, 0o644)
+
+	f.rec = &oscmd.Recorder{}
+	if _, err := f.Uninstall(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(f.rec.Calls(), "systemctl disable --now sentinel-wpa@wlan0.service") {
+		t.Errorf("uninstall didn't stop the radio's wpa_supplicant:\n%s", strings.Join(f.rec.Calls(), "\n"))
+	}
+	for _, p := range []string{"/etc/NetworkManager/conf.d/90-sentinel.conf", service.WPAConf, "/etc/systemd/system/" + service.UnitWPA} {
+		if _, err := os.Stat(f.file(p)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is still there: %v", p, err)
+		}
+	}
+}

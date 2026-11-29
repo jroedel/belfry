@@ -149,7 +149,7 @@ func TestAJoinIsSetUpAndHeard(t *testing.T) {
 			t.Errorf("event %d (%q) is kind %d; want %d", i, got[i].Text, got[i].Kind, k)
 		}
 	}
-	if got[0].BSSID != "00:00:5e:00:53:1a" || got[3].BSSID != "00:00:5e:00:53:1a" {
+	if got[0].BSSID != "00:00:5e:00:53:1a" || got[3].BSSID != "00:00:5e:00:53:1a" || got[0].FreqMHz != 5180 || got[1].FreqMHz != 5180 {
 		t.Errorf("BSSIDs = %q, %q", got[0].BSSID, got[3].BSSID)
 	}
 	if got[4].Reason != "3" || !got[4].Locally || got[5].Reason != "WRONG_KEY" || got[6].Status != 17 {
