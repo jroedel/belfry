@@ -21,11 +21,13 @@ import (
 // authorization server, the person approves, and the code and verifier
 // become a key that /mcp takes.
 func TestClaudeConnectsThroughOAuth(t *testing.T) {
-	// The client's document, at its own https address.
+	// The client's document, at its own https address. Like Claude Code's,
+	// it lists its loopback callback without a port, and the client asks
+	// for the port it is listening on (RFC 8252, section 7.3).
 	var clientID string
-	const callback = "http://127.0.0.1:33418/callback"
+	const listed, callback = "http://127.0.0.1/callback", "http://127.0.0.1:33418/callback"
 	doc := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"client_id": %q, "client_name": "Claude", "redirect_uris": [%q]}`, clientID, callback)
+		fmt.Fprintf(w, `{"client_id": %q, "client_name": "Claude", "redirect_uris": [%q]}`, clientID, listed)
 	}))
 	t.Cleanup(doc.Close)
 	clientID = doc.URL + "/oauth/client.json"

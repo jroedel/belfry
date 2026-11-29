@@ -46,6 +46,35 @@ func TestRedirectAllowed(t *testing.T) {
 	}
 }
 
+// A loopback redirect matches its listed URI on any port (RFC 8252,
+// section 7.3); nothing else about it, and nothing else at all, is loose.
+func TestALoopbackRedirectMatchesAnyPort(t *testing.T) {
+	c := oauth.Client{RedirectURIs: []string{
+		"http://localhost/callback", "http://127.0.0.1/callback", "http://[::1]:9000/cb?x=1",
+		"https://client.example.org/callback",
+	}}
+	for uri, want := range map[string]bool{
+		"http://localhost/callback":                true,
+		"http://localhost:54321/callback":          true,
+		"http://127.0.0.1:54321/callback":          true,
+		"http://[::1]:1234/cb?x=1":                 true,
+		"http://[::1]:1234/cb?x=2":                 false,
+		"http://localhost:54321/other":             false,
+		"http://localhost:54321/callback/":         false,
+		"http://127.0.0.1:54321/callback#f":        false,
+		"http://localhost:54321/callback?x=1":      false,
+		"http://127.0.0.2:54321/callback":          false,
+		"http://user@localhost:5/callback":         false,
+		"https://localhost:54321/callback":         false,
+		"https://client.example.org/callback":      true,
+		"https://client.example.org:8443/callback": false,
+	} {
+		if got := c.Redirects(uri); got != want {
+			t.Errorf("Redirects(%q) = %v, want %v", uri, got, want)
+		}
+	}
+}
+
 func TestFetch(t *testing.T) {
 	var doc string
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

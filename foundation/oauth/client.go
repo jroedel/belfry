@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -26,10 +27,39 @@ type Client struct {
 	TokenEndpointAuthMethod string `json:"token_endpoint_auth_method,omitempty"`
 }
 
-// Redirects reports whether uri is one of the client's redirect URIs,
-// exactly, and one RedirectAllowed accepts.
+// Redirects reports whether uri is one of the client's redirect URIs and
+// one RedirectAllowed accepts. It is an exact match, except that an http
+// loopback redirect matches on any port: a native app listens on whatever
+// port it gets, so its document can't name one, and RFC 8252 (section
+// 7.3) says the server must allow any. Claude Code's document lists
+// "http://localhost/callback" and asks for "http://localhost:54321/callback".
+// Scheme, host, path and query still match exactly, and the token request
+// must repeat the same uri, port included.
 func (c Client) Redirects(uri string) bool {
-	return RedirectAllowed(uri) && slices.Contains(c.RedirectURIs, uri)
+	if !RedirectAllowed(uri) {
+		return false
+	}
+	if slices.Contains(c.RedirectURIs, uri) {
+		return true
+	}
+	return slices.ContainsFunc(c.RedirectURIs, func(listed string) bool { return sameLoopback(listed, uri) })
+}
+
+// sameLoopback reports whether a and b are the same http loopback
+// redirect but for the port.
+func sameLoopback(a, b string) bool {
+	ua, err := url.Parse(a)
+	if err != nil {
+		return false
+	}
+	ub, err := url.Parse(b)
+	if err != nil {
+		return false
+	}
+	return ua.Scheme == "http" && ub.Scheme == "http" &&
+		loopback(ua.Hostname()) && strings.EqualFold(ua.Hostname(), ub.Hostname()) &&
+		ua.User == nil && ub.User == nil && ua.Fragment == "" && ub.Fragment == "" &&
+		ua.EscapedPath() == ub.EscapedPath() && ua.RawQuery == ub.RawQuery
 }
 
 // ErrClient is a client_id whose document can't be fetched or doesn't
