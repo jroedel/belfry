@@ -9,9 +9,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -671,6 +673,7 @@ func (b *Business) ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 				highest = item.Seq
 			}
 
+			item = withoutNUL(item)
 			kind, ok := acceptable(now, item)
 			if !ok {
 				res.Dropped++
@@ -741,6 +744,47 @@ func acceptable(now time.Time, item wire.Item) (wire.Kind, bool) {
 		return wire.Kind{}, false
 	}
 	return kind, true
+}
+
+// withoutNUL takes NUL characters out of an item's text and JSON, since
+// Postgres keeps neither in text nor in jsonb. A sentinel can be sent one
+// by the network itself: a hidden network often names itself in NUL bytes,
+// and v0.1.0 sentinels passed a scan's names on as heard, so every scan
+// from a radio within reach of one was dropped whole. Sentinels clean names
+// themselves now (foundation/wifi.SSID), but belfry can't wait for every
+// sentinel to update, and an older one keeps sending what it has queued.
+// A JSON document that can't be read token by token is left as it is, and
+// acceptable refuses it. Text fields are clip's.
+func withoutNUL(item wire.Item) wire.Item {
+	item.Body, item.State, item.APs = jsonWithoutNUL(item.Body), jsonWithoutNUL(item.State), jsonWithoutNUL(item.APs)
+	return item
+}
+
+// jsonWithoutNUL rewrites doc with NUL taken out of every string, names
+// included, and keeps everything else (numbers, order) as it was written.
+func jsonWithoutNUL(doc []byte) []byte {
+	if !bytes.Contains(doc, []byte(`\u0000`)) {
+		return doc
+	}
+
+	dec := jsontext.NewDecoder(bytes.NewReader(doc))
+	var out bytes.Buffer
+	enc := jsontext.NewEncoder(&out)
+	for {
+		tok, err := dec.ReadToken()
+		switch {
+		case errors.Is(err, io.EOF):
+			return bytes.TrimSpace(out.Bytes())
+		case err != nil:
+			return doc
+		}
+		if tok.Kind() == '"' {
+			tok = jsontext.String(strings.ReplaceAll(tok.String(), "\x00", ""))
+		}
+		if err := enc.WriteToken(tok); err != nil {
+			return doc
+		}
+	}
 }
 
 // KeepPartitions makes the partitions for every month an item may be

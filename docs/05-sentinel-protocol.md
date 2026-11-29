@@ -273,6 +273,13 @@ events:
   (fast roaming offered, left out when not), `pmf` (`required`, `capable`
   or `off`) and `age_s`, how long ago it was last heard
   ([04](04-the-sentinel.md), "What the scan reader sends").
+- **A network's name** (`ssid`, in a link's state and in a scan) is sent
+  as text: NUL bytes are left out and bytes that aren't UTF-8 become
+  U+FFFD, since an SSID is any 32 bytes and neither JSON nor Postgres
+  takes every one. A hidden network has an empty `ssid`, whether it sent
+  no name or a name of NUL bytes. belfry also takes NULs out of any JSON
+  an item carries, rather than refusing the item, for sentinels older than
+  v0.1.1 that sent names as heard.
 - **`target`** names the server a probe's observation or event is about,
   as the site's settings name it, or `gateway` for the link's own; it is
   absent from items about no one server. Each target is its own series:
