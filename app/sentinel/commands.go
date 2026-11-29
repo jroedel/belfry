@@ -182,6 +182,19 @@ func (r *Runner) do(ctx context.Context, c wire.Command, changed chan<- struct{}
 		ack.Outcome = wire.OutcomeAccepted
 		return ack, true
 
+	case c.Kind == wire.CommandCheckNow, c.Kind == wire.CommandScanNow:
+		// Done once rung: what the round finds follows as items, ended by
+		// a check.ran or scan.ran event (docs/05, "Commands").
+		bell := r.CheckNow
+		if c.Kind == wire.CommandScanNow {
+			bell = r.ScanNow
+		}
+		if bell == nil {
+			return refuse(ack, "this sentinel can't run %s here (a fixture, or no probes or radios to use)", c.Kind.String()), true
+		}
+		bell.Ring()
+		return ack, true
+
 	case c.Kind == wire.CommandStanceStop:
 		var stop wire.StanceStop
 		if err := json.Unmarshal(c.Body, &stop); err != nil {

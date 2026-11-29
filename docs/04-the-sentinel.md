@@ -274,7 +274,9 @@ and carries none.
   included, still win. The first traffic is a ping to the network's
   gateway. Then the passive probes run over that radio alone (each bound
   to it), against the network's own gateway and DNS servers and the site's
-  targets, with the stance `connect`.
+  targets, with the stance `connect`. The first round runs at once, not a
+  minute later, and ends with a `check.ran` event (`why: first`), so
+  belfry knows the first probes are all in.
 - A disconnection is `join.disconnected` (`bssid`, `reason`, `after_ms`,
   `phase`, `locally_generated`); the address comes off until the next
   join.

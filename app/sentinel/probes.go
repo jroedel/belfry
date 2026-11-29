@@ -52,6 +52,14 @@ type Prober struct {
 	// Cadences, docs/04's unless set.
 	GatewayEvery, Every, ClockEvery time.Duration
 
+	// Asked rings for a round now (check.now). FirstRound runs the first
+	// round at once rather than after Every: a connect stance's first
+	// probes are wanted as soon as it has joined (docs/04, "Connect").
+	// Either round ends with a check.ran event, which also sends what the
+	// round found within seconds.
+	Asked      *Bell
+	FirstRound bool
+
 	mu      sync.Mutex
 	state   map[string]*targetState // by probe and target
 	missing map[string]bool         // abilities already reported missing
@@ -167,7 +175,20 @@ func (p *Prober) Run(ctx context.Context, emit func(wire.Item)) error {
 		p.round(ctx, emit, route.Iface)
 	}
 
+	// ran says a round that was wanted at once is over, as an event, so
+	// it goes to belfry within seconds with what the round found.
+	ran := func(why string) {
+		if ctx.Err() == nil {
+			emit(event("check.ran", "", route.Iface, map[string]string{"why": why}))
+		}
+	}
+
 	ping()
+	if p.FirstRound {
+		round()
+		ran("first")
+		roundTick.Reset(p.Every)
+	}
 	p.clock(ctx, emit, route.Iface)
 	for {
 		select {
@@ -179,6 +200,11 @@ func (p *Prober) Run(ctx context.Context, emit func(wire.Item)) error {
 			round()
 		case <-clockTick.C:
 			p.clock(ctx, emit, route.Iface)
+		case <-p.Asked.Rung():
+			ping()
+			round()
+			ran("asked")
+			roundTick.Reset(p.Every)
 		}
 	}
 }

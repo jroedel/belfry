@@ -36,6 +36,11 @@ type ScanWatch struct {
 	// ScanTimeout bounds a scan of its own (15 s).
 	ScanTimeout time.Duration
 
+	// Asked rings for a scan now (scan.now). That one always scans rather
+	// than send what the kernel kept, and ends with a scan.ran event, so
+	// what it heard goes to belfry within seconds.
+	Asked *Bell
+
 	mu      sync.Mutex
 	missing map[string]bool
 }
@@ -79,49 +84,74 @@ func (w *ScanWatch) Run(ctx context.Context, emit func(wire.Item)) error {
 	w.defaults()
 	if w.WiFi == nil {
 		w.reportMissing("wifi", "Wi-Fi can't be read here; nothing is scanned", nil)
-		<-ctx.Done()
-		return nil
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-w.Asked.Rung():
+				w.ran(emit, 0)
+			}
+		}
 	}
 
 	timer := time.NewTimer(w.First)
 	defer timer.Stop()
 	for {
+		asked := false
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-timer.C:
+		case <-w.Asked.Rung():
+			asked = true
 		}
-		w.scanAll(ctx, emit)
+		n := w.scanAll(ctx, emit, asked)
+		if asked && ctx.Err() == nil {
+			w.ran(emit, n)
+		}
 		timer.Reset(w.Every)
 	}
 }
 
-func (w *ScanWatch) scanAll(ctx context.Context, emit func(wire.Item)) {
+// ran says a scan asked for is over and how many radios it sent; none,
+// where nothing can be scanned, still answers.
+func (w *ScanWatch) ran(emit func(wire.Item), radios int) {
+	body, _ := json.Marshal(map[string]int{"radios": radios})
+	emit(wire.Item{Kind: wire.KindEvent.String(), Type: "scan.ran", Body: body})
+}
+
+// scanAll sends a scan item for each radio, scanning anew where what the
+// kernel kept is stale, or everywhere with force, and returns how many it
+// sent.
+func (w *ScanWatch) scanAll(ctx context.Context, emit func(wire.Item), force bool) int {
 	radios, err := w.WiFi.Interfaces()
 	if err != nil {
 		w.reportMissing("interfaces", "the Wi-Fi interfaces can't be listed; nothing is scanned", err)
-		return
+		return 0
 	}
+	n := 0
 	for _, name := range radios {
 		if len(w.Only) > 0 && !slices.Contains(w.Only, name) {
 			continue
 		}
-		if item, ok := w.scan(ctx, name); ok {
+		if item, ok := w.scan(ctx, name, force); ok {
 			emit(item)
+			n++
 		}
 	}
+	return n
 }
 
 // scan is one radio's scan item: what the kernel kept, if fresh enough,
 // and otherwise the result of a scan of its own.
-func (w *ScanWatch) scan(ctx context.Context, name string) (wire.Item, bool) {
+func (w *ScanWatch) scan(ctx context.Context, name string, force bool) (wire.Item, bool) {
 	aps, err := w.WiFi.AccessPoints(name)
 	if err != nil {
 		w.reportMissing("aps:"+name, "what "+name+" heard can't be read", err)
 		return wire.Item{}, false
 	}
 	failed := false
-	if !w.fresh(aps) {
+	if force || !w.fresh(aps) {
 		sctx, cancel := context.WithTimeout(ctx, w.ScanTimeout)
 		err := w.WiFi.Scan(sctx, name)
 		cancel()

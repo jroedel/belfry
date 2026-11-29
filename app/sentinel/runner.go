@@ -72,6 +72,11 @@ type Runner struct {
 	Stances      map[wire.Stance]StanceRunner
 	OfflineLimit time.Duration
 
+	// CheckNow and ScanNow are rung by check.now and scan.now, for the
+	// probers and the scanner listening to them; a sentinel without one
+	// refuses the command (commands.go).
+	CheckNow, ScanNow *Bell
+
 	stanceMu    sync.Mutex
 	active      *running
 	stanceEmit  func(wire.Item)

@@ -419,6 +419,10 @@ func runSentinel(args []string, stderr io.Writer) error {
 		sources []sentinel.Source
 		prober  *sentinel.Prober
 		link    *sentinel.LinkWatch
+
+		// check.now and scan.now ring these; a fixture has neither, and
+		// refuses both.
+		checkNow, scanNow *sentinel.Bell
 	)
 	if *fixturePath != "" {
 		f, err := fixture.Load(*fixturePath)
@@ -427,7 +431,8 @@ func runSentinel(args []string, stderr io.Writer) error {
 		}
 		sources = append(sources, f)
 	} else {
-		prober = &sentinel.Prober{Log: log}
+		checkNow, scanNow = &sentinel.Bell{}, &sentinel.Bell{}
+		prober = &sentinel.Prober{Log: log, Asked: checkNow}
 		// One nl80211 client each, so a scan, which can take seconds,
 		// never holds up the link reader.
 		openWiFi := func() wifi.Reader {
@@ -439,7 +444,7 @@ func runSentinel(args []string, stderr io.Writer) error {
 			return radio
 		}
 		link = &sentinel.LinkWatch{Log: log, Ifaces: ifaces.System().List, WiFi: openWiFi(), Route: netinfo.DefaultRoute}
-		scan := &sentinel.ScanWatch{Log: log, WiFi: openWiFi()}
+		scan := &sentinel.ScanWatch{Log: log, WiFi: openWiFi(), Asked: scanNow}
 		for _, r := range []wifi.Reader{link.WiFi, scan.WiFi} {
 			if r != nil {
 				defer r.Close()
@@ -485,6 +490,9 @@ func runSentinel(args []string, stderr io.Writer) error {
 		ID:      id,
 		Dir:     *state,
 		Every:   *every,
+
+		CheckNow: checkNow,
+		ScanNow:  scanNow,
 	}
 	if prober != nil {
 		prober.Settings = r.Settings
@@ -503,7 +511,7 @@ func runSentinel(args []string, stderr io.Writer) error {
 		}
 		r.Stances = map[wire.Stance]sentinel.StanceRunner{
 			wire.StanceConnect: &sentinel.ConnectStance{
-				Log: log, SealKey: key, Route: netinfo.DefaultRoute, Settings: r.Settings,
+				Log: log, SealKey: key, Route: netinfo.DefaultRoute, Settings: r.Settings, Asked: checkNow,
 				CtrlDir: sentinel.WPACtrlDir, LocalDir: *state,
 			},
 		}
