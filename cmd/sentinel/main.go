@@ -509,12 +509,14 @@ func runSentinel(args []string, stderr io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("the identity's seal key: %w", err)
 		}
+		connect := &sentinel.ConnectStance{
+			Log: log, SealKey: key, Route: netinfo.DefaultRoute, Settings: r.Settings, Asked: checkNow,
+			Reached: r.LastContact, Moved: r.Client.Moved,
+			CtrlDir: sentinel.WPACtrlDir, LocalDir: *state,
+		}
 		r.Stances = map[wire.Stance]sentinel.StanceRunner{
-			wire.StanceConnect: &sentinel.ConnectStance{
-				Log: log, SealKey: key, Route: netinfo.DefaultRoute, Settings: r.Settings, Asked: checkNow,
-				Reached: r.LastContact, Moved: r.Client.Moved,
-				CtrlDir: sentinel.WPACtrlDir, LocalDir: *state,
-			},
+			wire.StanceConnect:  connect,
+			wire.StanceJoinLoop: &sentinel.JoinLoopStance{C: connect},
 		}
 	}
 	if u, why := selfUpdates(); u != nil {

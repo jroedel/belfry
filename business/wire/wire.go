@@ -272,6 +272,48 @@ type ConnectParams struct {
 	Path string `json:"path"`
 }
 
+// JoinLoopParams are a join loop's parameters (docs/04, "Join loop"): the
+// network, as for a connect, and one or two settings to join it with,
+// each Joins times, Gap seconds apart. Run is the test run its results
+// belong to.
+type JoinLoopParams struct {
+	Network string   `json:"network"`
+	Iface   string   `json:"iface,omitzero"`
+	BSSIDs  []string `json:"bssids,omitzero"`
+
+	Settings []JoinSetting `json:"settings"`
+	Joins    int           `json:"joins"`
+	Gap      int           `json:"gap_s"`
+
+	Run string `json:"run"`
+}
+
+// JoinSetting is one way to join, as a connect's parameters say it; Name
+// labels its results.
+type JoinSetting struct {
+	Name     string `json:"name"`
+	Band     string `json:"band,omitzero"`
+	Security string `json:"security,omitzero"`
+	FT       *bool  `json:"fast_roaming,omitzero"`
+	PMF      string `json:"pmf,omitzero"`
+	MAC      string `json:"mac,omitzero"`
+}
+
+// JoinResult is a test item's body in a join loop: one join, as far as it
+// got. Phases are each phase's milliseconds, in the order they happened;
+// Failed is the phase it stopped in, with Reason, and empty for one that
+// got through its first traffic.
+type JoinResult struct {
+	Setting string         `json:"setting"`
+	N       int            `json:"n"`
+	BSSID   string         `json:"bssid,omitzero"`
+	Band    string         `json:"band,omitzero"`
+	Phases  map[string]int `json:"phases"`
+	TotalMS int            `json:"total_ms"`
+	Failed  string         `json:"failed,omitzero"`
+	Reason  string         `json:"reason,omitzero"`
+}
+
 // StanceStop is stance.stop's body.
 type StanceStop struct {
 	ID string `json:"id"`
@@ -309,6 +351,10 @@ type Item struct {
 	// "gateway" for the link's own. Empty when the item is about no one
 	// server.
 	Target string `json:"target,omitempty"`
+
+	// Run is the test run a test item belongs to (docs/05, "What is
+	// sent"); set on test items only.
+	Run string `json:"run,omitzero"`
 
 	// observation: a one-minute summary of one metric.
 	Metric string  `json:"metric,omitempty"`

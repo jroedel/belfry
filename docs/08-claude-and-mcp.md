@@ -149,7 +149,18 @@ not destructive, since everything they start ends by itself.
   Wi-Fi only, for now. `path` is `test` unless given; `all`, which moves
   the sentinel's own connection too, only when asked for, and it reverts
   as `unreachable` when belfry can't be reached over it.
-  `join_loop` comes with test runs.
+- `join_loop` takes `network`, and optionally `iface`, `bssids`, one or
+  two `settings` (each a `name` with a connect's `band`, `security`,
+  `fast_roaming`, `pmf` and `mac`), `joins` (1 to 20, 10 unless given)
+  and `gap_s` (5 to 300, 10 unless given), and requires `reason`. It
+  answers at once with the run, and lasts as long as its joins need, at
+  most 30 minutes (an hour from the console). It counts as one of the 20
+  switches an hour, and Claude may start 3 an hour on one sentinel.
+- `test_runs` lists a site's runs, or one sentinel's, newest first;
+  `get_test_run` gives one with its samples, oldest first. A run is
+  `running`, `finished` (with its summary), or `ended` when its stance
+  ended before the sentinel could sum it up. Its parameters, summary and
+  samples are under `observed`.
 - `check_now` and `scan_now` send `check.now` and `scan.now`
   ([05](05-sentinel-protocol.md)) and wait up to 30 seconds for every
   round: one on the sentinel's own link, and one more over a connect

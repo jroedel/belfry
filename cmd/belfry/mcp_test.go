@@ -117,7 +117,7 @@ func TestClaudeReadsASiteThroughMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	var names []string
-	acting := map[string]bool{"connect_sentinel": true, "check_now": true, "scan_now": true, "stop_stance": true}
+	acting := map[string]bool{"connect_sentinel": true, "check_now": true, "scan_now": true, "stop_stance": true, "join_loop": true}
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
 		if tl.Annotations == nil || tl.Annotations.ReadOnlyHint == acting[tl.Name] {

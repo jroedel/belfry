@@ -313,8 +313,8 @@ events:
   (`{"stored": 18290, "time": "…"}`). The sentinel deletes up to that point
   from its outbox.
 - **What belfry won't keep** it drops and still acknowledges, so the
-  sentinel doesn't send it forever: an item of a kind it doesn't know
-  (and, until test runs exist, `test`), an item stamped more than 35 days
+  sentinel doesn't send it forever: an item of a kind it doesn't know, a
+  `test` item that names no test run of its sentinel's, an item stamped more than 35 days
   ago or more than a day ahead, a log line or JSON body too large (4 KB and
   64 KB), a JSON body holding a NUL character, an item whose values the
   database refuses (a number beyond its range). The rest of the batch is
@@ -327,7 +327,9 @@ events:
   is a `sentinel.silent` event; five is `sentinel.offline`
   ([07](07-events-and-alerts.md)).
 - **Test results** (a join loop's attempts, a walkabout's samples) are sent
-  as items of kind `test`, linked to the test run.
+  as items of kind `test`, linked to the test run. Built: the item's `run`
+  is the run's id, `type` says what it is (`join`), and `body` holds it.
+  belfry keeps them as the run's samples, for 90 days.
 - **Identity hints** (its MAC addresses, addresses, hostname) are sent at
   start and whenever they change.
 

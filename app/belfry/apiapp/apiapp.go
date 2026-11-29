@@ -107,12 +107,15 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	register(mux, server, a, declaredState)
 	register(mux, server, a, driftTool)
 	register(mux, server, a, auditLog)
+	register(mux, server, a, testRuns)
+	register(mux, server, a, getTestRun)
 
 	// The tools that act (act.go).
 	registerActing(mux, server, a, connectSentinel)
 	registerActing(mux, server, a, checkNow)
 	registerActing(mux, server, a, scanNow)
 	registerActing(mux, server, a, stopStance)
+	registerActing(mux, server, a, joinLoop)
 
 	// Stateless, with plain JSON answers: every tool is one request and one
 	// answer, and nothing about a conversation is kept between calls, so
