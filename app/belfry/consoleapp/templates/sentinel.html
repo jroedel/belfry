@@ -22,11 +22,27 @@
 <p>Passive{{with $d.Sentinel.ReportedStance}} · <span class="error">but its last batch reported {{.Stance}} until {{.Until.Format "15:04"}} UTC</span>{{end}}</p>
 {{end}}
 {{if and $d.Admin $d.Sentinel.RetiredAt.IsZero}}
-<p><a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/connect">Switch stance…</a></p>
+<p><a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/connect">Switch stance…</a> · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/join-loop">Run a join loop…</a></p>
 <form class="inline" method="post" action="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/update-check">
   <button class="link">Check for updates now</button>
   {{if not $d.Sentinel.UpdateCheckRequestedAt.IsZero}}<span class="muted">asked at {{$d.Sentinel.UpdateCheckRequestedAt.Format "15:04"}} UTC; it looks the next time it asks belfry for commands</span>{{end}}
 </form>
+{{end}}
+{{with $d.Runs}}
+<h2>Test runs</h2>
+<table>
+  <thead><tr><th>Started</th><th>Test</th><th>State</th><th>By</th></tr></thead>
+  <tbody>
+  {{range .}}
+  <tr>
+    <td><a href="/sites/{{$d.Site.ID}}/runs/{{.ID}}">{{.StartedAt.Format "2006-01-02 15:04"}} UTC</a></td>
+    <td>{{.Kind}}</td>
+    <td>{{.State}}{{if .Took}} <span class="muted">after {{.Took}}</span>{{end}}</td>
+    <td>{{.Stance.By.Label}}{{if .Stance.By.OnBehalfOf}} <span class="muted">(Claude)</span>{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
 {{end}}
 <p class="muted">Everything below is what the sentinel reported, shown as it sent it.</p>
 

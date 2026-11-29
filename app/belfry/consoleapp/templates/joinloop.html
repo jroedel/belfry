@@ -1,0 +1,42 @@
+{{define "content"}}
+{{$d := .Data}}
+<p><a href="/sites/{{$d.Site.ID}}">{{$d.Site.Name}}</a> · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}">{{$d.Sentinel.Name}}</a></p>
+<h1>Run a join loop</h1>
+<p>A <strong>join loop</strong> joins one of {{$d.Site.Name}}'s own networks over and over, on a radio the sentinel has to spare, and records every join's phases and timings: one setting, or two side by side, such as fast roaming on and then off. When the joins are done it sums them up, and the sentinel goes back to passive. It replaces any stance the sentinel runs, and loads the access point a little, which is why it is bounded: up to 20 joins a setting, at least 5 seconds apart, an hour at most.</p>
+
+{{if not $d.Networks}}
+<p class="muted">The site's declared state names no network a sentinel can join: <a href="/sites/{{$d.Site.ID}}/declared">declare the site's networks</a> first.</p>
+{{else}}
+<form class="stack" method="post" action="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/join-loop">
+  <label>Network
+    <select name="network" required>
+      {{range $d.Networks}}<option value="{{.SSID}}"{{if not .Usable}} disabled{{end}}>{{.SSID}} ({{.Security}}{{if not .Usable}}, no password saved{{end}})</option>{{end}}
+    </select>
+  </label>
+  {{with $d.Radios}}
+  <label>Radio
+    <select name="iface"><option value="">any one to spare</option>{{range .}}<option>{{.}}</option>{{end}}</select>
+  </label>
+  {{end}}
+  {{template "joinsetting" 0}}
+  {{template "joinsetting" 1}}
+  <label>Joins with each setting <input name="joins" type="number" min="1" max="20" value="10"></label>
+  <label>Seconds between joins <input name="gap_s" type="number" min="5" max="300" value="10"></label>
+  <label>Why <input name="reason" maxlength="500" placeholder="for the audit"></label>
+  <div class="actions"><button>Start the join loop</button></div>
+</form>
+{{end}}
+{{end}}
+
+{{define "joinsetting"}}
+  <fieldset>
+    <legend>{{if .}}Second setting{{else}}First setting{{end}}</legend>
+    {{if .}}<label><input type="checkbox" name="s1_use" value="1"> Compare with a second setting</label>{{end}}
+    <label>Name <input name="s{{.}}_name" maxlength="40" placeholder="{{if .}}fast roaming off{{else}}fast roaming on{{end}}"></label>
+    <label>Band <select name="s{{.}}_band"><option value="">any</option><option value="2.4">2.4 GHz</option><option value="5">5 GHz</option><option value="6">6 GHz</option></select></label>
+    <label>Security <select name="s{{.}}_security"><option value="">as the network offers</option><option>wpa2-psk</option><option>wpa3-sae</option><option>wpa3-transition</option><option>owe</option><option>open</option></select></label>
+    <label>Fast roaming <select name="s{{.}}_fast_roaming"><option value="">as the network offers</option><option value="on">only with it</option><option value="off">only without it</option></select></label>
+    <label>PMF <select name="s{{.}}_pmf"><option value="">capable</option><option>required</option><option>off</option></select></label>
+    <label>MAC address <select name="s{{.}}_mac"><option value="">the sentinel's own</option><option value="random">random</option></select></label>
+  </fieldset>
+{{end}}

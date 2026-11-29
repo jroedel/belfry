@@ -52,7 +52,7 @@ const (
 )
 
 // Tables is every table partitioned by month that KeepPartitions keeps.
-var Tables = []string{"observation", "event", "log_line", "link", "scan"}
+var Tables = []string{"observation", "event", "log_line", "link", "scan", "test_sample"}
 
 // Errors a caller can tell apart.
 var (
@@ -209,9 +209,18 @@ type Storer interface {
 	AcceptStance(ctx context.Context, id uuid.UUID, at time.Time) error
 	RequestStop(ctx context.Context, id uuid.UUID, at time.Time) (bool, error)
 	EndStance(ctx context.Context, id uuid.UUID, at time.Time, reason string) (bool, error)
-	// CountStancesBy counts the sentinel's stances started by a kind of
-	// actor since a time, ended or not: the switches Claude has made.
-	CountStancesBy(ctx context.Context, sentinelID uuid.UUID, by auditbus.ActorKind, since time.Time) (int, error)
+	// CountStancesBy counts the sentinel's stances of a kind (any, when
+	// zero) started by a kind of actor since a time, ended or not: the
+	// switches and join loops Claude has made.
+	CountStancesBy(ctx context.Context, sentinelID uuid.UUID, by auditbus.ActorKind, kind wire.Stance, since time.Time) (int, error)
+
+	// Test runs (testrun.go). FinishTestRun records a run's summary once,
+	// and says whether it did.
+	InsertTestRun(ctx context.Context, r TestRun) error
+	TestRunByID(ctx context.Context, id uuid.UUID) (TestRun, error)
+	TestRuns(ctx context.Context, siteID, sentinelID uuid.UUID, limit int) ([]TestRun, error)
+	TestSamples(ctx context.Context, runID uuid.UUID, since time.Time, limit int) ([]TestSample, error)
+	FinishTestRun(ctx context.Context, sentinelID, runID uuid.UUID, at time.Time, summary jsontext.Value) (bool, error)
 	// ScansSince is each radio's newest scan stamped at or after since.
 	ScansSince(ctx context.Context, sentinelID uuid.UUID, since time.Time) ([]Scan, error)
 	// InsertItem stores one item inside the caller's transaction, or
@@ -746,6 +755,7 @@ func (b *Business) ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 			}
 
 			item.Iface, item.Metric, item.Stance = clip(item.Iface, 32), clip(item.Metric, 64), clip(item.Stance, 32)
+			item.Run = clip(item.Run, 64)
 			item.Type, item.Source, item.Line = clip(item.Type, 64), clip(item.Source, 64), clip(item.Line, maxLine)
 
 			// One item the database won't take is dropped, and the batch
@@ -766,6 +776,9 @@ func (b *Business) ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 
 			if kind == wire.KindEvent {
 				if err := b.stanceEnded(ctx, tx, cur, item); err != nil {
+					return err
+				}
+				if err := b.testFinished(ctx, tx, cur, item); err != nil {
 					return err
 				}
 			}
@@ -799,8 +812,9 @@ func acceptable(now time.Time, item wire.Item) (wire.Kind, string) {
 	switch {
 	case !ok:
 		return wire.Kind{}, "a kind belfry doesn't know"
-	case kind == wire.KindTest:
-		// Test results arrive with test runs.
+	case kind == wire.KindTest && !isUUID(item.Run):
+		// A test result is kept with its run; the store checks the run
+		// is the sentinel's.
 		return wire.Kind{}, "a test result outside a test run"
 	case item.At.Before(now.Add(-acceptPast)):
 		return wire.Kind{}, "stamped more than 35 days ago"
@@ -824,6 +838,8 @@ func acceptable(now time.Time, item wire.Item) (wire.Kind, string) {
 		doc = item.State
 	case wire.KindScan:
 		doc = item.APs
+	case wire.KindTest:
+		doc = item.Body
 	case wire.KindLog:
 		if item.Line == "" {
 			return wire.Kind{}, "an empty log line"
@@ -916,4 +932,9 @@ func (b *Business) KeepPartitions(ctx context.Context, now time.Time) error {
 		}
 	}
 	return nil
+}
+
+func isUUID(s string) bool {
+	_, err := uuid.Parse(s)
+	return err == nil
 }

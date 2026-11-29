@@ -68,6 +68,16 @@ admin turns it off or on. Turning it off is audited as `site.update`
 (`claude_may_switch`); a stance Claude already started runs to its end,
 and Claude may still stop it.
 
+**Join loops and test runs**, as built: an admin's *Run a join loop…*
+on the sentinel page opens a form with the network, the radio, one
+setting or two to compare, how many joins and how far apart, and why;
+starting it goes to the run's page, `/sites/<site>/runs/<run>`. That page
+shows who started it and why, where it is up to, its summary per setting
+once the sentinel sent it (how many got through, where the others failed,
+the median of each phase), and every join with its access point, band,
+phases and total. Joins appear as they arrive. The sentinel page lists its
+ten newest runs.
+
 **Wi-Fi passwords**, as built, are their own page,
 `/sites/<site>/passwords`, linked from the site page: the saved networks by
 name, with who set each and when; an admin saves one (network name and
