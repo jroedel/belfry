@@ -24,11 +24,13 @@ package service
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/jroedel/belfry/foundation/install"
 	"github.com/jroedel/belfry/foundation/oscmd"
@@ -81,6 +83,19 @@ type Host struct {
 
 	// Chown changes a file's owner without following a symbolic link.
 	Chown func(path string, uid, gid int) error
+
+	// What the helper installs updates with (update.go): this build's
+	// version and the release key compiled into it. An empty Key refuses
+	// every update.
+	Version string
+	Key     ed25519.PublicKey
+
+	// Smoke runs a binary and returns what it printed; selfupdate.Run
+	// when nil.
+	Smoke func(ctx context.Context, path string, args ...string) (string, error)
+
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
 }
 
 func (h Host) path(p string) string { return filepath.Join(h.Root, p) }
@@ -104,6 +119,8 @@ func (h Host) Installed() bool { return h.units().Exists(UnitService) }
 // sentinel is enrolled, and reports whether it did. Run twice, it changes
 // nothing the second time but the restart.
 func (h Host) Install(ctx context.Context, self string) (started bool, err error) {
+	h.endProbation(ctx)
+
 	if err := h.copyBinary(self); err != nil {
 		return false, err
 	}
@@ -230,12 +247,15 @@ func (h Host) Uninstall(ctx context.Context) (found bool, err error) {
 			errs = append(errs, u.Ctl(ctx, "disable", "--now", name))
 		}
 	}
+	if _, err := os.Stat(h.path(HelperDir)); err == nil {
+		_ = u.Ctl(ctx, "stop", rollbackUnit+".timer")
+	}
 	errs = append(errs, u.Remove(UnitService, UnitPath, UnitHelper))
 	if len(present) > 0 {
 		errs = append(errs, u.Ctl(ctx, "daemon-reload"))
 	}
 
-	for _, dir := range []string{BinDir, StateDir} {
+	for _, dir := range []string{BinDir, StateDir, HelperDir} {
 		if _, err := os.Lstat(h.path(dir)); err == nil {
 			found = true
 		}
@@ -288,12 +308,15 @@ func (h Host) Handle(ctx context.Context) (done []Request, unknown []string, err
 
 	switch {
 	case asked[RequestUninstall]:
-		// Removing the sentinel also stops it; a disable asked alongside has
-		// nothing left to do.
+		// Removing the sentinel also stops it; a disable or an update asked
+		// alongside has nothing left to do.
 		_, err := h.Uninstall(ctx)
 		return []Request{RequestUninstall}, unknown, err
 	case asked[RequestDisable]:
 		return []Request{RequestDisable}, unknown, h.Disable(ctx)
+	case asked[RequestUpdate]:
+		_, err := h.Update(ctx)
+		return []Request{RequestUpdate}, unknown, err
 	}
 	return nil, unknown, nil
 }

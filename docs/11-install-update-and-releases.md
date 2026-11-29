@@ -177,13 +177,30 @@ on the box").
 7. **Swap** (the helper) with two renames in `/opt/sentinel/` (`sentinel`
    → `sentinel.old`, `sentinel.new` → `sentinel`), undoing the first if the
    second fails.
-8. **Restart** (the helper) the service, after arming a one-shot rollback
-   timer for 3 minutes. The new process must reach belfry and have a batch
-   acknowledged within **2 minutes**, and says so by writing a marker.
-9. **Roll back** if the marker isn't there when the timer fires: swap
-   `.old` back, add the version to the refused list, restart, and report
-   `sentinel.update_rolled_back` once belfry is reachable. belfry then holds
-   that version for the whole site.
+8. **Restart under probation** (the helper): it records the probation in
+   `/var/lib/sentinel-helper/`, which only root writes, arms a one-shot
+   timer (`systemd-run --unit=sentinel-rollback --on-active=3m`) that runs
+   **the old binary's** `helper rollback`, so a new version too broken to
+   run is still rolled back, and restarts the service. The new process
+   writes `/var/lib/sentinel/update/healthy` as soon as belfry acknowledges
+   its first batch.
+9. **Keep or roll back**, when the timer fires: a marker written after
+   probation began keeps the new version and removes `sentinel.old`.
+   Otherwise `.old` goes back, the version joins the **refused** list
+   (`/var/lib/sentinel-helper/refused`, the last ten), and the service
+   restarts. Either way the outcome is left in
+   `/var/lib/sentinel-helper/last.json`, and the service reports it to
+   belfry once, as `sentinel.updated` or `sentinel.update_rolled_back`
+   with `{"from": …, "to": …}`. belfry then holds a rolled-back version for
+   the whole site.
+
+Only the installed service of a release build updates itself: a
+development build (`v0.0.0-…`), a build without a release key, or a
+sentinel run by hand logs why it doesn't, once, at start, and refuses
+`update.check`. Installing by hand (`sudo sentinel install`) during a
+probation ends it: the binary a person installs is the one kept.
+`journalctl -u sentinel-helper -u sentinel-rollback` shows what the helper
+did.
 
 ## Releases and CI
 

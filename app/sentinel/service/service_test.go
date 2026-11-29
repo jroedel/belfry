@@ -334,14 +334,14 @@ func TestTheHelperIgnoresWhatItDoesNotKnow(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(dir, "rm -rf"), []byte("uninstall"), 0o600)
-	os.WriteFile(filepath.Join(dir, "update"), nil, 0o600)
+	os.WriteFile(filepath.Join(dir, "reboot"), nil, 0o600)
 
 	done, unknown, err := f.Handle(t.Context())
 	if err != nil || len(done) != 0 {
 		t.Fatalf("handle = %v, %v", done, err)
 	}
 	slices.Sort(unknown)
-	if !slices.Equal(unknown, []string{"rm -rf", "update"}) {
+	if !slices.Equal(unknown, []string{"reboot", "rm -rf"}) {
 		t.Errorf("unknown = %q", unknown)
 	}
 	if got := f.rec.Calls(); len(got) != 0 {

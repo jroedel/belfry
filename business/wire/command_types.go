@@ -16,6 +16,9 @@ var (
 	// CommandUninstall asks the sentinel to remove itself from its machine.
 	// It answers done before it goes, and belfry retires it then.
 	CommandUninstall = newCommandKind("sentinel.uninstall")
+	// CommandUpdateCheck asks the sentinel to look for a newer release now
+	// rather than at its next check (docs/11).
+	CommandUpdateCheck = newCommandKind("update.check")
 )
 
 func newCommandKind(value string) CommandKind {
