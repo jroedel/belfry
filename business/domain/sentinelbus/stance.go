@@ -101,7 +101,7 @@ func (b *Business) StartStance(ctx context.Context, now time.Time, actor auditbu
 // the stance that runs: two starts at once take turns, so neither sees a
 // stale "passive". then, when set, adds what goes with the stance in the
 // same transaction, such as its test run.
-func (b *Business) startStance(ctx context.Context, now time.Time, actor auditbus.Actor, s Sentinel, siteID uuid.UUID, req NewStance, guard stanceGuard, then func(ctx context.Context, store Storer, st Stance) error) (Stance, error) {
+func (b *Business) startStance(ctx context.Context, now time.Time, actor auditbus.Actor, s Sentinel, siteID uuid.UUID, req NewStance, guard stanceGuard, then func(ctx context.Context, tx pgdb.DB, store Storer, st Stance) error) (Stance, error) {
 	switch {
 	case !req.Kind.Known() || req.Kind == wire.StancePassive:
 		return Stance{}, fmt.Errorf("%w: %q is not an active stance", ErrInvalid, req.Kind.String())
@@ -140,7 +140,7 @@ func (b *Business) startStance(ctx context.Context, now time.Time, actor auditbu
 			return err
 		}
 		if then != nil {
-			if err := then(ctx, store, st); err != nil {
+			if err := then(ctx, tx, store, st); err != nil {
 				return err
 			}
 		}
@@ -180,6 +180,20 @@ func liveStance(ctx context.Context, store Storer, sentinelID uuid.UUID) (*Stanc
 // (docs/08). The sentinel ends it within its long poll and says so; the
 // stop is audited now, as stance.stop.
 func (b *Business) StopStance(ctx context.Context, now time.Time, actor auditbus.Actor, a sitebus.Access, siteID, sentinelID uuid.UUID, reason string) error {
+	return b.stopStance(ctx, now, actor, a, siteID, sentinelID, reason, uuid.UUID{}, nil)
+}
+
+// ErrOvertaken is a stance to stop that is no longer the one running.
+var ErrOvertaken = errors.New("overtaken")
+
+// StopApproved stops stanceID on approving a proposal to stop it, as the
+// approver, with then in the stop's transaction. A sentinel that runs
+// another stance by now answers ErrOvertaken.
+func (b *Business) StopApproved(ctx context.Context, now time.Time, actor auditbus.Actor, a sitebus.Access, siteID, sentinelID, stanceID uuid.UUID, reason string, then func(ctx context.Context, tx pgdb.DB) error) error {
+	return b.stopStance(ctx, now, actor, a, siteID, sentinelID, reason, stanceID, then)
+}
+
+func (b *Business) stopStance(ctx context.Context, now time.Time, actor auditbus.Actor, a sitebus.Access, siteID, sentinelID uuid.UUID, reason string, only uuid.UUID, then func(ctx context.Context, tx pgdb.DB) error) error {
 	s, err := b.adminSentinel(ctx, a, siteID, sentinelID)
 	if err != nil {
 		return err
@@ -195,6 +209,8 @@ func (b *Business) StopStance(ctx context.Context, now time.Time, actor auditbus
 		switch {
 		case err != nil:
 			return err
+		case only != (uuid.UUID{}) && (cur == nil || cur.ID != only):
+			return ErrOvertaken
 		case cur == nil:
 			return fmt.Errorf("%w: %s is passive; there is no stance to stop", ErrInvalid, s.Name)
 		}
@@ -205,13 +221,21 @@ func (b *Business) StopStance(ctx context.Context, now time.Time, actor auditbus
 		}
 		asked, err := store.RequestStop(ctx, cur.ID, now)
 		if err != nil || !asked {
+			if err == nil && then != nil {
+				// Someone asked already; the approval still stands.
+				return then(ctx, tx)
+			}
 			return err
 		}
-		return b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
+		err = b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
 			Actor: actor, Verb: auditbus.StanceStop, SiteID: siteID, ObjectType: "stance", ObjectID: cur.ID.String(),
 			Before: auditbus.JSON(map[string]any{"stance": cur.Kind.String(), "until": cur.Until, "sentinel": s.Name}),
 			Reason: clip(reason, 500),
 		})
+		if err == nil && then != nil {
+			err = then(ctx, tx)
+		}
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("stopping a stance: %w", err)
@@ -237,6 +261,22 @@ func (b *Business) LiveStance(ctx context.Context, a sitebus.Access, siteID, sen
 		return Stance{}, false, sitebus.ErrNotFound
 	}
 	return st, true, nil
+}
+
+// StanceOf is one of the site's stances, live or ended, for a person who
+// may see the site.
+func (b *Business) StanceOf(ctx context.Context, a sitebus.Access, siteID, stanceID uuid.UUID) (Stance, error) {
+	if !a.CanView(siteID) {
+		return Stance{}, sitebus.ErrNotFound
+	}
+	st, err := b.storer.StanceByID(ctx, stanceID)
+	switch {
+	case errors.Is(err, ErrNotFound) || (err == nil && st.SiteID != siteID):
+		return Stance{}, sitebus.ErrNotFound
+	case err != nil:
+		return Stance{}, fmt.Errorf("reading a stance: %w", err)
+	}
+	return st, nil
 }
 
 // LiveStances is each of the site's sentinels' live stance, by sentinel,

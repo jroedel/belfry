@@ -230,6 +230,37 @@ Some things cannot be proposed at all: SSH sessions, enrolment and
 retirement, roles and access. Those are always a person's
 ([10](10-remote-access.md), [03](03-sign-in-roles-and-audit.md)).
 
+**As built** (milestone 7): `propose_stance`, `propose_stop` and
+`proposals`. Proposing writes a proposal in the key's person's name, so
+the two propose tools are marked not read-only, like the acting ones; a
+viewer's key is refused.
+
+- `propose_stance` takes `stance` (`connect` or `join_loop`; the others
+  arrive with the stances), its parameters under `connect` or
+  `join_loop` (a connect's or a join loop's, as for the direct tools),
+  `minutes`, `reasoning` and `effect`. A network the declared state
+  doesn't name is allowed, with its `security` said; the proposal is
+  marked `undeclared`, and `needs_password` when the site has no
+  password saved for it.
+- `propose_stop` ends the stance a sentinel runs, when a person or an
+  approval started it; Claude's own, `stop_stance` ends directly.
+- `proposals` lists a site's proposals, newest first, with their state:
+  `proposed`, `applied`, `finished` or `failed` (by the stance it
+  started: ended, or refused by the sentinel), `declined` with the
+  admin's note, or `expired` with why.
+- Approving is a person's, in the console ([09](09-the-admin-console.md)):
+  the stance starts at once **as the approver**, in the same transaction
+  as `proposal.approve`, so Claude can't replace or stop it (busy). A
+  changed duration is recorded as changed. An undeclared network needs
+  the approver's tick that the site's admins are authorised to test it;
+  a password the site hasn't saved is typed then, sealed to the sentinel
+  for that stance, and kept nowhere.
+- belfry's minute sweep expires a waiting proposal 24 hours after it was
+  made, or once **overtaken**: its sentinel started another stance since,
+  or the stance a stop names has ended. Approving one that is overtaken
+  expires it instead. Each expiry is audited as `proposal.expire`, by
+  belfry.
+
 ## A proposal's life
 
 ```

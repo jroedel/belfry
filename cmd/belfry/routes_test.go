@@ -18,6 +18,7 @@ import (
 	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/declaredbus"
+	"github.com/jroedel/belfry/business/domain/proposalbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
@@ -25,6 +26,7 @@ import (
 	"github.com/jroedel/belfry/business/stores/pg/auditdb"
 	"github.com/jroedel/belfry/business/stores/pg/dbtest"
 	"github.com/jroedel/belfry/business/stores/pg/declareddb"
+	"github.com/jroedel/belfry/business/stores/pg/proposaldb"
 	"github.com/jroedel/belfry/business/stores/pg/sentineldb"
 	"github.com/jroedel/belfry/business/stores/pg/sitedb"
 	"github.com/jroedel/belfry/business/stores/pg/userdb"
@@ -51,6 +53,7 @@ type server struct {
 	declared  *declaredbus.Business
 	sites     *sitebus.Business
 	sentinels *sentinelbus.Business
+	proposals *proposalbus.Business
 }
 
 func newServer(t *testing.T, ready func(context.Context) error) server {
@@ -78,6 +81,7 @@ func newServerWith(t *testing.T, ready func(context.Context) error, f oauth.Fetc
 	alerts := alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool), rec, testBase)
 	declared := declaredbus.New(log, declareddb.New(pool), audit, pgdb.Transactor(pool))
 	connect(log, sites, sentinels, alerts, declared)
+	proposals := proposalbus.New(log, proposaldb.New(pool), audit, pgdb.Transactor(pool), sentinels, sites, declared)
 	if err := sentinels.KeepPartitions(t.Context(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -86,13 +90,13 @@ func newServerWith(t *testing.T, ready func(context.Context) error, f oauth.Fetc
 		ready = func(context.Context) error { return nil }
 	}
 
-	h, err := routes(deps{log: log, ready: ready, users: users, sites: sites, sentinels: sentinels, alerts: alerts, declared: declared, audit: audit, mail: rec, baseURL: testBase, bootstrap: testBootstrap, fetcher: f})
+	h, err := routes(deps{log: log, ready: ready, users: users, sites: sites, sentinels: sentinels, alerts: alerts, declared: declared, proposals: proposals, audit: audit, mail: rec, baseURL: testBase, bootstrap: testBootstrap, fetcher: f})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	return server{t: t, srv: httptest.NewTestServer(t, h), mail: rec, users: users, audit: audit, alerts: alerts, declared: declared,
-		sites: sites, sentinels: sentinels}
+		sites: sites, sentinels: sentinels, proposals: proposals}
 }
 
 // do sends one request as a page of this site would, with the session
