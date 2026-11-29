@@ -253,15 +253,15 @@ func TestABatchIsStoredOnce(t *testing.T) {
 		{Seq: 5, Kind: "scan", At: at, Iface: "wlan0", APs: jsontext.Value(`[]`)},
 		{Seq: 6, Kind: "telepathy", At: at},
 		{Seq: 7, Kind: "event", At: f.now.AddDate(-1, 0, 0), Type: "join.ok"},
-		{Seq: 8, Kind: "event", At: at, Type: "x", Body: jsontext.Value(`{"s":"\u0000"}`)},
+		{Seq: 8, Kind: "event", At: at, Type: "x", Body: jsontext.Value(`{"s":"\u0000"}`)}, // kept, without the NUL
 	}
 
 	res, err := f.sentinels.Ingest(ctx, f.now, b.sentinel, batch(b.sentinel, items...))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Stored != 8 || res.New != 5 || res.Dropped != 3 {
-		t.Errorf("first send = %+v; want stored 8, 5 new, 3 dropped", res)
+	if res.Stored != 8 || res.New != 6 || res.Dropped != 2 {
+		t.Errorf("first send = %+v; want stored 8, 6 new, 2 dropped", res)
 	}
 
 	// The same batch again, as after a timeout, changes nothing.
@@ -270,7 +270,7 @@ func TestABatchIsStoredOnce(t *testing.T) {
 		t.Errorf("a resend = %+v, %v; want 8 repeats", res, err)
 	}
 
-	for table, want := range map[string]int{"observation": 1, "event": 1, "log_line": 1, "link": 1, "scan": 1} {
+	for table, want := range map[string]int{"observation": 1, "event": 2, "log_line": 1, "link": 1, "scan": 1} {
 		if got := f.count(t, table); got != want {
 			t.Errorf("%s has %d rows; want %d", table, got, want)
 		}
@@ -284,6 +284,33 @@ func TestABatchIsStoredOnce(t *testing.T) {
 	list, _ := f.sentinels.Sentinels(ctx, f.access, f.site.ID)
 	if len(list) != 1 || list[0].LastSeq != 8 || list[0].Version != "v0.1.1" || !list[0].LastSeenAt.Equal(f.now.Add(time.Minute)) {
 		t.Errorf("the sentinel after its batches = %+v", list)
+	}
+}
+
+// A hidden network that names itself in NUL bytes once cost a v0.1.0
+// sentinel every scan it sent: belfry refused the whole item, because
+// jsonb can't hold a NUL. The NULs are taken out instead, and the rest of
+// the document is kept as the sentinel wrote it.
+func TestANULIsTakenOutOfAScan(t *testing.T) {
+	f := setup(t)
+	b := f.enrol(t, "a-office")
+	at := f.now.Add(-time.Minute)
+
+	aps := `[{"ssid":"a-hall","bssid":"00:00:5e:00:53:01","signal_dbm":-48},` +
+		`{"ssid":"\u0000\u0000\u0000\u0000","bssid":"00:00:5e:00:53:02","signal_dbm":-71},` +
+		`{"ssid":"a-office\u0000","bssid":"00:00:5e:00:53:03","signal_dbm":-80}]`
+	res, err := f.sentinels.Ingest(t.Context(), f.now, b.sentinel, batch(b.sentinel,
+		wire.Item{Seq: 1, Kind: "scan", At: at, Iface: "wlan0", APs: jsontext.Value(aps)}))
+	if err != nil || res.New != 1 || res.Dropped != 0 {
+		t.Fatalf("a scan with a hidden network = %+v, %v; want it kept", res, err)
+	}
+
+	var ssids []string
+	if err := f.pool.QueryRow(t.Context(), "SELECT array_agg(ap->>'ssid' ORDER BY ap->>'bssid') FROM scan, jsonb_array_elements(aps) ap").Scan(&ssids); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"a-hall", "", "a-office"}; !slices.Equal(ssids, want) {
+		t.Errorf("the stored names = %q; want %q", ssids, want)
 	}
 }
 

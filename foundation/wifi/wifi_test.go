@@ -46,3 +46,20 @@ func TestClassify(t *testing.T) {
 		}
 	}
 }
+
+func TestSSID(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"a-hall", "a-hall"},
+		{"", ""},
+		{"\x00\x00\x00\x00\x00\x00", ""}, // a hidden network, NUL-padded to its name's length
+		{"a-hall\x00", "a-hall"},         // padding after the name
+		{"caf\xe9", "caf�"},              // Latin-1, not UTF-8
+		{"café ☕", "café ☕"},             // UTF-8 is kept
+		{"tab\there", "tab\there"},       // other control characters are the name's own
+		{"\xff\x00\xfe", "�"},            // runs of invalid bytes become one U+FFFD
+	} {
+		if got := wifi.SSID(tc.raw); got != tc.want {
+			t.Errorf("SSID(%q) = %q; want %q", tc.raw, got, tc.want)
+		}
+	}
+}

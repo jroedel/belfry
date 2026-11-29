@@ -12,6 +12,7 @@ package wifi
 import (
 	"context"
 	"errors"
+	"strings"
 )
 
 // ErrUnsupported means this system has no Wi-Fi reader here.
@@ -25,6 +26,7 @@ type Station struct {
 	// rest is then empty.
 	Associated bool
 
+	// SSID is cleaned as an AP's is.
 	SSID    string
 	BSSID   string
 	FreqMHz int
@@ -54,6 +56,21 @@ type Reader interface {
 	// client does; ctx bounds the wait for results.
 	Scan(ctx context.Context, iface string) error
 	Close() error
+}
+
+// SSID turns the bytes a radio heard as a network's name into text. An SSID
+// is up to 32 bytes of anything (IEEE 802.11 doesn't promise UTF-8), and a
+// hidden network sends either no name or, often, one NUL byte for each
+// byte of its real name. Both of those reach whoever reads this package as
+// a string, and both break what is usually done next: a JSON encoder that
+// wants UTF-8 refuses the whole document, and Postgres can't keep a NUL in
+// text or jsonb, so one hidden network in range once cost a sentinel every
+// scan it sent. So NULs are dropped (a name of nothing but NULs is a hidden
+// network, "") and bytes that aren't UTF-8 become U+FFFD. Nothing else is
+// changed: other control characters are a name's own, and are escaped
+// wherever they are shown.
+func SSID(raw string) string {
+	return strings.ToValidUTF8(strings.ReplaceAll(raw, "\x00", ""), "\uFFFD")
 }
 
 // Band names the band of a frequency: "2.4", "5" or "6", or "" for none.

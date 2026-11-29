@@ -4,6 +4,8 @@ import "time"
 
 // AP is one access point a scan heard.
 type AP struct {
+	// SSID is the network's name as SSID cleans it: "" for a hidden
+	// network, and always valid UTF-8 with no NUL in it.
 	SSID      string
 	BSSID     string
 	FreqMHz   int

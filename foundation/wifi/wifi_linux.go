@@ -66,7 +66,7 @@ func (n nl) AccessPoints(name string) ([]AP, error) {
 			akms = append(akms, uint32(a))
 		}
 		out = append(out, AP{
-			SSID: b.SSID, BSSID: b.BSSID.String(), FreqMHz: b.Frequency,
+			SSID: SSID(b.SSID), BSSID: b.BSSID.String(), FreqMHz: b.Frequency,
 			SignalDBm: int(b.Signal / 100), Age: b.LastSeen,
 			Security: Classify(b.RSN.IsInitialized(), akms, b.RSN.Capabilities),
 		})
@@ -102,7 +102,7 @@ func (n nl) Station(name string) (Station, error) {
 	if !st.Associated {
 		return Station{Iface: name}, nil
 	}
-	st.SSID, st.BSSID, st.FreqMHz = bss.SSID, bss.BSSID.String(), bss.Frequency
+	st.SSID, st.BSSID, st.FreqMHz = SSID(bss.SSID), bss.BSSID.String(), bss.Frequency
 
 	infos, err := n.c.StationInfo(ifi)
 	if err != nil {
