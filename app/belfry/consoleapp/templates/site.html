@@ -1,7 +1,7 @@
 {{define "content"}}
 <p><a href="/">Sites</a></p>
 <h1>{{.Data.Site.Name}}</h1>
-<p class="muted">Time zone {{.Data.Site.TimeZone}} · <a href="/sites/{{.Data.Site.ID}}/alerts">Alerts</a> · <a href="/sites/{{.Data.Site.ID}}/declared">Declared state</a> · <a href="/sites/{{.Data.Site.ID}}/probes">Probe targets</a> · <a href="/audit?site={{.Data.Site.ID}}">Audit log</a></p>
+<p class="muted">Time zone {{.Data.Site.TimeZone}} · <a href="/sites/{{.Data.Site.ID}}/alerts">Alerts</a> · <a href="/sites/{{.Data.Site.ID}}/declared">Declared state</a> · <a href="/sites/{{.Data.Site.ID}}/drift">Drift</a> · <a href="/sites/{{.Data.Site.ID}}/probes">Probe targets</a> · <a href="/audit?site={{.Data.Site.ID}}">Audit log</a></p>
 
 {{if .Data.Adopt}}
 <p class="notice">The sentinels have reported for a day: belfry can draft this site's <a href="/sites/{{.Data.Site.ID}}/declared">declared state</a> from what they saw, for you to review and approve.</p>
@@ -13,6 +13,16 @@
   {{range .}}
   <li>{{if .Urgent}}<strong>Urgent:</strong> {{end}}{{.SentinelName}}: {{.Summary}} <span class="muted">since {{.OpenedAt.Format "2006-01-02 15:04"}} UTC{{if not .AcknowledgedAt.IsZero}}, acknowledged by {{or .AcknowledgedByLabel "someone since removed"}}{{end}}</span>
     {{if and $.Data.Admin .AcknowledgedAt.IsZero}}<form class="inline" method="post" action="/sites/{{$.Data.Site.ID}}/alerts/{{.ID}}/acknowledge"><input type="hidden" name="back" value="site"><button class="link">Acknowledge</button></form>{{end}}</li>
+  {{end}}
+</ul>
+{{end}}
+
+{{with .Data.Drift}}
+<h2>Open drift</h2>
+<p class="muted">Where what the sentinels report differs from the <a href="/sites/{{$.Data.Site.ID}}/declared">declared state</a>.</p>
+<ul>
+  {{range .}}
+  <li>{{.SentinelName}}: {{.Item}} {{.Field}}, declared {{.Declared}}, reported {{.Observed}} <span class="muted">since {{.OpenedAt.Format "2006-01-02 15:04"}} UTC</span></li>
   {{end}}
 </ul>
 {{end}}

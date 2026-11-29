@@ -1,0 +1,24 @@
+{{define "content"}}
+<p><a href="/sites/{{.Data.Site.ID}}">{{.Data.Site.Name}}</a> · <a href="/sites/{{.Data.Site.ID}}/declared">Declared state</a></p>
+<h1>Drift</h1>
+<p class="muted">Each difference between {{.Data.Site.Name}}'s declared state and what its sentinels report. belfry checks every minute; drift clears when the report matches again, or when an approved version declares what is reported. belfry never fixes drift: change the network, or the declared state. Shown: every open drift, and what cleared in the last 30 days.</p>
+{{with .Data.Drift}}
+<div class="wide">
+<table>
+  <thead><tr><th>What</th><th>Declared</th><th>Reported</th><th>State</th></tr></thead>
+  <tbody>
+  {{range .}}
+  <tr>
+    <td>{{.SentinelName}}: {{.Item}} {{.Field}}<br><span class="muted">{{.Part}}, version {{.Version}}</span></td>
+    <td>{{.Declared}}</td>
+    <td>{{.Observed}}</td>
+    <td>{{if .ClearedAt.IsZero}}<span class="status open">open</span><br><span class="muted">since {{.OpenedAt.Format "2006-01-02 15:04"}} UTC</span>{{else}}<span class="status cleared">cleared</span><br><span class="muted">{{.ClearedAt.Format "2006-01-02 15:04"}} UTC: {{.ClearReason}}</span>{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<p class="muted">No drift in the last 30 days.</p>
+{{end}}
+{{end}}

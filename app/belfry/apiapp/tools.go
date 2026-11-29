@@ -98,6 +98,7 @@ type SiteSummary struct {
 	Site
 	Sentinels  map[string]int `json:"sentinels" jsonschema:"how many of the site's sentinels are in each status"`
 	OpenAlerts int            `json:"open_alerts" jsonschema:"how many of the site's alerts are open or acknowledged, not yet cleared"`
+	OpenDrift  int            `json:"open_drift" jsonschema:"how many differences between the site's declared state and its sentinels' reports are open"`
 }
 
 type siteOutput struct {
@@ -106,6 +107,7 @@ type siteOutput struct {
 	Probes    wire.Probes `json:"probe_targets" jsonschema:"what the site's sentinels probe, besides each link's own gateway and DNS servers"`
 	Hold      string      `json:"update_hold,omitempty" jsonschema:"the highest release the site's sentinels may install, when it holds them"`
 	Alerts    []Alert     `json:"open_alerts" jsonschema:"the site's alerts not yet cleared, newest first"`
+	Drift     []Drift     `json:"open_drift" jsonschema:"where the site's sentinels' reports differ from its declared state, now"`
 	Events    Page[Event] `json:"events" jsonschema:"the last day's events at the site, newest first"`
 }
 
@@ -150,13 +152,17 @@ type auditOutput struct {
 
 var listSites = tool[noInput, sitesOutput]{
 	name:        "list_sites",
-	description: "The sites you can see, each with your role there, how many of its sentinels are reporting, silent, offline or not heard from yet, and how many alerts it has open.",
+	description: "The sites you can see, each with your role there, how many of its sentinels are reporting, silent, offline or not heard from yet, and how many alerts and how much drift it has open.",
 	call: func(ctx context.Context, a app, c caller, _ noInput) (sitesOutput, error) {
 		sites, err := a.Sites.Sites(ctx, c.access)
 		if err != nil {
 			return sitesOutput{}, err
 		}
 		open, err := a.Alerts.OpenCounts(ctx, c.access)
+		if err != nil {
+			return sitesOutput{}, err
+		}
+		drift, err := a.Declared.OpenDriftCounts(ctx, c.access)
 		if err != nil {
 			return sitesOutput{}, err
 		}
@@ -172,7 +178,7 @@ var listSites = tool[noInput, sitesOutput]{
 			for _, sn := range ss {
 				counts[string(sn.Status(now))]++
 			}
-			out.Sites = append(out.Sites, SiteSummary{Site: a.site(c, s), Sentinels: counts, OpenAlerts: open[s.ID]})
+			out.Sites = append(out.Sites, SiteSummary{Site: a.site(c, s), Sentinels: counts, OpenAlerts: open[s.ID], OpenDrift: drift[s.ID]})
 		}
 		return out, nil
 	},
@@ -180,7 +186,7 @@ var listSites = tool[noInput, sitesOutput]{
 
 var siteStatus = tool[siteInput, siteOutput]{
 	name:        "site_status",
-	description: "One site: its sentinels and how each is reporting, its probe targets, its open alerts, and the last day's events.",
+	description: "One site: its sentinels and how each is reporting, its probe targets, its open alerts and drift, and the last day's events.",
 	call: func(ctx context.Context, a app, c caller, in siteInput) (siteOutput, error) {
 		id, err := parseID("site", in.Site)
 		if err != nil {
@@ -215,7 +221,17 @@ var siteStatus = tool[siteInput, siteOutput]{
 			return siteOutput{}, err
 		}
 
-		out := siteOutput{Site: a.site(c, s), Probes: probes.Probes, Hold: hold, Alerts: []Alert{}, Events: paged(evs, event, eventAt)}
+		drift, err := a.Declared.Drifts(ctx, now, c.access, id, 100)
+		if err != nil {
+			return siteOutput{}, err
+		}
+
+		out := siteOutput{Site: a.site(c, s), Probes: probes.Probes, Hold: hold, Alerts: []Alert{}, Drift: []Drift{}, Events: paged(evs, event, eventAt)}
+		for _, d := range drift {
+			if d.ClearedAt.IsZero() {
+				out.Drift = append(out.Drift, a.drift(d))
+			}
+		}
 		for _, al := range alerts {
 			if al.State() != alertbus.StateCleared {
 				out.Alerts = append(out.Alerts, a.alert(al))

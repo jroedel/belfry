@@ -165,3 +165,58 @@ func TestAnAdminDraftsTheDeclaredStateFromReports(t *testing.T) {
 		}
 	}
 }
+
+func TestDriftShowsInTheConsoleAndToClaude(t *testing.T) {
+	s := newServer(t, nil)
+	owner := s.owner()
+	site := s.createSite(owner, "Site A")
+	siteID := strings.TrimPrefix(site, "/sites/")
+	hall, priv := s.enrol(owner, site, "a-hall")
+
+	resp, _ := s.do("POST", site+"/declared/draft", url.Values{
+		"base": {"0"}, "links": {"1"}, "networks": {"0"},
+		"link0_sentinel": {hall.Sentinel}, "link0_iface": {"eth0"}, "link0_vlan": {"10"},
+	}, owner)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("saving the draft = %d", resp.StatusCode)
+	}
+	if resp, _ := s.do("POST", site+"/declared/approve", url.Values{"authorised": {"1"}}, owner); resp.StatusCode != http.StatusSeeOther {
+		t.Fatal("approving failed")
+	}
+
+	now := time.Now().UTC()
+	batch, _ := json.Marshal(wire.Batch{
+		Protocol: wire.Protocol, Sentinel: hall.Sentinel, Version: "v0.1.1",
+		Items: []wire.Item{{Seq: 1, Kind: "link", At: now.Add(-time.Minute), Iface: "eth0", State: jsontext.Value(`{"up":true,"carrier":true,"vlan":30}`)}},
+	})
+	if resp, body := s.call("POST", wire.PathBatch, batch, true, hall.Sentinel, priv); resp.StatusCode != http.StatusOK {
+		t.Fatalf("the batch = %d: %s", resp.StatusCode, body)
+	}
+	if o, _, err := s.declared.Check(t.Context(), now); err != nil || o != 1 {
+		t.Fatalf("the check opened %d, %v; want the VLAN", o, err)
+	}
+
+	if _, body := s.do("GET", site, nil, owner); !strings.Contains(body, "Open drift") || !strings.Contains(body, "eth0 vlan, declared 10, reported 30") {
+		t.Errorf("the site page doesn't show the drift:\n%s", body)
+	}
+	if _, body := s.do("GET", "/", nil, owner); !strings.Contains(body, `href="`+site+`/drift">1</a>`) {
+		t.Errorf("the sites page doesn't count the drift:\n%s", body)
+	}
+	if _, body := s.do("GET", site+"/drift", nil, owner); !strings.Contains(body, "<td>30</td>") {
+		t.Errorf("the drift page:\n%s", body)
+	}
+
+	session := s.connect(s.makeKey(owner))
+	var got struct {
+		Drift []struct {
+			Field, Declared, State string
+			Observed               struct{ Item, Reported string }
+		}
+	}
+	if msg := tool(t, session, "drift", map[string]any{"site": siteID}, &got); msg != "" {
+		t.Fatalf("drift: %s", msg)
+	}
+	if len(got.Drift) != 1 || got.Drift[0].Field != "vlan" || got.Drift[0].Declared != "10" || got.Drift[0].Observed.Reported != "30" || got.Drift[0].State != "open" {
+		t.Errorf("drift = %+v", got)
+	}
+}

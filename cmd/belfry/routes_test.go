@@ -40,12 +40,13 @@ const (
 // server is the whole app, middleware included, on a fresh database, with a
 // mail recorder in place of the relay.
 type server struct {
-	t      *testing.T
-	srv    *httptest.Server
-	mail   *mail.Recorder
-	users  *userbus.Business
-	audit  *auditbus.Business
-	alerts *alertbus.Business
+	t        *testing.T
+	srv      *httptest.Server
+	mail     *mail.Recorder
+	users    *userbus.Business
+	audit    *auditbus.Business
+	alerts   *alertbus.Business
+	declared *declaredbus.Business
 }
 
 func newServer(t *testing.T, ready func(context.Context) error) server {
@@ -67,7 +68,7 @@ func newServerWith(t *testing.T, ready func(context.Context) error, f oauth.Fetc
 	rec := &mail.Recorder{}
 	alerts := alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool), rec, testBase)
 	declared := declaredbus.New(log, declareddb.New(pool), audit, pgdb.Transactor(pool))
-	connect(log, sites, sentinels, alerts)
+	connect(log, sites, sentinels, alerts, declared)
 	if err := sentinels.KeepPartitions(t.Context(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,7 @@ func newServerWith(t *testing.T, ready func(context.Context) error, f oauth.Fetc
 		t.Fatal(err)
 	}
 
-	return server{t: t, srv: httptest.NewTestServer(t, h), mail: rec, users: users, audit: audit, alerts: alerts}
+	return server{t: t, srv: httptest.NewTestServer(t, h), mail: rec, users: users, audit: audit, alerts: alerts, declared: declared}
 }
 
 // do sends one request as a page of this site would, with the session

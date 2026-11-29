@@ -118,7 +118,7 @@ func run() error {
 	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
 	alerts := alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool), sender, cfg.Server.BaseURL)
 	declared := declaredbus.New(log, declareddb.New(pool), audit, pgdb.Transactor(pool))
-	connect(log, sites, sentinels, alerts)
+	connect(log, sites, sentinels, alerts, declared)
 
 	// The partitions sentinels' reports go in are made before serving, so
 	// the first batch never waits on DDL, and then every hour, so a new
@@ -127,7 +127,7 @@ func run() error {
 		return err
 	}
 	go keepPartitions(ctx, log, sentinels)
-	go sweep(ctx, log, sentinels, alerts)
+	go sweep(ctx, log, sentinels, declared, alerts)
 
 	handler, err := routes(deps{
 		log:       log,
@@ -169,11 +169,12 @@ func keepPartitions(ctx context.Context, log *slog.Logger, sentinels *sentinelbu
 }
 
 // sweep raises sentinel.silent and sentinel.offline every minute until ctx
-// ends, then opens and clears alerts on what that left, then mails what is
-// due (docs/07). In that order, so an offline sentinel's alert opens, and
-// is mailed, in the same minute its event is raised. A failure is logged
-// and tried again next minute.
-func sweep(ctx context.Context, log *slog.Logger, sentinels *sentinelbus.Business, alerts *alertbus.Business) {
+// ends, then checks each site for drift (docs/06), then opens and clears
+// alerts on what that left, then mails what is due (docs/07). In that
+// order, so an offline sentinel's alert, or a drift's, opens and is mailed
+// in the same minute its event is raised. A failure is logged and tried
+// again next minute.
+func sweep(ctx context.Context, log *slog.Logger, sentinels *sentinelbus.Business, declared *declaredbus.Business, alerts *alertbus.Business) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 
@@ -184,6 +185,9 @@ func sweep(ctx context.Context, log *slog.Logger, sentinels *sentinelbus.Busines
 		case now := <-tick.C:
 			if _, err := sentinels.Sweep(ctx, now); err != nil && ctx.Err() == nil {
 				log.Error("saying which sentinels went quiet", "err", err)
+			}
+			if _, _, err := declared.Check(ctx, now); err != nil && ctx.Err() == nil {
+				log.Error("checking for drift", "err", err)
 			}
 			if _, _, err := alerts.Evaluate(ctx, now); err != nil && ctx.Err() == nil {
 				log.Error("opening and clearing alerts", "err", err)
@@ -397,10 +401,16 @@ type deps struct {
 
 // connect ties the buses together: a change to a site's settings wakes its
 // sentinels, the settings carry the site's update hold, a sentinel rolling
-// an update back holds its site, and an acknowledge link's person is
-// checked against what they may do. The tests' server is wired with it too.
-func connect(log *slog.Logger, sites *sitebus.Business, sentinels *sentinelbus.Business, alerts *alertbus.Business) {
+// an update back holds its site, an acknowledge link's person is checked
+// against what they may do, and a newly approved declared state is checked
+// for drift at once. The tests' server is wired with it too.
+func connect(log *slog.Logger, sites *sitebus.Business, sentinels *sentinelbus.Business, alerts *alertbus.Business, declared *declaredbus.Business) {
 	alerts.UseAccess(sites.Access)
+	declared.OnApproved(func(siteID uuid.UUID) {
+		if _, _, err := declared.CheckSite(context.Background(), time.Now(), siteID); err != nil {
+			log.Error("checking a site for drift after an approval", "site", siteID.String(), "err", err)
+		}
+	})
 	sites.OnProbesChanged(sentinels.WakeSite)
 	sentinels.UseUpdateHold(sites.SiteHold)
 	sentinels.OnRolledBack(func(ctx context.Context, siteID uuid.UUID, sentinel, from, to string) {

@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 	"uuid"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/declaredbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
@@ -29,6 +31,7 @@ import (
 
 type fixture struct {
 	t         *testing.T
+	pool      *pgxpool.Pool
 	sentinels *sentinelbus.Business
 	declared  *declaredbus.Business
 	audit     *auditbus.Business
@@ -50,7 +53,7 @@ func setup(t *testing.T) *fixture {
 	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
 	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), "https://belfry.example.org")
 	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
-	f := &fixture{t: t, audit: audit, sentinels: sentinels, now: time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC),
+	f := &fixture{t: t, pool: pool, audit: audit, sentinels: sentinels, now: time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC),
 		declared: declaredbus.New(log, declareddb.New(pool), audit, pgdb.Transactor(pool))}
 	f.declared.OnApproved(func(uuid.UUID) { f.approved = append(f.approved, "approved") })
 
@@ -330,5 +333,136 @@ func TestAdoptionWaitsForADay(t *testing.T) {
 	}
 	if d, err := f.declared.Adopt(ctx, f.now, f.owner, f.access, f.site.ID, true); err != nil || len(d.Doc.Links) != 1 {
 		t.Errorf("adopting anyway = %+v, %v; want eth0", d.Doc.Links, err)
+	}
+}
+
+// drifts is the site's drift as "field: declared → observed (state)".
+func (f *fixture) drifts(at time.Time) []string {
+	f.t.Helper()
+	list, err := f.declared.Drifts(f.t.Context(), at, f.access, f.site.ID, 0)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var out []string
+	for _, d := range list {
+		state := "open"
+		if !d.ClearedAt.IsZero() {
+			state = d.ClearReason
+		}
+		out = append(out, d.Part.String()+" "+d.Item+" "+d.Field+": "+d.Declared+" → "+d.Observed+" ("+state+")")
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (f *fixture) check(at time.Time, opened, cleared int) {
+	f.t.Helper()
+	o, c, err := f.declared.Check(f.t.Context(), at)
+	if err != nil || o != opened || c != cleared {
+		f.t.Errorf("at %s: opened %d, cleared %d, %v; want %d and %d", at.Format("15:04"), o, c, err, opened, cleared)
+	}
+}
+
+func scanOf(aps ...string) wire.Item {
+	return wire.Item{Kind: "scan", Iface: "wlan0", APs: jsontext.Value("[" + strings.Join(aps, ",") + "]")}
+}
+
+func TestDriftOpensAndClears(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	t0 := f.now
+
+	doc := declaredbus.Doc{
+		Links: []declaredbus.Link{{Sentinel: f.sentinel.ID, Iface: "eth0",
+			Subnet: netip.MustParsePrefix("192.0.2.0/24"), Gateway: netip.MustParseAddr("192.0.2.1"), SpeedMbps: 1000, Duplex: "full"}},
+		Networks:   []declaredbus.Network{{SSID: "a-hall", Security: "wpa3-sae", PMF: "required", Bands: []string{"5"}}},
+		Neighbours: []string{"next-door"},
+		Thresholds: declaredbus.Thresholds{DNSMS: 100},
+	}
+	if err := f.declared.SaveDraft(ctx, t0, f.owner, f.access, f.site.ID, 0, doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.declared.Approve(ctx, t0, f.owner, f.access, f.site.ID, "", true); err != nil {
+		t.Fatal(err)
+	}
+
+	good := `{"up":true,"carrier":true,"addresses":["192.0.2.10/24"],"gateway":"192.0.2.1","speed_mbps":1000,"duplex":"full"}`
+	f.send(t0.Add(-time.Hour), wire.Item{Kind: "link", Iface: "eth0", State: jsontext.Value(good)})
+	hall := ap("a-hall", "00:00:5e:00:53:01", -50, "wpa3-sae", "required")
+	f.send(t0.Add(-5*time.Minute), scanOf(hall, ap("next-door", "00:00:5e:00:53:10", -60, "wpa2-psk", "capable"), ap("a-stranger", "00:00:5e:00:53:66", -55, "open", "off")))
+
+	// All as declared: no drift, and the strong stranger is news, once.
+	f.check(t0, 0, 0)
+	f.check(t0.Add(time.Minute), 0, 0)
+	var news int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM event WHERE type = 'scan.new_network' AND body->>'ssid' = 'a-stranger'").Scan(&news); err != nil || news != 1 {
+		t.Errorf("scan.new_network for a-stranger = %d, %v; want one, and none for the neighbour", news, err)
+	}
+
+	// The link moves to VLAN 20 at 100 Mbit/s, and DNS is slow for five
+	// minutes: three drifts.
+	f.send(t0.Add(2*time.Minute), wire.Item{Kind: "link", Iface: "eth0", State: jsontext.Value(
+		`{"up":true,"carrier":true,"addresses":["192.0.2.10/24"],"gateway":"192.0.2.1","speed_mbps":100,"duplex":"full","vlan":20}`)})
+	for m := range 5 {
+		f.send(t0.Add(time.Duration(3+m)*time.Minute), wire.Item{Kind: "observation", Iface: "eth0", Metric: "probe.dns.ms", Target: "192.0.2.53",
+			Stance: "passive", N: 6, Min: 200, Max: 300, Mean: 250, Last: 250})
+	}
+	t1 := t0.Add(8 * time.Minute)
+	f.check(t1, 3, 0)
+	want := []string{
+		"links eth0 speed: 1000 Mbit/s → 100 Mbit/s (open)",
+		"links eth0 vlan: untagged → 20 (open)",
+		"thresholds dns 192.0.2.53 slow: at most 100 ms → over it for 5 minutes, at least 250 ms (open)",
+	}
+	if got := f.drifts(t1); !slices.Equal(got, want) {
+		t.Errorf("drift =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	f.check(t1.Add(time.Minute), 0, 0)
+
+	// No scan for 15 minutes is no evidence: a-hall's drift waits. Then
+	// scans without it: a-hall isn't heard.
+	t2 := t0.Add(30 * time.Minute)
+	f.send(t2.Add(-time.Minute), scanOf(ap("next-door", "00:00:5e:00:53:10", -60, "wpa2-psk", "capable")))
+	// a-hall unheard opens. DNS has nothing new in five minutes but was
+	// reported in the last half hour: no evidence either way, so it stays.
+	f.check(t2, 1, 0)
+	if got := f.drifts(t2); !slices.Contains(got, `networks "a-hall" heard: broadcast → not heard in 15 minutes (open)`) {
+		t.Errorf("drift after a-hall went quiet =\n%s", strings.Join(got, "\n"))
+	}
+
+	// Version 2 declares what the link now is: its two drifts clear as the
+	// declared state changing to match.
+	doc.Links[0].VLAN, doc.Links[0].SpeedMbps = 20, 100
+	if err := f.declared.SaveDraft(ctx, t2, f.owner, f.access, f.site.ID, 1, doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.declared.Approve(ctx, t2, f.owner, f.access, f.site.ID, "", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, c, err := f.declared.CheckSite(ctx, t2.Add(time.Second), f.site.ID); err != nil || c != 2 {
+		t.Errorf("checking after version 2 cleared %d, %v; want the link's two", c, err)
+	}
+	got := strings.Join(f.drifts(t2.Add(time.Minute)), "\n")
+	if !strings.Contains(got, "links eth0 vlan: untagged → 20 (the declared state changed to match (version 2))") {
+		t.Errorf("drift after version 2 =\n%s", got)
+	}
+
+	counts, err := f.declared.OpenDriftCounts(ctx, f.access)
+	if err != nil || counts[f.site.ID] != 2 {
+		t.Errorf("open drift counts = %v, %v; want a-hall's and DNS's", counts, err)
+	}
+
+	// Half an hour after DNS was last reported, its drift clears as no
+	// longer reported.
+	f.send(t0.Add(40*time.Minute), scanOf(hall))
+	f.check(t0.Add(40*time.Minute), 0, 2)
+	got = strings.Join(f.drifts(t0.Add(41*time.Minute)), "\n")
+	if !strings.Contains(got, "(the probe is no longer reported)") || !strings.Contains(got, `heard: broadcast → not heard in 15 minutes (it matches again)`) {
+		t.Errorf("drift at 09:40 =\n%s", got)
+	}
+
+	var events int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM event WHERE type LIKE 'drift.%' AND episode LIKE 'drift:%'").Scan(&events); err != nil || events != 8 {
+		t.Errorf("drift events = %d, %v; want four opened and four cleared", events, err)
 	}
 }

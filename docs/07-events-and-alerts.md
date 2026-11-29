@@ -13,7 +13,9 @@ about:
 - `probe:<interface>:<probe>:<target>` for a probe's failing and recovered;
 - `link:<interface>` for `link.*` and `join.*`;
 - `sentinel` for silent, offline and back;
-- `clock` for the clock.
+- `clock` for the clock;
+- `drift:<part>:<item>:<field>` for a drift's opening and clearing;
+- `scan:new:<network>` for `scan.new_network`.
 
 Everything else stands alone. MCP's `events` shows each event's episode.
 
@@ -33,7 +35,7 @@ belfry remembers what it last said of each sentinel, so each is said once.
 | **scan** | `scan.mixed_security`, `scan.overlap`, `scan.new_network` (a declared network not heard is `drift.network`) | belfry, from the sentinel's scans (R7) |
 | **log** | `log.firmware_error`, `log.driver_reset` (lines that matched a pattern marked as an event) | sentinel (R9) |
 | **clock** | `clock.offset_high` | sentinel (R11) |
-| **drift** | `drift.link`, `drift.network`, `drift.port`, `drift.vlan`, `drift.reachability`, `drift.probe` | belfry ([06](06-sites-and-declared-state.md)) |
+| **drift** | `drift.link`, `drift.network`, `drift.port`, `drift.vlan`, `drift.reachability`, `drift.probe` | belfry ([06](06-sites-and-declared-state.md)). Built: `drift.link`, `drift.network` and `drift.probe`, each raised when a drift opens and again when it clears, with body `{item, field, declared, observed, state: "open" or "cleared", reason, version}` |
 | **sentinel** | `sentinel.silent` (2 min), `sentinel.offline` (5 min), `sentinel.back`, `sentinel.fallback` (reporting over the internet, not the tailnet), `sentinel.tailnet_back`, `sentinel.needs_update` | belfry |
 | **sentinel** (its own) | `sentinel.updated`, `sentinel.update_rolled_back`, each with `{"from", "to"}` versions ([11](11-install-update-and-releases.md)) | sentinel, once, at the start after the update |
 | **stance** | `stance.started`, `stance.ended`, `stance.reverted` (by timer, loss of belfry, or `unreachable` when a connect with `path: all` couldn't reach belfry), `stance.refused` | sentinel, belfry |
