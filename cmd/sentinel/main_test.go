@@ -41,6 +41,11 @@ func TestVersionLine(t *testing.T) {
 	if fingerprint("") != "none" {
 		t.Error("a build with no key claims one")
 	}
+	// The key the release workflow stamps in is what self-update checks
+	// signatures with.
+	if key, err := releaseKeyOf(); err != nil || len(key) != 32 {
+		t.Errorf("the stamped key = %x, %v; want an Ed25519 key", key, err)
+	}
 }
 
 // Without a fixture, run starts the real probes, which only an enrolled

@@ -16,6 +16,9 @@ var (
 	// RequestDisable stops the service and keeps it from starting at boot,
 	// leaving its files; what a retired sentinel asks for.
 	RequestDisable = newRequest("disable")
+	// RequestUpdate installs the release the service has staged in
+	// UpdateDir, after checking it again (update.go).
+	RequestUpdate = newRequest("update")
 )
 
 func newRequest(value string) Request {

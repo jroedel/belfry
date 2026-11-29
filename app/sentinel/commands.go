@@ -83,6 +83,9 @@ func (r *Runner) do(ctx context.Context, c wire.Command, changed chan<- struct{}
 	ack = wire.Ack{ID: c.ID, Outcome: wire.OutcomeDone}
 
 	switch {
+	case c.Kind == wire.CommandUpdateCheck:
+		return r.askUpdateCheck(ack), true
+
 	case c.Kind == wire.CommandUninstall:
 		// What is still in the outbox goes first; the rest of the answer
 		// waits for the acknowledgement (checkCommands).

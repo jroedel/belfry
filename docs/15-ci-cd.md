@@ -291,10 +291,16 @@ sentinels update unattended ([11](11-install-update-and-releases.md)).
 7. **Gate: every file built is attached** to the draft.
 8. **Publish**, which makes the tag.
 
-Gates still to come, with `foundation/selfupdate`, both from
-reconcile-checks: self-update end to end against a fake GitHub with a
-throwaway key, and the previous published release updating itself to the
-candidate.
+**Gate: self-update against a fake GitHub** (from reconcile-checks): the
+tests of `foundation/sshsig`, `foundation/selfupdate`, `app/sentinel/service`
+and `app/sentinel`, run again as a named step. A fake GitHub signs releases
+with a throwaway key; the service stages and verifies one, the root helper
+checks it again from its own copy, refuses a downgrade, another key, another
+architecture or a symlink, installs a good one, and rolls it back when it
+never reports.
+
+Gate still to come: the previous published release updating itself to the
+candidate. It needs systemd, so a machine rather than a runner.
 
 ### The release signing key
 
