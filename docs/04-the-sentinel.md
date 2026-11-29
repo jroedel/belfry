@@ -86,6 +86,24 @@ network, BSSID, band, channel, signal, security, fast roaming and PMF.
   and belfry's findings from scans (`scan.mixed_security`, `scan.overlap`,
   `scan.new_network`, [07](07-events-and-alerts.md)).
 
+**What the journal reader sends** (R9). Lines as they are written to the
+journal by the kernel, `wpa_supplicant`, NetworkManager, `dhcpcd` and
+`systemd-networkd`, each a log item with its source (`kernel`, or the
+unit's name) and the journal's own time. The kernel's lines are kept only
+when they mention the network (a Wi-Fi or Ethernet interface or driver, a
+carrier, a link going up or down), since the ring is mostly about other
+things.
+- **Events**: a line matching a pattern is also an event,
+  `log.firmware_error` (the radio's firmware failed or crashed) or
+  `log.driver_reset` (a driver or adapter reset), with the line in its
+  body. The patterns are data in the binary, versioned with it.
+- **At most 600 lines a minute.** What is over is counted, and the count
+  sent as `log.dropped_lines`, so a driver printing in a loop can't fill
+  the outbox. A line is cut at 2000 bytes.
+- It runs `journalctl --follow --output=json` as a member of the
+  `systemd-journal` group, and starts it again if it stops. Without
+  `journalctl`, the sentinel logs once that the journal can't be read.
+
 **What the probes send.** Each target is its own series, named by the
 item's `target` ([05](05-sentinel-protocol.md)): `gateway` for the link's
 own, and otherwise the server as the site's settings name it. A probe that

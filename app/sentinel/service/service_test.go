@@ -137,7 +137,7 @@ func TestInstallOnAFreshMachineStartsAnEnrolledSentinel(t *testing.T) {
 	for _, line := range []string{
 		"User=sentinel", "ExecStart=/opt/sentinel/sentinel run", "Restart=always",
 		"AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW", "ConditionPathExists=/var/lib/sentinel/identity.json",
-		"RestartPreventExitStatus=3", "WantedBy=multi-user.target",
+		"RestartPreventExitStatus=3", "WantedBy=multi-user.target", "SupplementaryGroups=systemd-journal",
 	} {
 		if !strings.Contains(string(unit), "\n"+line+"\n") {
 			t.Errorf("sentinel.service lacks %q", line)
