@@ -674,8 +674,12 @@ func (b *Business) ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 			}
 
 			item = withoutNUL(item)
-			kind, ok := acceptable(now, item)
-			if !ok {
+			kind, why := acceptable(now, item)
+			if why != "" {
+				// Which item and why, never what it said: the size and the
+				// check are enough to tell a sentinel's bug from belfry's.
+				b.log.Warn("an item was dropped", "sentinel", cur.ID.String(), "seq", item.Seq,
+					"kind", clip(item.Kind, 32), "why", why, "bytes", len(item.Body)+len(item.State)+len(item.APs)+len(item.Line))
 				res.Dropped++
 				continue
 			}
@@ -710,25 +714,33 @@ func (b *Business) ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 	return res, err
 }
 
-// acceptable reports whether an item can be stored, and its kind.
-func acceptable(now time.Time, item wire.Item) (wire.Kind, bool) {
+// acceptable reports an item's kind, and why it can't be stored ("" when
+// it can). The reasons go into belfry's log, so they name the check.
+func acceptable(now time.Time, item wire.Item) (wire.Kind, string) {
 	kind, ok := item.KindOf()
 
 	switch {
-	case !ok, kind == wire.KindTest:
+	case !ok:
+		return wire.Kind{}, "a kind belfry doesn't know"
+	case kind == wire.KindTest:
 		// Test results arrive with test runs.
-		return wire.Kind{}, false
-	case item.At.Before(now.Add(-acceptPast)), item.At.After(now.Add(acceptFuture)):
-		return wire.Kind{}, false
+		return wire.Kind{}, "a test result outside a test run"
+	case item.At.Before(now.Add(-acceptPast)):
+		return wire.Kind{}, "stamped more than 35 days ago"
+	case item.At.After(now.Add(acceptFuture)):
+		return wire.Kind{}, "stamped more than a day ahead"
 	}
 
 	var doc []byte
 	switch kind {
 	case wire.KindObservation:
-		return kind, item.Metric != "" && item.N > 0
+		if item.Metric == "" || item.N <= 0 {
+			return wire.Kind{}, "an observation with no metric or no samples"
+		}
+		return kind, ""
 	case wire.KindEvent:
 		if item.Type == "" {
-			return wire.Kind{}, false
+			return wire.Kind{}, "an event with no type"
 		}
 		doc = item.Body
 	case wire.KindLink:
@@ -736,14 +748,22 @@ func acceptable(now time.Time, item wire.Item) (wire.Kind, bool) {
 	case wire.KindScan:
 		doc = item.APs
 	case wire.KindLog:
-		return kind, item.Line != ""
+		if item.Line == "" {
+			return wire.Kind{}, "an empty log line"
+		}
+		return kind, ""
 	}
 
 	// jsonb can't hold a NUL character, and one item's JSON is capped.
-	if (kind != wire.KindEvent && len(doc) == 0) || len(doc) > maxJSON || bytes.Contains(doc, []byte(`\u0000`)) {
-		return wire.Kind{}, false
+	switch {
+	case kind != wire.KindEvent && len(doc) == 0:
+		return wire.Kind{}, "no JSON where it needs some"
+	case len(doc) > maxJSON:
+		return wire.Kind{}, "JSON over 64 KiB"
+	case bytes.Contains(doc, []byte(`\u0000`)):
+		return wire.Kind{}, "a NUL that couldn't be taken out"
 	}
-	return kind, true
+	return kind, ""
 }
 
 // withoutNUL takes NUL characters out of an item's text and JSON, since
