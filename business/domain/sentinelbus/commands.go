@@ -29,8 +29,8 @@ const maxAcks = 100
 // sentinel.uninstall alone when a person has asked for one, since nothing
 // else matters to a sentinel about to go; otherwise a settings.update,
 // sent while the site's settings differ from the ones s last acknowledged,
-// and an update.check while a person's request for one stands. Stances
-// will add stored commands.
+// its live stance's stance.set or stance.stop (stance.go), and an
+// update.check while a person's request for one stands.
 func (b *Business) Commands(ctx context.Context, s Sentinel) ([]wire.Command, error) {
 	if !s.UninstallRequestedAt.IsZero() {
 		return []wire.Command{{ID: uninstallCommand, Kind: wire.CommandUninstall}}, nil
@@ -49,6 +49,13 @@ func (b *Business) Commands(ctx context.Context, s Sentinel) ([]wire.Command, er
 		}
 		cmds = append(cmds, wire.Command{ID: settingsCommand + settings.Version, Kind: wire.CommandSettings, Body: body})
 	}
+
+	// After the settings, so a stance runs with the site's current ones.
+	stance, err := b.stanceCommands(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	cmds = append(cmds, stance...)
 
 	// After the settings, so a sentinel looking for an update already has
 	// the hold that goes with it.
@@ -78,6 +85,12 @@ func (b *Business) Ack(ctx context.Context, now time.Time, s Sentinel, acks []wi
 	for _, a := range acks {
 		if a.ID == uninstallCommand {
 			if err := b.ackUninstall(ctx, now, s, a); err != nil {
+				return err
+			}
+			continue
+		}
+		if ok, err := b.ackStance(ctx, now, s, a); ok {
+			if err != nil {
 				return err
 			}
 			continue

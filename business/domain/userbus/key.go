@@ -46,6 +46,10 @@ type Key struct {
 	RevokedAt  time.Time // zero while it works
 }
 
+// Actor is p as the audit log names a person acting for themselves, for a
+// bus that takes an actor because Claude may act too.
+func (p Person) Actor() auditbus.Actor { return personActor(p) }
+
 func personActor(p Person) auditbus.Actor {
 	return auditbus.Actor{Kind: auditbus.ActorPerson, ID: p.ID.String(), Label: p.Label()}
 }

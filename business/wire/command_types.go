@@ -19,6 +19,12 @@ var (
 	// CommandUpdateCheck asks the sentinel to look for a newer release now
 	// rather than at its next check (docs/11).
 	CommandUpdateCheck = newCommandKind("update.check")
+	// CommandStanceSet starts a stance, or replaces the one running, as
+	// StanceSet. Its id is "stance-<stance id>".
+	CommandStanceSet = newCommandKind("stance.set")
+	// CommandStanceStop ends a stance now, as StanceStop. Its id is
+	// "stop-<stance id>".
+	CommandStanceStop = newCommandKind("stance.stop")
 )
 
 func newCommandKind(value string) CommandKind {

@@ -96,6 +96,7 @@ func (r *Runner) checkCommands(ctx context.Context, changed chan<- struct{}, wai
 		}
 		return false, err
 	}
+	r.contact()
 
 	acks := make([]wire.Ack, 0, len(ans.Commands))
 	for _, c := range ans.Commands {
@@ -167,6 +168,26 @@ func (r *Runner) do(ctx context.Context, c wire.Command, changed chan<- struct{}
 		case changed <- struct{}{}:
 		default:
 		}
+		return ack, true
+
+	case c.Kind == wire.CommandStanceSet:
+		var set wire.StanceSet
+		if err := json.Unmarshal(c.Body, &set); err != nil {
+			return refuse(ack, "this stance is not what this sentinel version (%s) expects: %v", r.Version, err), true
+		}
+		if why := r.startStance(ctx, set); why != "" {
+			r.stanceEmit(stanceEvent("stance.refused", set, map[string]any{"why": why}))
+			return refuse(ack, "%s", why), true
+		}
+		ack.Outcome = wire.OutcomeAccepted
+		return ack, true
+
+	case c.Kind == wire.CommandStanceStop:
+		var stop wire.StanceStop
+		if err := json.Unmarshal(c.Body, &stop); err != nil {
+			return refuse(ack, "this stop is not what this sentinel version (%s) expects: %v", r.Version, err), true
+		}
+		r.stopStance(stop.ID)
 		return ack, true
 
 	default:

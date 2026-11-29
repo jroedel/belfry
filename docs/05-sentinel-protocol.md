@@ -262,6 +262,9 @@ events:
 }
 ```
 
+- **`stance`** is the active stance the sentinel is running,
+  `{"id", "stance", "until"}`, in every batch while it runs; absent while
+  it is passive.
 - **`capabilities`** is what each watched interface can do: `wireless`;
   a radio's `bands` (those its regulatory rules leave it a channel on)
   and whether it can do `monitor` mode; and whether a wired one can carry
@@ -340,8 +343,8 @@ batch of their own, rather than waiting for the minute. Commands:
 
 | Command | Body |
 |---|---|
-| `stance.set` | the stance, its parameters, `until` (an absolute UTC time), and the audit id |
-| `stance.stop` | revert to passive now |
+| `stance.set` | the stance, its parameters, `until` (an absolute UTC time), and the audit id. Built: `{"id", "stance", "params", "until", "sealed", "audit"}`, id `stance-<id>`; `sealed` is a network password sealed to the sentinel, when the stance needs one |
+| `stance.stop` | revert to passive now. Built: `{"id"}`, id `stop-<id>` |
 | `check.now`, `scan.now` | run the probes, or scan, at once and send the results ([08](08-claude-and-mcp.md)) |
 | `ssh.listen` | Windows only: forward the tailnet's port 22 to the local OpenSSH server for one person until a time ([13](13-windows-sentinels.md)) |
 | `settings.update` | probe targets, cadences, log filters, the update hold, the weak signal |
@@ -380,6 +383,16 @@ POST /v1/sentinel/ack
   held 10 seconds or more halves the wait the sentinel asks for, down to
   10 seconds, for as long as it runs. Sentinels released before this ask with
   `wait=0` once a minute.
+- **Stances, as built.** belfry sends `stance.set` until the sentinel
+  answers it: *accepted* once it has started the stance (belfry then
+  forgets any sealed password it held for it), or *refused* with why, which
+  ends the stance. A new `stance.set` replaces the stance that runs without
+  passing through passive, and the same one again is already running.
+  `stance.stop` is sent while a person's stop stands; the sentinel ends the
+  stance and answers *done*. A stance ends by itself at its `until`, when
+  it finishes, or when belfry hasn't answered the sentinel for 10 minutes,
+  and the sentinel says so with `stance.ended` or `stance.reverted`
+  ([07](07-events-and-alerts.md)).
 - A command is sent again on every request until it is acknowledged, so a
   sentinel may see one twice and treats the second like the first. One ack
   carries at most 100 answers.

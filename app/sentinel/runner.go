@@ -66,6 +66,17 @@ type Runner struct {
 	CommandsWait  int
 	CommandsEvery time.Duration
 
+	// Stances are the active stances this sentinel can run, by kind; one
+	// it has no runner for is refused (stance.go). OfflineLimit is how
+	// long a stance outlasts losing belfry, 10 minutes unless set.
+	Stances      map[wire.Stance]StanceRunner
+	OfflineLimit time.Duration
+
+	stanceMu    sync.Mutex
+	active      *running
+	stanceEmit  func(wire.Item)
+	lastContact atomic.Int64
+
 	mu sync.Mutex // guards ID.Settings once Run has started
 
 	// stop ends Run with a Stopped as its cause.
@@ -156,25 +167,38 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 
 	nudge := make(chan struct{}, 1)
+	emitter := func(source string) func(wire.Item) {
+		return func(item wire.Item) {
+			if item.At.IsZero() {
+				item.At = r.Client.Now().UTC()
+			}
+			// A stance's last events are queued as the sentinel stops,
+			// so they don't use the ending ctx.
+			if _, err := r.Outbox.Add(context.WithoutCancel(ctx), item); err != nil {
+				r.Log.Error("an item could not be queued", "source", source, "err", err)
+				return
+			}
+			if item.Kind == wire.KindEvent.String() {
+				select {
+				case nudge <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}
+
+	r.stanceEmit = emitter("stance")
+	r.contact()
+	r.revertLeftover()
+	if r.Updates != nil && r.Updates.Busy == nil {
+		r.Updates.Busy = r.StanceActive
+	}
 
 	var wg sync.WaitGroup
+	wg.Go(func() { r.watchOffline(ctx) })
 	for _, src := range r.Sources {
 		wg.Go(func() {
-			err := src.Run(ctx, func(item wire.Item) {
-				if item.At.IsZero() {
-					item.At = r.Client.Now().UTC()
-				}
-				if _, err := r.Outbox.Add(ctx, item); err != nil && ctx.Err() == nil {
-					r.Log.Error("an item could not be queued", "source", src.Name(), "err", err)
-					return
-				}
-				if item.Kind == wire.KindEvent.String() {
-					select {
-					case nudge <- struct{}{}:
-					default:
-					}
-				}
-			})
+			err := src.Run(ctx, emitter(src.Name()))
 			if err != nil && ctx.Err() == nil {
 				r.Log.Error("a source stopped", "source", src.Name(), "err", err)
 			}
@@ -199,6 +223,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			wg.Wait()
+			r.waitStance()
 			if st, ok := errors.AsType[Stopped](context.Cause(ctx)); ok {
 				return st
 			}
@@ -246,6 +271,7 @@ func (r *Runner) send(ctx context.Context) {
 			Version:       r.Version,
 			ClockOffsetMS: r.Client.OffsetMS(),
 			Capabilities:  caps,
+			Stance:        r.currentStance(),
 			Items:         items,
 		})
 		if err != nil {
@@ -260,6 +286,7 @@ func (r *Runner) send(ctx context.Context) {
 			return
 		}
 		r.markHealthy()
+		r.contact()
 		r.capabilitiesSent(caps)
 
 		if len(items) < batchItems {

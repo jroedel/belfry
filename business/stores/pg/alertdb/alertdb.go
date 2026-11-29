@@ -26,15 +26,24 @@ func (s *Store) WithTx(tx pgdb.DB) alertbus.Storer { return &Store{db: tx} }
 
 func (s *Store) Sentinels(ctx context.Context) ([]alertbus.SentinelState, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT id, site_id, name, health, last_seen_at FROM sentinel
+		SELECT id, site_id, name, health, last_seen_at,
+			coalesce(reported_stance->>'id', ''), coalesce(reported_stance->>'stance', ''),
+			(reported_stance->>'until')::timestamptz
+		FROM sentinel
 		WHERE retired_at IS NULL AND last_seen_at IS NOT NULL`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (alertbus.SentinelState, error) {
-		var st alertbus.SentinelState
-		err := row.Scan(&st.ID, &st.SiteID, &st.Name, &st.Health, &st.LastSeenAt)
+		var (
+			st    alertbus.SentinelState
+			until *time.Time
+		)
+		err := row.Scan(&st.ID, &st.SiteID, &st.Name, &st.Health, &st.LastSeenAt, &st.StanceID, &st.Stance, &until)
 		st.LastSeenAt = st.LastSeenAt.UTC()
+		if until != nil {
+			st.StanceUntil = until.UTC()
+		}
 		return st, err
 	})
 }

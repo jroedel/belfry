@@ -35,7 +35,7 @@ func (b *Business) Evaluate(ctx context.Context, now time.Time) (opened, cleared
 	}
 
 	e := evaluation{b: b, now: now, open: open, rulesOf: rulesOf}
-	for _, step := range []func(context.Context) error{e.offline, e.probes, e.rollbacks, e.joins, e.drift} {
+	for _, step := range []func(context.Context) error{e.offline, e.probes, e.rollbacks, e.joins, e.drift, e.stanceStuck} {
 		if err := step(ctx); err != nil {
 			e.errs = append(e.errs, err)
 		}
@@ -262,6 +262,45 @@ func (e *evaluation) joins(ctx context.Context) error {
 		}
 		if _, ok := groups[a.SentinelID.String()+"|"+strings.TrimPrefix(a.Episode, "joins:")]; !ok {
 			e.clear(ctx, RuleJoinLoop, a.SentinelID, a.Episode)
+		}
+	}
+	return nil
+}
+
+// stuckGrace is how long after its end a stance may still be reported
+// before it is one that didn't revert (docs/07): long enough for the batch
+// that says it ended.
+const stuckGrace = 2 * time.Minute
+
+// stanceStuck: a reporting sentinel whose last batch still names an active
+// stance 2 minutes after that stance's end. It clears once the sentinel
+// reports that stance no more. The sentinel reverts by itself, so this
+// means something on it is wrong; an offline sentinel is the offline
+// rule's, not this one's.
+func (e *evaluation) stanceStuck(ctx context.Context) error {
+	ss, err := e.b.storer.Sentinels(ctx)
+	if err != nil {
+		return fmt.Errorf("reading sentinels: %w", err)
+	}
+	stuck := map[uuid.UUID]string{}
+	for _, s := range ss {
+		if s.StanceID == "" || s.Health != "reporting" || e.now.Sub(s.StanceUntil) < stuckGrace {
+			continue
+		}
+		episode := "stance:" + s.StanceID
+		stuck[s.ID] = episode
+		if !e.rulesOf(s.SiteID).StanceStuck {
+			continue
+		}
+		e.raise(ctx, Alert{
+			SiteID: s.SiteID, SentinelID: s.ID, SentinelName: s.Name, Rule: RuleStanceStuck, Episode: episode,
+			Summary:     "still running " + s.Stance + ", which was to end at " + s.StanceUntil.Format("2006-01-02 15:04") + " UTC",
+			LastEventAt: s.LastSeenAt,
+		})
+	}
+	for _, a := range e.open {
+		if a.Rule == RuleStanceStuck && stuck[a.SentinelID] != a.Episode {
+			e.clear(ctx, RuleStanceStuck, a.SentinelID, a.Episode)
 		}
 	}
 	return nil

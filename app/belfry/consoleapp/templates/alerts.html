@@ -44,6 +44,7 @@ More rules arrive with stances (see the docs, "Alerts"). The drift rules need an
   <label><input type="checkbox" name="drift" value="1"{{if .Drift}} checked{{end}}> The site differs from its declared state</label>
   <label>Minutes it differs before an alert <input type="number" name="drift_minutes" min="1" max="1440" value="{{.DriftMinutes}}"></label>
   <label><input type="checkbox" name="wired" value="1"{{if .Wired}} checked{{end}}> A wired link is slower than declared, or at the wrong duplex (at once)</label>
+  <label><input type="checkbox" name="stance_stuck" value="1"{{if .StanceStuck}} checked{{end}}> A sentinel is still running a stance 2 minutes after it was to end</label>
   <div class="actions">
     <button>Save</button>
     {{if not $.Data.Default}}<button class="link" name="reset" value="1" formnovalidate>Use belfry's rules</button>{{end}}
@@ -58,6 +59,7 @@ More rules arrive with stances (see the docs, "Alerts"). The drift rules need an
   <tr><th>Join failure loop</th><td>{{if .Join}}on: {{.JoinCount}} within {{.JoinWithinMinutes}} minutes, clears after {{.JoinClearMinutes}} quiet{{else}}off{{end}}</td></tr>
   <tr><th>Drift</th><td>{{if .Drift}}on: after {{.DriftMinutes}} minutes{{else}}off{{end}}</td></tr>
   <tr><th>Wired link degraded</th><td>{{if .Wired}}on{{else}}off{{end}}</td></tr>
+  <tr><th>Stance didn't revert</th><td>{{if .StanceStuck}}on{{else}}off{{end}}</td></tr>
   </tbody>
 </table>
 {{end}}

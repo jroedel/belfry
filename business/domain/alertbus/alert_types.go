@@ -22,6 +22,9 @@ var (
 	// RuleWiredDegraded: a wired link is slower than declared, or at the
 	// wrong duplex.
 	RuleWiredDegraded = newRule("wired_degraded")
+	// RuleStanceStuck: a sentinel still reports an active stance after
+	// its end.
+	RuleStanceStuck = newRule("stance_didnt_revert")
 )
 
 func newRule(value string) Rule {

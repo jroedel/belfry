@@ -206,6 +206,17 @@ unreachable belfry never leaves it running.
   VLAN's link alone.
 - **Stopping**: an admin can stop any active stance at once from the console;
   the sentinel reverts within seconds.
+- **As built.** belfry keeps each stance it asks for: who asked, why, its
+  end, and how it ended (`finished`, `stopped`, `replaced`, `timer`,
+  `offline`, `unreachable`, `restarted`, or `refused:` with the sentinel's
+  reason). A stance lasts from 1 minute to 4 hours. Starting one audits
+  `stance.switch`; a person's Stop audits `stance.stop`; a stance the
+  sentinel ends by itself is audited as `stance.revert` by the sentinel. On
+  the sentinel, the running stance's id and end are kept in a file in its
+  state directory. A sentinel can't take a stance up again after a restart
+  (its network password lived only in memory), so after one it reports the
+  stance reverted, `restarted`, or `timer` if its end has passed. A kind of
+  stance the sentinel can't run is refused, with why.
 - **Load is bounded**: a load test states its maximum rate and duration, and
   the sentinel enforces both.
 

@@ -82,6 +82,8 @@ var (
 	SentinelUninstall  = newVerb("sentinel.uninstall")
 	EnrolmentCode      = newVerb("enrolment.code")
 	StanceSwitch       = newVerb("stance.switch")
+	StanceStop         = newVerb("stance.stop")
+	StanceRevert       = newVerb("stance.revert")
 	ProposalCreate     = newVerb("proposal.create")
 	ProposalApprove    = newVerb("proposal.approve")
 	SSHGrant           = newVerb("ssh.grant")
