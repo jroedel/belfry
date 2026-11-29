@@ -74,6 +74,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 		"sentinel":    "templates/sentinel.html",
 		"remove":      "templates/remove.html",
 		"probes":      "templates/probes.html",
+		"passwords":   "templates/passwords.html",
 		"me":          "templates/me.html",
 		"alerts":      "templates/alerts.html",
 		"acknowledge": "templates/acknowledge.html",
@@ -96,6 +97,8 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("GET /sites/{site}", a.signedIn(a.site))
 	mux.Handle("POST /sites/{site}/archive", a.signedIn(a.archiveSite))
 	mux.Handle("GET /sites/{site}/probes", a.signedIn(a.probes))
+	mux.Handle("GET /sites/{site}/passwords", a.signedIn(a.passwords))
+	mux.Handle("POST /sites/{site}/passwords", a.signedIn(a.setPassword))
 	mux.Handle("POST /sites/{site}/probes", a.signedIn(a.setProbes))
 	mux.Handle("POST /sites/{site}/invitations", a.signedIn(a.invite))
 	mux.Handle("POST /sites/{site}/invitations/{inv}/withdraw", a.signedIn(a.withdraw))

@@ -47,3 +47,12 @@ secret = "local-bootstrap-secret"
 level = "info"
 # Empty means stderr, which the supervisor on the server sends to a file.
 # file = ""
+
+[wifi]
+# The key that encrypts saved Wi-Fi passwords (docs/05, "Credentials"):
+# 32 random bytes in base64, from: head -c 32 /dev/urandom | base64
+# key_id names it; each saved password keeps the name of its key. Left out,
+# no password can be saved, and the console says so. A secret, like the
+# database URL: never commit a real one.
+# key_id = "k1"
+# key = ""

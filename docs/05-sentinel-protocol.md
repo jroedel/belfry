@@ -454,6 +454,21 @@ must already be in belfry when it does:
   proposal to join a network that isn't the site's says so, and the admin
   types its password on approval ([12](12-threat-model-and-privacy.md)).
 
+**As built.** An admin saves a network's password on the site's *Wi-Fi
+passwords* page: a network name of 1 to 32 bytes (a hidden network's real
+name) and a password of 8 to 128 characters. Saving one for a name that has
+one replaces it. The page lists names, who set each and when, and nothing
+else. Each password is encrypted under the key in belfry's `config.toml`
+(`[wifi] key`, 32 random bytes in base64), with a fresh nonce, bound to its
+site and network name so a row copied to another doesn't open, and stored
+with the name of its key (`key_id`). A new key can be added later and the
+old one kept to read what it encrypted, so nothing has to be re-encrypted
+at once. Without a key, belfry runs and the page says passwords can't be
+saved. Saving is audited as `credential.set` and removing as
+`credential.remove`, naming the network and never the password. belfry
+opens a password only to seal it to one sentinel's key for one stance, and
+drops the sealed copy once the sentinel has accepted it.
+
 ## Working offline
 
 - The outbox keeps everything until belfry acknowledges it, up to **7 days or
@@ -485,6 +500,3 @@ must already be in belfry when it does:
 - Should enrolment be possible without the public endpoint, with the admin
   pasting a Tailscale auth key and the code on the box? That would be useful
   if belfry's public face is down.
-- How is the encryption key for saved passwords replaced, if it ever has
-  to be: re-encrypt everything in one migration, or keep a key id beside each
-  password?

@@ -49,6 +49,13 @@ returns it to passive within seconds. A sentinel whose last batch reports a
 stance belfry doesn't have live is marked. *Switch stance* arrives with the
 first stance a sentinel can run (connect).
 
+**Wi-Fi passwords**, as built, are their own page,
+`/sites/<site>/passwords`, linked from the site page: the saved networks by
+name, with who set each and when; an admin saves one (network name and
+password, typed once) or removes one. A password is never shown again.
+Until belfry has a key to encrypt them, the page says so instead of
+offering the form.
+
 **Alert mail settings** are on the person's own page, `/me`: each site
 they see, with its mail on or off (and whether that is the default for
 their role), and one span of quiet hours. An alert email's acknowledge link

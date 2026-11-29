@@ -46,6 +46,7 @@ import (
 	"github.com/jroedel/belfry/foundation/mail"
 	"github.com/jroedel/belfry/foundation/oauth"
 	"github.com/jroedel/belfry/foundation/pgdb"
+	"github.com/jroedel/belfry/foundation/seal"
 	"github.com/jroedel/belfry/foundation/web"
 )
 
@@ -116,6 +117,13 @@ func run() error {
 	audit := auditbus.New(auditdb.New(pool))
 	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
 	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), cfg.Server.BaseURL)
+	if cfg.wifiKey != nil {
+		k, err := seal.NewKeyring(cfg.WiFi.KeyID, cfg.wifiKey)
+		if err != nil {
+			return fmt.Errorf("the [wifi] key: %w", err)
+		}
+		sites.UseWiFiKey(k)
+	}
 	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
 	alerts := alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool), sender, cfg.Server.BaseURL)
 	declared := declaredbus.New(log, declareddb.New(pool), audit, pgdb.Transactor(pool))

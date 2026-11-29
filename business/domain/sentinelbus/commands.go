@@ -31,7 +31,18 @@ const maxAcks = 100
 // sent while the site's settings differ from the ones s last acknowledged,
 // its live stance's stance.set or stance.stop (stance.go), and an
 // update.check while a person's request for one stands.
+//
+// s is read again first: a long poll authenticates the sentinel, then
+// starts listening for its site's changes, then asks here. A request made
+// between the first two (an uninstall, a check for updates) wakes nobody,
+// so only a fresh read after listening has begun is sure to see it.
 func (b *Business) Commands(ctx context.Context, s Sentinel) ([]wire.Command, error) {
+	cur, err := b.storer.SentinelByID(ctx, s.ID)
+	if err != nil {
+		return nil, fmt.Errorf("reading a sentinel: %w", err)
+	}
+	s = cur
+
 	if !s.UninstallRequestedAt.IsZero() {
 		return []wire.Command{{ID: uninstallCommand, Kind: wire.CommandUninstall}}, nil
 	}

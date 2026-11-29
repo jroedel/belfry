@@ -1,15 +1,18 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/jroedel/belfry/foundation/seal"
 )
 
 // config is the whole runtime configuration, read from a TOML file. Copied
@@ -73,10 +76,26 @@ type config struct {
 		Level string `toml:"level"`
 		File  string `toml:"file"`
 	} `toml:"log"`
+
+	// WiFi holds the key that encrypts saved Wi-Fi passwords (docs/05,
+	// "Credentials"). A secret, never in the database or a dump, so a
+	// dump holds no readable password. KeyID names it; each password keeps
+	// the name of the key it was encrypted under. Left out, no password
+	// can be saved, and the console says so.
+	WiFi struct {
+		KeyID string `toml:"key_id"`
+		Key   string `toml:"key"`
+	} `toml:"wifi"`
+
+	// wifiKey is Key decoded, once loadConfig has checked it.
+	wifiKey []byte
 }
 
 // devMail reports whether mail goes to the log rather than a relay.
 func (c config) devMail() bool { return c.Mail.Host == "" }
+
+// keyName is a [wifi] key_id.
+var keyName = regexp.MustCompile(`^[A-Za-z0-9-]{1,16}$`)
 
 // defaultMaxConns is the pool's size when [db] max_conns is unset.
 const defaultMaxConns = 4
@@ -183,6 +202,17 @@ func loadConfig(path string) (config, error) {
 		cfg.Mail.FromName = "belfry"
 	}
 
+	if cfg.WiFi.Key != "" || cfg.WiFi.KeyID != "" {
+		key, err := base64.StdEncoding.DecodeString(cfg.WiFi.Key)
+		switch {
+		case err != nil || len(key) != seal.KeySize:
+			return cfg, fmt.Errorf("%s has a [wifi] key that isn't %d bytes in base64; make one with: head -c %d /dev/urandom | base64", path, seal.KeySize, seal.KeySize)
+		case !keyName.MatchString(cfg.WiFi.KeyID):
+			return cfg, fmt.Errorf("%s needs [wifi] key_id, a short name for the key such as k1 (letters, digits and hyphens, up to 16)", path)
+		}
+		cfg.wifiKey = key
+	}
+
 	if cfg.Server.ShutdownGrace.Duration == 0 {
 		cfg.Server.ShutdownGrace.Duration = 15 * time.Second
 	}
@@ -208,6 +238,11 @@ func (c config) summary(commit string) string {
 	fmt.Fprintf(&b, "database pool  %d connections\n", c.DB.MaxConns)
 	fmt.Fprintf(&b, "mail           %s\n", map[bool]string{true: "written to the log (this machine only)", false: "through the relay"}[c.devMail()])
 	fmt.Fprintf(&b, "bootstrap      %s\n", map[bool]string{true: "off", false: "a secret is set"}[c.Bootstrap.Secret == ""])
+	if c.wifiKey == nil {
+		fmt.Fprintf(&b, "wifi passwords can't be saved (no [wifi] key)\n")
+	} else {
+		fmt.Fprintf(&b, "wifi passwords encrypted under key %s\n", c.WiFi.KeyID)
+	}
 	fmt.Fprintf(&b, "commit         %s\n", commit)
 
 	return b.String()

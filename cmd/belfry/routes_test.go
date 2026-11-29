@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -30,6 +31,7 @@ import (
 	"github.com/jroedel/belfry/foundation/mail"
 	"github.com/jroedel/belfry/foundation/oauth"
 	"github.com/jroedel/belfry/foundation/pgdb"
+	"github.com/jroedel/belfry/foundation/seal"
 )
 
 const (
@@ -66,6 +68,11 @@ func newServerWith(t *testing.T, ready func(context.Context) error, f oauth.Fetc
 	audit := auditbus.New(auditdb.New(pool))
 	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
 	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), "https://belfry.example.org")
+	wifiKey, err := seal.NewKeyring("k1", bytes.Repeat([]byte{7}, seal.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites.UseWiFiKey(wifiKey)
 	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
 	rec := &mail.Recorder{}
 	alerts := alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool), rec, testBase)
