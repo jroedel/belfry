@@ -108,6 +108,12 @@ func (b *Business) SiteRules(ctx context.Context, a sitebus.Access, siteID uuid.
 // SetRules changes a site's rules; nil returns it to the defaults. Only
 // the site's admins and owners may.
 func (b *Business) SetRules(ctx context.Context, now time.Time, actor userbus.Person, a sitebus.Access, siteID uuid.UUID, r *Rules) error {
+	return b.SetRulesThen(ctx, now, actor, a, siteID, r, nil)
+}
+
+// SetRulesThen is SetRules with then run in its transaction: approving a
+// proposal records the approval with the change it makes.
+func (b *Business) SetRulesThen(ctx context.Context, now time.Time, actor userbus.Person, a sitebus.Access, siteID uuid.UUID, r *Rules, then func(ctx context.Context, tx pgdb.DB) error) error {
 	switch {
 	case !a.CanView(siteID):
 		return sitebus.ErrNotFound
@@ -131,7 +137,7 @@ func (b *Business) SetRules(ctx context.Context, now time.Time, actor userbus.Pe
 		if err := store.SetRules(ctx, siteID, r); err != nil {
 			return err
 		}
-		return b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
+		err = b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
 			Actor:      auditbus.Actor{Kind: auditbus.ActorPerson, ID: actor.ID.String(), Label: actor.Label()},
 			Verb:       auditbus.AlertRuleUpdate,
 			SiteID:     siteID,
@@ -140,6 +146,10 @@ func (b *Business) SetRules(ctx context.Context, now time.Time, actor userbus.Pe
 			Before:     auditbus.JSON(orDefault(before)),
 			After:      auditbus.JSON(orDefault(r)),
 		})
+		if err == nil && then != nil {
+			err = then(ctx, tx)
+		}
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("changing a site's alert rules: %w", err)

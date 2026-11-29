@@ -24,6 +24,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/declaredbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
@@ -183,13 +184,14 @@ type Business struct {
 	sentinels *sentinelbus.Business
 	sites     *sitebus.Business
 	declared  *declaredbus.Business
+	alerts    *alertbus.Business
 }
 
 // New is a Business. It applies approved stances through sentinels, and
 // reads the declared networks and saved passwords to say what a proposal
 // needs.
-func New(log *slog.Logger, storer Storer, audit *auditbus.Business, inTx InTx, sentinels *sentinelbus.Business, sites *sitebus.Business, declared *declaredbus.Business) *Business {
-	return &Business{log: log, storer: storer, audit: audit, inTx: inTx, sentinels: sentinels, sites: sites, declared: declared}
+func New(log *slog.Logger, storer Storer, audit *auditbus.Business, inTx InTx, sentinels *sentinelbus.Business, sites *sitebus.Business, declared *declaredbus.Business, alerts *alertbus.Business) *Business {
+	return &Business{log: log, storer: storer, audit: audit, inTx: inTx, sentinels: sentinels, sites: sites, declared: declared, alerts: alerts}
 }
 
 // StanceRequest is a stance to propose.
@@ -405,6 +407,39 @@ func (b *Business) Approve(ctx context.Context, now time.Time, approver userbus.
 			})
 		default:
 			err = fmt.Errorf("%w: this proposal names no stance's parameters", ErrInvalid)
+		}
+		return p, err
+
+	case KindDeclared:
+		var dp DeclaredParams
+		if err := json.Unmarshal(p.Params, &dp); err != nil {
+			return Proposal{}, err
+		}
+		_, err := b.declared.ApproveProposed(ctx, now, approver, a, siteID, declaredbus.Proposed{Base: dp.Base, Doc: dp.Doc},
+			cmp.Or(strings.TrimSpace(ap.Note), clip("approved proposal: "+p.Reasoning, 1000)), ap.Authorised,
+			func(ctx context.Context, tx pgdb.DB) error { return record(ctx, tx, uuid.UUID{}, false) })
+		if errors.Is(err, declaredbus.ErrStale) {
+			return Proposal{}, cmp.Or(b.expire(ctx, now, p, "overtaken: another version of the declared state was approved since"), ErrOvertaken)
+		}
+		return p, err
+
+	case KindSettings:
+		var sp SettingsParams
+		if err := json.Unmarshal(p.Params, &sp); err != nil {
+			return Proposal{}, err
+		}
+		if over, err := b.settingsMoved(ctx, a, siteID, sp); err != nil || over {
+			if err == nil {
+				err = b.expire(ctx, now, p, "overtaken: the site's settings changed since")
+			}
+			return Proposal{}, cmp.Or(err, ErrOvertaken)
+		}
+		then := func(ctx context.Context, tx pgdb.DB) error { return record(ctx, tx, uuid.UUID{}, false) }
+		switch {
+		case sp.Probes != nil:
+			err = b.sites.SetProbesThen(ctx, now, approver, a, siteID, sp.Probes, then)
+		case sp.Rules != nil:
+			err = b.alerts.SetRulesThen(ctx, now, approver, a, siteID, sp.Rules, then)
 		}
 		return p, err
 	}
