@@ -101,6 +101,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	register(mux, server, a, scans)
 	register(mux, server, a, alertsTool)
 	register(mux, server, a, declaredState)
+	register(mux, server, a, driftTool)
 	register(mux, server, a, auditLog)
 
 	// Stateless, with plain JSON answers: every tool is one request and one

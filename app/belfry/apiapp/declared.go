@@ -188,3 +188,66 @@ func toAppChanges(changes []declaredbus.Change) []DeclaredChange {
 	}
 	return out
 }
+
+// Drift is one difference between the declared state and what a sentinel
+// reported. What it names and what was reported came from the network.
+type Drift struct {
+	ID           string        `json:"id"`
+	Sentinel     string        `json:"sentinel"`
+	SentinelName string        `json:"sentinel_name"`
+	Part         string        `json:"part" jsonschema:"links, networks or thresholds"`
+	Field        string        `json:"field"`
+	Declared     string        `json:"declared" jsonschema:"what the declared state says, in words"`
+	Version      int           `json:"version" jsonschema:"the declared state's version it was found against"`
+	State        string        `json:"state" jsonschema:"open or cleared"`
+	OpenedAt     string        `json:"opened_at"`
+	LastSeenAt   string        `json:"last_seen_at"`
+	ClearedAt    string        `json:"cleared_at,omitempty"`
+	ClearReason  string        `json:"clear_reason,omitempty"`
+	Observed     DriftObserved `json:"observed"`
+	URL          string        `json:"url"`
+}
+
+type DriftObserved struct {
+	Item     string `json:"item" jsonschema:"the interface, network name or probe target"`
+	Reported string `json:"reported" jsonschema:"what the sentinel reported"`
+}
+
+func (a app) drift(d declaredbus.Drift) Drift {
+	state := "open"
+	if !d.ClearedAt.IsZero() {
+		state = "cleared"
+	}
+	return Drift{
+		ID: d.ID.String(), Sentinel: d.SentinelID.String(), SentinelName: d.SentinelName, Part: d.Part.String(), Field: d.Field,
+		Declared: d.Declared, Version: d.Version, State: state, OpenedAt: stamp(d.OpenedAt), LastSeenAt: stamp(d.LastSeenAt),
+		ClearedAt: stamp(d.ClearedAt), ClearReason: d.ClearReason,
+		Observed: DriftObserved{Item: d.Item, Reported: d.Observed},
+		URL:      a.base.JoinPath("sites", d.SiteID.String(), "drift").String(),
+	}
+}
+
+type driftOutput struct {
+	Drift []Drift `json:"drift"`
+}
+
+var driftTool = tool[alertsInput, driftOutput]{
+	name: "drift",
+	description: "Where a site's sentinels' reports differ from its declared state: each open difference, then those cleared in the last 30 days, with what is declared, what was reported, and why it cleared. " +
+		"belfry checks every minute; it reports drift and never fixes it.",
+	call: func(ctx context.Context, a app, c caller, in alertsInput) (driftOutput, error) {
+		siteID, err := parseID("site", in.Site)
+		if err != nil {
+			return driftOutput{}, err
+		}
+		list, err := a.Declared.Drifts(ctx, a.Now(), c.access, siteID, in.Limit)
+		if err != nil {
+			return driftOutput{}, err
+		}
+		out := driftOutput{Drift: make([]Drift, 0, len(list))}
+		for _, d := range list {
+			out.Drift = append(out.Drift, a.drift(d))
+		}
+		return out, nil
+	},
+}

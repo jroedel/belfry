@@ -78,6 +78,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 		"alerts":      "templates/alerts.html",
 		"acknowledge": "templates/acknowledge.html",
 		"declared":    "templates/declared.html",
+		"drift":       "templates/drift.html",
 
 		"declared_edit": "templates/declared_edit.html",
 	} {
@@ -111,6 +112,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("POST /sites/{site}/declared/approve", a.signedIn(a.approveDeclared))
 	mux.Handle("POST /sites/{site}/declared/discard", a.signedIn(a.discardDeclared))
 	mux.Handle("POST /sites/{site}/declared/adopt", a.signedIn(a.adoptDeclared))
+	mux.Handle("GET /sites/{site}/drift", a.signedIn(a.drift))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/update-check", a.signedIn(a.checkUpdate))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}", a.signedIn(a.sentinel))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.confirmRemove("retire")))
@@ -243,6 +245,7 @@ func see(w http.ResponseWriter, r request, to string) {
 type sitesView struct {
 	Sites    []sitebus.Site
 	Open     map[uuid.UUID]int
+	Drift    map[uuid.UUID]int
 	Owner    bool
 	Name, TZ string
 }
@@ -258,7 +261,12 @@ func (a app) sites(w http.ResponseWriter, r request) {
 		return
 	}
 
-	a.render(w, r, http.StatusOK, "sites", "Sites", sitesView{Sites: sites, Open: open, Owner: r.access.Owner})
+	drift, err := a.Declared.OpenDriftCounts(r.ctx(), r.access)
+	if !a.answer(w, r, "counting open drift", err) {
+		return
+	}
+
+	a.render(w, r, http.StatusOK, "sites", "Sites", sitesView{Sites: sites, Open: open, Drift: drift, Owner: r.access.Owner})
 }
 
 func (a app) createSite(w http.ResponseWriter, r request) {
@@ -287,6 +295,8 @@ type siteView struct {
 	Alerts      []alertbus.Alert
 	// Adopt is true when the declared state is ready to be drafted.
 	Adopt bool
+	// Drift is the site's open drift.
+	Drift []declaredbus.Drift
 }
 
 type sentinelRow struct {
@@ -337,6 +347,11 @@ func (a app) site(w http.ResponseWriter, r request) {
 		return
 	}
 
+	drift, err := a.Declared.Drifts(r.ctx(), now, r.access, id, 100)
+	if !a.answer(w, r, "listing drift", err) {
+		return
+	}
+
 	// Offered once the sentinels have reported for a day and nothing is
 	// declared or drafted (docs/06, "Adopt, then review").
 	adopt := false
@@ -381,6 +396,7 @@ func (a app) site(w http.ResponseWriter, r request) {
 		Hold:        hold,
 		Alerts:      openAlerts(alerts),
 		Adopt:       adopt,
+		Drift:       openDrift(drift),
 	})
 }
 

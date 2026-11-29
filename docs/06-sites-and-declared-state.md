@@ -145,6 +145,34 @@ Drift is never "fixed" by belfry. It is reported; people (or Claude with other
 tools and a person's yes) change the network, or an admin changes the
 declaration.
 
+**As built (milestone 6).** belfry checks each site against its current
+version **every minute**, not inside each batch: like the alert engine
+([07](07-events-and-alerts.md)) it compares the current state of things,
+because an outbox can deliver an old batch late. Drift shows within a
+minute of the batch that reveals it, and approving a version checks the
+site at once.
+
+| Part | Compared with | Drift when |
+|---|---|---|
+| Links | each declared interface's newest link row | it is down; or, while up: its VLAN differs; its network differs; its band isn't one declared; none of its addresses is in the declared subnet; its gateway differs; a wired link is slower than declared; its duplex differs |
+| Networks | every sentinel's scans of the last 15 minutes (three rounds) | a declared network isn't heard by any sentinel; or one of its access points is heard with another security, fast roaming or PMF, or on an undeclared band or channel |
+| Thresholds | each probe series' minute summaries | its last 5 minutes are all over the threshold (gateway, DNS, DoT and HTTP round trips; gateway loss) |
+
+At most one drift is open per site, item and field. Each is named with
+the sentinel whose report showed it. It clears:
+- **when the report matches again**;
+- **when an approved version declares what is reported**, saying so;
+- **when the item or field is no longer declared**;
+- **when its sentinel is retired**;
+- for a probe, **when the series hasn't been reported for half an hour**.
+
+With no evidence either way, such as no scans in the window or a sentinel
+offline, drift stays as it was. Opening and clearing each raise a
+`drift.*` event ([07](07-events-and-alerts.md)).
+
+A network that is neither declared nor a neighbour's, heard at −70 dBm
+or better, raises `scan.new_network`, at most once a day per name.
+
 ## Retention
 
 | Data | Kept |

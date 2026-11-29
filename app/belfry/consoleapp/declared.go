@@ -458,3 +458,39 @@ func wholeNumber(s, what string) (int, error) {
 	}
 	return n, nil
 }
+
+// Drift --------------------------------------------------------------------
+
+type driftView struct {
+	Site  sitebus.Site
+	Drift []declaredbus.Drift
+}
+
+// drift is a site's drift: what is open, then what cleared in the last 30
+// days, each with what is declared and what was reported.
+func (a app) drift(w http.ResponseWriter, r request) {
+	id, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+	s, err := a.Sites.Site(r.ctx(), r.access, id)
+	if !a.answer(w, r, "reading a site", err) {
+		return
+	}
+	list, err := a.Declared.Drifts(r.ctx(), a.Now(), r.access, id, 200)
+	if !a.answer(w, r, "listing drift", err) {
+		return
+	}
+	a.render(w, r, http.StatusOK, "drift", "Drift", driftView{Site: s, Drift: list})
+}
+
+// openDrift is the drift not cleared, of a list with the open ones first.
+func openDrift(list []declaredbus.Drift) []declaredbus.Drift {
+	var out []declaredbus.Drift
+	for _, d := range list {
+		if d.ClearedAt.IsZero() {
+			out = append(out, d)
+		}
+	}
+	return out
+}

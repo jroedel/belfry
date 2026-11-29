@@ -73,9 +73,15 @@ the console, so a person can look.
 
 **What is served now** (milestones 3, 5 and 6): `list_sites`, `site_status`,
 `list_sentinels`, `get_sentinel`, `link_history`, `observations`, `events`,
-`log_lines`, `scans` (the newest scan), `alerts`, `declared_state` and
-`audit`. Each is marked read-only. The rest of the table arrives with what
-it reads: test runs, drift and proposals with their milestones.
+`log_lines`, `scans` (the newest scan), `alerts`, `declared_state`,
+`drift` and `audit`. `list_sites` counts each site's open drift, and
+`site_status` lists it. Each is marked read-only. The rest of the table
+arrives with what it reads: test runs and proposals with their milestones.
+
+`drift` returns a site's open drift, then what cleared in the last 30
+days: the sentinel, the part and field, what is declared, the version it
+was found against, and why it cleared. The item and what was reported sit
+under `observed`.
 
 `declared_state` returns the current version (or `version`), with who
 approved it and why, and `draft_waiting` while an admin's draft waits for
