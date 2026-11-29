@@ -1,0 +1,190 @@
+package apiapp
+
+import (
+	"context"
+	"uuid"
+
+	"github.com/jroedel/belfry/business/domain/declaredbus"
+)
+
+type declaredInput struct {
+	Site    string `json:"site" jsonschema:"the site's id"`
+	Version int    `json:"version,omitempty" jsonschema:"a version to read instead of the current one"`
+	From    int    `json:"from,omitempty" jsonschema:"with to: the version to compare from"`
+	To      int    `json:"to,omitempty" jsonschema:"with from: the version to compare to; the answer is then the changes between them"`
+}
+
+type declaredOutput struct {
+	// Version is 0 while nothing has been approved.
+	Version    int    `json:"version"`
+	ApprovedAt string `json:"approved_at,omitempty"`
+	ApprovedBy string `json:"approved_by,omitempty"`
+	Note       string `json:"note,omitempty"`
+
+	Declared *Declared        `json:"declared,omitempty"`
+	Changes  []DeclaredChange `json:"changes,omitempty"`
+
+	// DraftWaiting is true while an admin's draft waits for approval.
+	DraftWaiting bool   `json:"draft_waiting"`
+	URL          string `json:"url"`
+}
+
+// Declared is a version of a site's declared state. Network names were
+// first heard on the air before an admin declared them, so they sit under
+// "observed" like anything else a sentinel read.
+type Declared struct {
+	Sentinels  []DeclaredPlacement `json:"sentinels"`
+	Links      []DeclaredLink      `json:"links"`
+	Networks   []DeclaredNetwork   `json:"networks"`
+	Thresholds DeclaredThresholds  `json:"thresholds"`
+	Observed   DeclaredObserved    `json:"observed"`
+}
+
+type DeclaredObserved struct {
+	Neighbours []string `json:"neighbours" jsonschema:"network names that are known and fine to hear"`
+}
+
+type DeclaredPlacement struct {
+	Sentinel string `json:"sentinel"`
+	Place    string `json:"place"`
+}
+
+type DeclaredLink struct {
+	Sentinel  string              `json:"sentinel"`
+	Iface     string              `json:"iface"`
+	Bands     []string            `json:"bands,omitempty"`
+	VLAN      int                 `json:"vlan" jsonschema:"0 is untagged"`
+	Subnet    string              `json:"subnet,omitempty"`
+	Gateway   string              `json:"gateway,omitempty"`
+	SpeedMbps int                 `json:"speed_mbps,omitempty" jsonschema:"the slowest speed that is fine"`
+	Duplex    string              `json:"duplex,omitempty"`
+	Observed  NetworkNameObserved `json:"observed"`
+}
+
+type DeclaredNetwork struct {
+	Security string              `json:"security"`
+	FT       bool                `json:"ft"`
+	PMF      string              `json:"pmf"`
+	Bands    []string            `json:"bands,omitempty"`
+	Channels []int               `json:"channels,omitempty" jsonschema:"none means the access points choose"`
+	Observed NetworkNameObserved `json:"observed"`
+}
+
+type NetworkNameObserved struct {
+	SSID string `json:"ssid,omitempty" jsonschema:"the network's name; empty for a hidden network, or a wired link"`
+}
+
+// DeclaredThresholds are the site's, with belfry's defaults filled in.
+type DeclaredThresholds struct {
+	WeakDBm        int `json:"weak_dbm"`
+	GatewayMS      int `json:"gateway_ms"`
+	GatewayLossPct int `json:"gateway_loss_pct"`
+	DNSMS          int `json:"dns_ms"`
+	DoTMS          int `json:"dot_ms"`
+	HTTPMS         int `json:"http_ms"`
+}
+
+// DeclaredChange is one difference between two versions. Its item and
+// values may be network names, so they are observed text.
+type DeclaredChange struct {
+	Part     string                 `json:"part"`
+	Sentinel string                 `json:"sentinel,omitempty"`
+	Field    string                 `json:"field,omitempty" jsonschema:"the field that changed; empty when the whole item was added or removed"`
+	Observed DeclaredChangeObserved `json:"observed"`
+}
+
+type DeclaredChangeObserved struct {
+	Item string `json:"item,omitempty"`
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
+}
+
+var declaredState = tool[declaredInput, declaredOutput]{
+	name: "declared_state",
+	description: "A site's declared state: what it should look like from its sentinels (where each is placed, what each interface should be attached to, the networks the site broadcasts, neighbours' networks that are fine to hear, and the thresholds for weak signal and slow probes). " +
+		"The current version, an older one, or the changes between two. Versions are approved by the site's admins in belfry's console.",
+	call: func(ctx context.Context, a app, c caller, in declaredInput) (declaredOutput, error) {
+		siteID, err := parseID("site", in.Site)
+		if err != nil {
+			return declaredOutput{}, err
+		}
+		out := declaredOutput{URL: a.base.JoinPath("sites", siteID.String(), "declared").String()}
+		if _, out.DraftWaiting, err = a.Declared.Draft(ctx, c.access, siteID); err != nil {
+			return declaredOutput{}, err
+		}
+
+		if in.From > 0 || in.To > 0 {
+			if in.From <= 0 || in.To <= 0 {
+				return declaredOutput{}, invalid("give both from and to, as version numbers")
+			}
+			older, err := a.Declared.Version(ctx, c.access, siteID, in.From)
+			if err != nil {
+				return declaredOutput{}, err
+			}
+			newer, err := a.Declared.Version(ctx, c.access, siteID, in.To)
+			if err != nil {
+				return declaredOutput{}, err
+			}
+			out.Version, out.ApprovedAt, out.ApprovedBy, out.Note = newer.Number, stamp(newer.ApprovedAt), newer.ApprovedByLabel, newer.Note
+			out.Changes = toAppChanges(declaredbus.Diff(older.Doc, newer.Doc))
+			if out.Changes == nil {
+				out.Changes = []DeclaredChange{}
+			}
+			return out, nil
+		}
+
+		var v declaredbus.Version
+		if in.Version > 0 {
+			v, err = a.Declared.Version(ctx, c.access, siteID, in.Version)
+		} else {
+			v, err = a.Declared.Current(ctx, c.access, siteID)
+		}
+		if err != nil || v.Number == 0 {
+			return out, err
+		}
+		out.Version, out.ApprovedAt, out.ApprovedBy, out.Note = v.Number, stamp(v.ApprovedAt), v.ApprovedByLabel, v.Note
+		out.Declared = toAppDeclared(v.Doc)
+		return out, nil
+	},
+}
+
+func toAppDeclared(d declaredbus.Doc) *Declared {
+	out := &Declared{
+		Sentinels: []DeclaredPlacement{}, Links: []DeclaredLink{}, Networks: []DeclaredNetwork{},
+		Observed: DeclaredObserved{Neighbours: append([]string{}, d.Neighbours...)},
+	}
+	for _, p := range d.Sentinels {
+		out.Sentinels = append(out.Sentinels, DeclaredPlacement{Sentinel: p.Sentinel.String(), Place: p.Place})
+	}
+	for _, l := range d.Links {
+		dl := DeclaredLink{Sentinel: l.Sentinel.String(), Iface: l.Iface, Bands: l.Bands, VLAN: l.VLAN,
+			SpeedMbps: l.SpeedMbps, Duplex: l.Duplex, Observed: NetworkNameObserved{SSID: l.SSID}}
+		if l.Subnet.IsValid() {
+			dl.Subnet = l.Subnet.String()
+		}
+		if l.Gateway.IsValid() {
+			dl.Gateway = l.Gateway.String()
+		}
+		out.Links = append(out.Links, dl)
+	}
+	for _, n := range d.Networks {
+		out.Networks = append(out.Networks, DeclaredNetwork{Security: n.Security, FT: n.FT, PMF: n.PMF,
+			Bands: n.Bands, Channels: n.Channels, Observed: NetworkNameObserved{SSID: n.SSID}})
+	}
+	t := d.Thresholds.Effective()
+	out.Thresholds = DeclaredThresholds{WeakDBm: t.WeakDBm, GatewayMS: t.GatewayMS, GatewayLossPct: t.GatewayLossPct,
+		DNSMS: t.DNSMS, DoTMS: t.DoTMS, HTTPMS: t.HTTPMS}
+	return out
+}
+
+func toAppChanges(changes []declaredbus.Change) []DeclaredChange {
+	var out []DeclaredChange
+	for _, c := range changes {
+		dc := DeclaredChange{Part: c.Part.String(), Field: c.Field, Observed: DeclaredChangeObserved{Item: c.Item, From: c.From, To: c.To}}
+		if c.Sentinel != (uuid.UUID{}) {
+			dc.Sentinel = c.Sentinel.String()
+		}
+		out = append(out, dc)
+	}
+	return out
+}

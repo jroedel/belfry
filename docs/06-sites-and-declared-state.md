@@ -36,6 +36,37 @@ It is stored as JSON in Postgres, **versioned**: every approved change makes
 a new version, and the audit log records who approved it and why. The
 console shows it as a form and as a diff between versions.
 
+### What a version holds, as built
+
+Milestone 6 builds the parts sentinels can check passively: **Sentinels**,
+**Links**, **Networks heard**, **Neighbours** and the **Probes** thresholds.
+Port, VLANs, Reachability and Known devices arrive with the stances that
+check them (port listen, segmentation, monitor mode).
+
+| Part | Each item | Fields, and what an empty one means |
+|---|---|---|
+| Sentinels | one per sentinel | `place`, free text up to 200 characters, for people; nothing checks it |
+| Links | one per sentinel and interface | `ssid` and `bands` (2.4, 5, 6; none means any) for Wi-Fi; `vlan` (0 declares it untagged); `subnet` and `gateway` (the gateway must be in the subnet); `speed_mbps`, the slowest speed that is fine, and `duplex`, for wired. An empty field declares nothing |
+| Networks | one per name; `""` is a hidden network | `security` (open, owe, wpa2-psk, wpa3-sae, wpa3-transition, wpa2-enterprise, wpa3-enterprise-192, other) and `pmf` (required, capable, off) are required; `ft` (fast roaming offered); `bands` (none means any); `channels` (none means the access points choose) |
+| Neighbours | a network name | a name can't be both the site's and a neighbour's |
+| Thresholds | one set per site | `weak_dbm` (−75), `gateway_ms` (20), `gateway_loss_pct` (5), `dns_ms` (150), `dot_ms` (300), `http_ms` (1000). Empty uses belfry's default, in brackets |
+
+A document holds at most 64 links, 64 networks and 256 neighbours. The DHCP
+and DNS servers of a link wait for the link reader to read them
+([04](04-the-sentinel.md)).
+
+A site has **one draft** at a time, made from the current version (or from
+nothing). Saving a draft changes nothing a sentinel or an alert sees, so it
+isn't audited. Approving it makes the next version, and writes
+`declared.approve` with the version before and after and the approver's
+note, in one transaction. Approving says the site's admins are authorised
+to test the networks it declares ([12](12-threat-model-and-privacy.md)),
+so the console asks the approver to tick that, and the audit entry records
+it. If someone approved another version after the draft was made, the draft
+can't be approved; it is made again from the current version. Only a
+person in the console approves, never a key
+([03](03-sign-in-roles-and-audit.md)).
+
 ## Adopt, then review
 
 Nobody should have to write the declared state from scratch, and nobody

@@ -71,11 +71,18 @@ Results are bounded, and each tool says what it left out and how to get the
 rest. Every row Claude might mention carries a `url` to the same thing in
 the console, so a person can look.
 
-**What is served now** (milestones 3 and 5): `list_sites`, `site_status`,
+**What is served now** (milestones 3, 5 and 6): `list_sites`, `site_status`,
 `list_sentinels`, `get_sentinel`, `link_history`, `observations`, `events`,
-`log_lines`, `scans` (the newest scan), `alerts` and `audit`. Each is marked
-read-only. The rest of the table arrives with what it reads: test runs,
-declared state, drift and proposals with their milestones.
+`log_lines`, `scans` (the newest scan), `alerts`, `declared_state` and
+`audit`. Each is marked read-only. The rest of the table arrives with what
+it reads: test runs, drift and proposals with their milestones.
+
+`declared_state` returns the current version (or `version`), with who
+approved it and why, and `draft_waiting` while an admin's draft waits for
+approval. With `from` and `to` it returns the changes between two versions
+instead. Network names, the neighbours list and every changed value sit
+under `observed`: they were heard on the air before anyone declared them.
+Thresholds come with belfry's defaults filled in.
 
 `alerts` returns every alert not yet cleared, open ones first, then those of
 the last 30 days. Each has its rule, state, whether it is urgent, its
@@ -160,7 +167,7 @@ to the site's admins made in the person's name.
 | `propose_stance` | Switching a sentinel to a stance with parameters and a duration: a walkabout; segmentation; a load test; monitor mode; a join loop larger than the direct limits; a connect or join loop on a network that isn't declared |
 | `propose_stop` | Ending an active stance that a person or an approval started |
 | `propose_declared_change` | An edit to a site's declared state, as a diff |
-| `propose_settings` | A change to a site's probe targets, thresholds or alert rules |
+| `propose_settings` | A change to a site's probe targets or alert rules (thresholds are declared state: `propose_declared_change`) |
 | `propose_place` | Adding place names for a walkabout |
 
 Each proposal carries Claude's **reasoning**, which the admin reads before

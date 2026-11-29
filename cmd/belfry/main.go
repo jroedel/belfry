@@ -29,12 +29,14 @@ import (
 	"github.com/jroedel/belfry/app/sdk/page"
 	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/declaredbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
 	"github.com/jroedel/belfry/business/stores/pg"
 	"github.com/jroedel/belfry/business/stores/pg/alertdb"
 	"github.com/jroedel/belfry/business/stores/pg/auditdb"
+	"github.com/jroedel/belfry/business/stores/pg/declareddb"
 	"github.com/jroedel/belfry/business/stores/pg/sentineldb"
 	"github.com/jroedel/belfry/business/stores/pg/sitedb"
 	"github.com/jroedel/belfry/business/stores/pg/userdb"
@@ -115,6 +117,7 @@ func run() error {
 	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), cfg.Server.BaseURL)
 	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
 	alerts := alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool), sender, cfg.Server.BaseURL)
+	declared := declaredbus.New(log, declareddb.New(pool), audit, pgdb.Transactor(pool))
 	connect(log, sites, sentinels, alerts)
 
 	// The partitions sentinels' reports go in are made before serving, so
@@ -133,6 +136,7 @@ func run() error {
 		sites:     sites,
 		sentinels: sentinels,
 		alerts:    alerts,
+		declared:  declared,
 		audit:     audit,
 		mail:      sender,
 		baseURL:   cfg.Server.BaseURL,
@@ -294,6 +298,7 @@ func routes(d deps) (http.Handler, error) {
 		Sites:     d.sites,
 		Sentinels: d.sentinels,
 		Alerts:    d.alerts,
+		Declared:  d.declared,
 		Audit:     d.audit,
 		Mail:      d.mail,
 		Pages:     pages,
@@ -328,6 +333,7 @@ func routes(d deps) (http.Handler, error) {
 		Sites:     d.sites,
 		Sentinels: d.sentinels,
 		Alerts:    d.alerts,
+		Declared:  d.declared,
 		Audit:     d.audit,
 		BaseURL:   d.baseURL,
 	})
@@ -378,6 +384,7 @@ type deps struct {
 	sites     *sitebus.Business
 	sentinels *sentinelbus.Business
 	alerts    *alertbus.Business
+	declared  *declaredbus.Business
 	audit     *auditbus.Business
 	mail      mail.Sender
 	baseURL   string

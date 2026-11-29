@@ -18,11 +18,11 @@ possible, and works on a phone as well as a laptop.
 | **Walkabout** | Made for a phone: the live signal, band and BSSID, updated every few seconds; big buttons for the site's places; *add a place* | Tag "now in: kitchen"; end the walkabout |
 | **Test run** | Parameters, results, samples; for a walkabout, a table and a chart by place | |
 | **Proposals** | Each proposal: who proposed it (Claude on behalf of whom), the reasoning, the expected effect, the parameters | Approve (optionally editing duration and parameters), decline with a note; supply a network credential if asked |
-| **Declared state** | The current version as a form; the adoption draft with its findings; the diff between versions | Accept or reject items; edit; approve a new version |
+| **Declared state** | The current version; the draft waiting for approval, with its findings and what it changes; the versions before, each with what changed | Edit the draft (a form: each sentinel's place, links, networks, neighbours, thresholds); approve it with a note, ticking that the site's admins are authorised to test the networks it declares; discard it |
 | **Alerts** | Open and recent alerts and their history | Acknowledge; edit the site's rules; subscribe and set quiet hours |
 | **People** | Who has access to the site and with what role; their MCP keys (for themselves) | Invite by email; change a role; remove; revoke one's own keys |
 | **Audit** | The site's audit log, newest first, filterable by person, verb and object | |
-| **Settings** | Probe targets, thresholds, time zone, places, saved Wi-Fi passwords (names only, never shown again), whether Claude may change how sentinels connect and run join loops | Type a declared network's password once, replace or remove it ([05](05-sentinel-protocol.md)); turn Claude's direct switching off or on |
+| **Settings** | Probe targets, time zone, places, saved Wi-Fi passwords (names only, never shown again), whether Claude may change how sentinels connect and run join loops | Type a declared network's password once, replace or remove it ([05](05-sentinel-protocol.md)); turn Claude's direct switching off or on |
 
 **Updates**, on the Site screen: whether the site's sentinels are held at a
 version, and for an admin a field to hold them at one or lift the hold
