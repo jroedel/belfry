@@ -101,7 +101,24 @@ would run a stranger's code with this repository's secrets), by pushes to
 - The CI workflow's **name is load-bearing**, because the deploy follows it
   by name. A test checks that the two names agree.
 
-**The checks**, each a separate step so that a red run names what failed:
+**The checks**, each a separate step so that a red run names what failed,
+spread over jobs that run side by side (from eumaeus): `test` (the unit
+tests, with the Postgres service), `lint` (tidy, vet, gofmt, staticcheck),
+`build` (every target, and the release binary the deploy ships), `scripts`
+(shell tests, ShellCheck, actionlint, the secrets template) and `windows`.
+A run takes as long as its slowest job, about two minutes, where the same
+steps one after another took four and a half to six.
+
+- **`check` is a gate.** It is the job the ruleset on `main` requires, by
+  name, along with `windows`. It runs after the four Linux jobs and passes
+  only if all of them did. It runs even when one fails (`if: always()`),
+  because GitHub counts a skipped required check as passed.
+- **The Go caches move.** Each job restores the newest module and build
+  cache saved by a push to `main`, and a push to `main` saves a new one,
+  keyed on the commit. Pull requests read them and save none. setup-go's
+  own cache, keyed on `go.sum` alone, was written once and never again, so
+  every run rebuilt what had changed since that day.
+
 
 | Check | Make target | Why |
 |---|---|---|

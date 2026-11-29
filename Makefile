@@ -75,8 +75,13 @@ outline: ## Every symbol in one file, with line numbers (make outline FILE=path/
 	@gopls symbols "$(FILE)" | awk '{printf "%s:%s\n", "$(FILE)", $$0}'
 
 .PHONY: dev-tools
-dev-tools: ## Install the Go tooling this Makefile navigates and checks with, pinned
+dev-tools: staticcheck-tool ## Install the Go tooling this Makefile navigates and checks with, pinned
 	$(GO) install golang.org/x/tools/gopls@$(GOPLS_VERSION)
+
+# On its own for CI's lint job, which needs staticcheck and not gopls:
+# building gopls was most of what the old single job spent installing tools.
+.PHONY: staticcheck-tool
+staticcheck-tool: ## Install the pinned staticcheck alone
 	$(GO) install honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)
 
 .PHONY: tools

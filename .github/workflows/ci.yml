@@ -14,7 +14,13 @@
 # secrets, and this workflow needs neither.
 #
 # The checks are separate steps rather than one `make test`, so a red run
-# names what failed on its own line.
+# names what failed on its own line, and they are spread over jobs that run
+# side by side, so the run takes as long as its slowest job rather than the
+# sum of them all. In one job they took four and a half to six minutes, no
+# step much longer than a minute: install the tools, lint, test, build five
+# targets, run the shell tests, build the release, one after another. (From
+# eumaeus, which did the same.) The job called `check` at the end is the one
+# the ruleset requires; it passes only when every other job did.
 #
 # Actions are pinned to a commit, with the version in a comment. A tag is a
 # moving pointer its owner can repoint, and a third-party action runs with
@@ -55,15 +61,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  # The unit tests, with the race detector, against a real Postgres, because
+  # what the store tests check is SQL only Postgres runs (foundation/pgdb/
+  # pgtest). REQUIRE_TEST_DATABASE makes a database that does not answer a
+  # failure here, never a skip (docs/15-ci-cd.md, principle 9). The major
+  # version is the one the host is checked against (make prod-probe).
+  #
+  # One job, not shards: the suite is about a minute under -race. eumaeus
+  # shards its tests because its suite was six CPU-minutes; when this one
+  # becomes the slowest job, that is the next step.
+  test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
-    # A real Postgres, because what the store tests check is SQL only
-    # Postgres runs (foundation/pgdb/pgtest). REQUIRE_TEST_DATABASE makes a
-    # database that does not answer a failure here, never a skip
-    # (docs/15-ci-cd.md, principle 9). The major version is the one the host
-    # is checked against (make prod-probe).
     services:
       postgres:
         image: postgres:15
@@ -90,25 +100,86 @@ jobs:
         with:
           # From go.mod, so there is no second place to bump the toolchain.
           go-version-file: go.mod
-          cache: true
+          cache: false
 
-      # The pinned ShellCheck and staticcheck, installed explicitly. The
-      # runner image has its own ShellCheck, of whatever version the image
-      # ships, and check-scripts refuses any but the pinned one rather than
-      # passing on a different opinion.
-      - name: install the pinned tools
-        run: |
-          make tools dev-tools
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-
-      - name: go.mod and go.sum are tidy
-        run: make tidy-check
+      # The Go module and build caches, restored here and saved at the end
+      # of the job, on a push to main only. From eumaeus, where setup-go's
+      # own cache, keyed on go.sum alone, was found to be written once and
+      # never again: a cache that hits is not saved, so every run after it
+      # rebuilt everything changed since. Here the key ends in the commit,
+      # so each push to main saves a newer entry, and a run restores the
+      # newest one whose prefix matches: the same go.sum first, then any.
+      #
+      # Per job, because each builds different things (this one the
+      # race-instrumented test binaries, lint's vet, build's five targets),
+      # and one shared entry would hold only whichever job saved last. Pull
+      # requests restore main's entries and save none, so the repository's
+      # 10 GB is spent on main's lineage. A test that passes from the cache
+      # is the same result: go test keys it on the source, the
+      # dependencies, the environment and the files the test opened.
+      - name: restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}-
+            go-${{ runner.os }}-${{ github.job }}-
 
       # The Go steps turn themselves on with the first command under cmd/, so
       # a step can never be red for want of code. (Not '**/*.go': the
       # receiver's fake app under scripts/testdata is Go, and ./... never
       # sees it.)
+      - name: unit tests, with the race detector
+        if: hashFiles('cmd/**/*.go') != ''
+        run: make test-unit
+
+      - name: save the Go caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+
+  # go.mod tidy, vet for Linux and Windows, gofmt, and staticcheck.
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # As in the test job, which says why.
+      - name: restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}-
+            go-${{ runner.os }}-${{ github.job }}-
+
+      # staticcheck alone, pinned: gopls isn't needed here, and building it
+      # was most of what installing the tools cost.
+      - name: install the pinned staticcheck
+        run: |
+          make staticcheck-tool
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: go.mod and go.sum are tidy
+        run: make tidy-check
+
       - name: lint (vet for Linux and Windows, gofmt)
         if: hashFiles('cmd/**/*.go') != ''
         run: make lint
@@ -117,13 +188,111 @@ jobs:
         if: hashFiles('cmd/**/*.go') != ''
         run: make staticcheck
 
-      - name: unit tests, with the race detector
-        if: hashFiles('cmd/**/*.go') != ''
-        run: make test-unit
+      - name: save the Go caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+
+  # Every target system builds, and belfry's release binary, kept for the
+  # deploy.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # As in the test job, which says why.
+      - name: restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}-
+            go-${{ runner.os }}-${{ github.job }}-
 
       - name: every target system builds
         if: hashFiles('cmd/**/*.go') != ''
         run: make cross
+
+      # Not a duplicate of the cross build. The server has no Go and gets
+      # one file, so a build that quietly links this runner's glibc is a
+      # deploy that dies on the host; `make release` asserts the result is
+      # statically linked.
+      - name: belfry's release build is static
+        if: hashFiles('cmd/belfry/*.go') != ''
+        run: make release
+
+      # The binary deploy.yml ships: this exact file, from this exact run,
+      # rather than a rebuild (docs/15-ci-cd.md, principle 3). One day is
+      # plenty, because the deploy starts the moment this run ends. Pull
+      # requests upload nothing, since nothing deploys them. The deploy
+      # finds it by its name, in whichever job uploaded it.
+      - name: keep the binary for the deploy
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('cmd/belfry/*.go') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: belfry-linux-amd64
+          path: belfry-linux-amd64
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: save the Go caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+
+  # The shell tests, the scripts, the workflows and the secrets template:
+  # what is not Go, though the shell tests build Go fakes and actionlint is
+  # a Go tool.
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # As in the test job, which says why.
+      - name: restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}-
+            go-${{ runner.os }}-${{ github.job }}-
+
+      # The pinned ShellCheck, installed explicitly. The runner image has
+      # its own, of whatever version the image ships, and check-scripts
+      # refuses any but the pinned one rather than passing on a different
+      # opinion.
+      - name: install the pinned ShellCheck
+        run: |
+          make tools
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: shell tests
         run: make shell-test
@@ -134,26 +303,17 @@ jobs:
       - name: workflows pass actionlint
         run: make check-workflows
 
-      # Not a duplicate of the build the tests did. The server has no Go and
-      # gets one file, so a build that quietly links this runner's glibc is a
-      # deploy that dies on the host; `make release` asserts the result is
-      # statically linked.
-      - name: belfry's release build is static
-        if: hashFiles('cmd/belfry/*.go') != ''
-        run: make release
+      - name: the secrets template matches scripts/secrets
+        run: make secrets-template-check
 
-      # The binary deploy.yml ships: this exact file, from this exact run,
-      # rather than a rebuild (docs/15-ci-cd.md, principle 3). One day is
-      # plenty, because the deploy starts the moment this run ends. Pull
-      # requests upload nothing, since nothing deploys them.
-      - name: keep the binary for the deploy
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('cmd/belfry/*.go') != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: save the Go caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          name: belfry-linux-amd64
-          path: belfry-linux-amd64
-          retention-days: 1
-          if-no-files-found: error
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   # The sentinel on a real Windows machine (GitHub's hosted windows-latest),
   # not a cross-compile: its service, DPAPI and wlanapi packages run there
@@ -194,3 +354,27 @@ jobs:
           out=$(./sentinel.exe version)
           echo "$out"
           [[ "$out" == "sentinel v0.0.0-ci windows/amd64"* ]] || { echo "the sentinel did not print its version"; exit 1; }
+
+  # The check the ruleset on main requires, by this name, along with
+  # `windows`: green only when every Linux job above is. Renaming it, or
+  # dropping it, leaves every pull request waiting for a check that never
+  # reports.
+  #
+  # `if: always()` is the point of it. Without it, a failed job would make
+  # this one skipped rather than failed, and GitHub counts a skipped
+  # required check as passed: a red run would merge.
+  check:
+    needs: [test, lint, build, scripts]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "test, lint, build, scripts: $RESULTS"
+          for r in $RESULTS; do
+            [ "$r" = success ] || { echo "a job did not pass ($r); its own log says why"; exit 1; }
+          done
