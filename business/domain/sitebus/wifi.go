@@ -137,6 +137,20 @@ func (b *Business) RemoveWiFiPassword(ctx context.Context, actor userbus.Person,
 	return nil
 }
 
+// HasWiFiPassword reports whether the site has a password saved for ssid,
+// for the bus that says whether a proposal needs one typed; it checks no
+// access.
+func (b *Business) HasWiFiPassword(ctx context.Context, siteID uuid.UUID, ssid string) (bool, error) {
+	_, err := b.storer.WiFiPassword(ctx, siteID, ssid)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("reading a Wi-Fi password: %w", err)
+	}
+	return true, nil
+}
+
 // SealWiFiPassword is the saved password of the site's network ssid,
 // sealed to a sentinel's public seal key so that only it can read it; ok
 // is false when none is saved. It checks no access: it is belfry's own
