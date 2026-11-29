@@ -1,3 +1,8 @@
+// wpa_supplicant and its Unix datagram sockets are Unix only; Windows has
+// neither (docs/13).
+
+//go:build !windows
+
 package wpactl_test
 
 import (
