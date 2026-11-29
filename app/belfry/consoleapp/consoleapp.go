@@ -26,6 +26,7 @@ import (
 	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/declaredbus"
+	"github.com/jroedel/belfry/business/domain/proposalbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
@@ -45,6 +46,7 @@ type Config struct {
 	Sentinels *sentinelbus.Business
 	Alerts    *alertbus.Business
 	Declared  *declaredbus.Business
+	Proposals *proposalbus.Business
 	Audit     *auditbus.Business
 	Mail      mail.Sender
 	Pages     *page.Renderer
@@ -78,6 +80,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 		"connect":     "templates/connect.html",
 		"joinloop":    "templates/joinloop.html",
 		"testrun":     "templates/testrun.html",
+		"proposal":    "templates/proposal.html",
 		"me":          "templates/me.html",
 		"alerts":      "templates/alerts.html",
 		"acknowledge": "templates/acknowledge.html",
@@ -127,6 +130,9 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/join-loop", a.signedIn(a.joinLoopForm))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/join-loop", a.signedIn(a.joinLoop))
 	mux.Handle("GET /sites/{site}/runs/{run}", a.signedIn(a.testRun))
+	mux.Handle("GET /sites/{site}/proposals/{proposal}", a.signedIn(a.proposalPage))
+	mux.Handle("POST /sites/{site}/proposals/{proposal}/approve", a.signedIn(a.approveProposal))
+	mux.Handle("POST /sites/{site}/proposals/{proposal}/decline", a.signedIn(a.declineProposal))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}", a.signedIn(a.sentinel))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.confirmRemove("retire")))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.retireSentinel))
@@ -202,12 +208,16 @@ func (a app) answer(w http.ResponseWriter, r request, doing string, err error) b
 	case errors.Is(err, sitebus.ErrWrongPerson):
 		status, msg = http.StatusForbidden, "This invitation was sent to another address. Sign out, then sign in with the address it was sent to."
 	case errors.Is(err, sitebus.ErrInvalid), errors.Is(err, sentinelbus.ErrInvalid), errors.Is(err, userbus.ErrInvalid), errors.Is(err, alertbus.ErrInvalid),
-		errors.Is(err, declaredbus.ErrInvalid), errors.Is(err, errForm):
+		errors.Is(err, declaredbus.ErrInvalid), errors.Is(err, proposalbus.ErrInvalid), errors.Is(err, errForm):
 		status, msg = http.StatusUnprocessableEntity, invalidMessage(err)
 	case errors.Is(err, declaredbus.ErrStale):
 		status, msg = http.StatusConflict, "Someone approved a new version of the declared state since this draft was made. Open the declared state again, and make the change on the current version."
 	case errors.Is(err, declaredbus.ErrNoDraft):
 		status, msg = http.StatusConflict, "There is no draft to approve or discard. Someone may have just approved or discarded it."
+	case errors.Is(err, proposalbus.ErrNotWaiting):
+		status, msg = http.StatusConflict, "This proposal isn't waiting any more: another admin decided it, or it expired. Reload it to see what came of it."
+	case errors.Is(err, proposalbus.ErrOvertaken):
+		status, msg = http.StatusConflict, "The sentinel has moved on since this was proposed (another stance started, or the one to stop ended), so the proposal expired rather than apply out of date."
 	case errors.Is(err, sentinelbus.ErrNameTaken):
 		status, msg = http.StatusConflict, "A sentinel at this site already has that name, or an unused code was made for it. Choose another name."
 	default:
@@ -312,6 +322,8 @@ type siteView struct {
 	Adopt bool
 	// Drift is the site's open drift.
 	Drift []declaredbus.Drift
+	// Proposals are those waiting for an admin: the inbox.
+	Proposals []proposalbus.Proposal
 }
 
 type sentinelRow struct {
@@ -398,6 +410,10 @@ func (a app) site(w http.ResponseWriter, r request) {
 	if !a.answer(w, r, "reading the site's stances", err) {
 		return
 	}
+	proposals, err := a.Proposals.Proposals(r.ctx(), r.access, id, 50)
+	if !a.answer(w, r, "reading the site's proposals", err) {
+		return
+	}
 	sentinelRows := make([]sentinelRow, 0, len(sentinels))
 	for _, sn := range sentinels {
 		sentinelRows = append(sentinelRows, sentinelRow{Sentinel: sn, Status: sn.Status(now), Stance: stances[sn.ID]})
@@ -423,6 +439,7 @@ func (a app) site(w http.ResponseWriter, r request) {
 		Alerts:          openAlerts(alerts),
 		Adopt:           adopt,
 		Drift:           openDrift(drift),
+		Proposals:       waitingProposals(proposals, now),
 	})
 }
 

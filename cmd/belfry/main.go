@@ -30,6 +30,7 @@ import (
 	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/declaredbus"
+	"github.com/jroedel/belfry/business/domain/proposalbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
@@ -37,6 +38,7 @@ import (
 	"github.com/jroedel/belfry/business/stores/pg/alertdb"
 	"github.com/jroedel/belfry/business/stores/pg/auditdb"
 	"github.com/jroedel/belfry/business/stores/pg/declareddb"
+	"github.com/jroedel/belfry/business/stores/pg/proposaldb"
 	"github.com/jroedel/belfry/business/stores/pg/sentineldb"
 	"github.com/jroedel/belfry/business/stores/pg/sitedb"
 	"github.com/jroedel/belfry/business/stores/pg/userdb"
@@ -128,6 +130,7 @@ func run() error {
 	alerts := alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool), sender, cfg.Server.BaseURL)
 	declared := declaredbus.New(log, declareddb.New(pool), audit, pgdb.Transactor(pool))
 	connect(log, sites, sentinels, alerts, declared)
+	proposals := proposalbus.New(log, proposaldb.New(pool), audit, pgdb.Transactor(pool), sentinels, sites, declared)
 
 	// The partitions sentinels' reports go in are made before serving, so
 	// the first batch never waits on DDL, and then every hour, so a new
@@ -136,7 +139,7 @@ func run() error {
 		return err
 	}
 	go keepPartitions(ctx, log, sentinels)
-	go sweep(ctx, log, sentinels, declared, alerts)
+	go sweep(ctx, log, sentinels, declared, alerts, proposals)
 
 	handler, err := routes(deps{
 		log:       log,
@@ -146,6 +149,7 @@ func run() error {
 		sentinels: sentinels,
 		alerts:    alerts,
 		declared:  declared,
+		proposals: proposals,
 		audit:     audit,
 		mail:      sender,
 		baseURL:   cfg.Server.BaseURL,
@@ -183,7 +187,7 @@ func keepPartitions(ctx context.Context, log *slog.Logger, sentinels *sentinelbu
 // order, so an offline sentinel's alert, or a drift's, opens and is mailed
 // in the same minute its event is raised. A failure is logged and tried
 // again next minute.
-func sweep(ctx context.Context, log *slog.Logger, sentinels *sentinelbus.Business, declared *declaredbus.Business, alerts *alertbus.Business) {
+func sweep(ctx context.Context, log *slog.Logger, sentinels *sentinelbus.Business, declared *declaredbus.Business, alerts *alertbus.Business, proposals *proposalbus.Business) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 
@@ -203,6 +207,9 @@ func sweep(ctx context.Context, log *slog.Logger, sentinels *sentinelbus.Busines
 			}
 			if _, err := alerts.Notify(ctx, now); err != nil && ctx.Err() == nil {
 				log.Error("mailing alerts", "err", err)
+			}
+			if _, err := proposals.Expire(ctx, now); err != nil && ctx.Err() == nil {
+				log.Error("expiring proposals", "err", err)
 			}
 		}
 	}
@@ -312,6 +319,7 @@ func routes(d deps) (http.Handler, error) {
 		Sentinels: d.sentinels,
 		Alerts:    d.alerts,
 		Declared:  d.declared,
+		Proposals: d.proposals,
 		Audit:     d.audit,
 		Mail:      d.mail,
 		Pages:     pages,
@@ -347,6 +355,7 @@ func routes(d deps) (http.Handler, error) {
 		Sentinels: d.sentinels,
 		Alerts:    d.alerts,
 		Declared:  d.declared,
+		Proposals: d.proposals,
 		Audit:     d.audit,
 		BaseURL:   d.baseURL,
 	})
@@ -398,6 +407,7 @@ type deps struct {
 	sentinels *sentinelbus.Business
 	alerts    *alertbus.Business
 	declared  *declaredbus.Business
+	proposals *proposalbus.Business
 	audit     *auditbus.Business
 	mail      mail.Sender
 	baseURL   string

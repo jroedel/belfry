@@ -16,6 +16,7 @@ import (
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/wire"
 	"github.com/jroedel/belfry/foundation/pgdb"
+	"github.com/jroedel/belfry/foundation/seal"
 )
 
 // Test runs (docs/02, "Test run"): an active test, belonging to the stance
@@ -111,6 +112,9 @@ type JoinLoopRequest struct {
 	// unless given.
 	For    time.Duration
 	Reason string
+
+	// Approved is set when a person starts it by approving a proposal.
+	Approved *Approved
 }
 
 // StartJoinLoop starts a join loop on a sentinel, with its test run, as
@@ -164,7 +168,7 @@ func (b *Business) StartJoinLoop(ctx context.Context, now time.Time, actor audit
 		p, open, err := b.connectParams(ctx, s, wire.ConnectParams{
 			Network: req.Network, Iface: req.Iface, BSSIDs: req.BSSIDs,
 			Band: set.Band, Security: set.Security, FT: set.FT, PMF: set.PMF, MAC: set.MAC,
-		})
+		}, req.Approved)
 		if err != nil {
 			return Stance{}, TestRun{}, err
 		}
@@ -181,7 +185,7 @@ func (b *Business) StartJoinLoop(ctx context.Context, now time.Time, actor audit
 		return Stance{}, TestRun{}, fmt.Errorf("%w: this join loop may last from 1 minute to %v", ErrInvalid, longest)
 	}
 
-	sealed, err := b.sealFor(ctx, s, req.Network, needs)
+	sealed, err := b.sealFor(ctx, s, req.Network, needs, req.Approved)
 	if err != nil {
 		return Stance{}, TestRun{}, err
 	}
@@ -216,9 +220,15 @@ func (b *Business) StartJoinLoop(ctx context.Context, now time.Time, actor audit
 
 	st, err := b.startStance(ctx, now, actor, s, siteID,
 		NewStance{Kind: wire.StanceJoinLoop, Params: params, For: req.For, Sealed: sealed, Reason: req.Reason},
-		guard, func(ctx context.Context, store Storer, st Stance) error {
+		guard, func(ctx context.Context, tx pgdb.DB, store Storer, st Stance) error {
 			run.StanceID = st.ID
-			return store.InsertTestRun(ctx, run)
+			if err := store.InsertTestRun(ctx, run); err != nil {
+				return err
+			}
+			if then := req.Approved.then(); then != nil {
+				return then(ctx, tx, store, st)
+			}
+			return nil
 		})
 	if err != nil {
 		return Stance{}, TestRun{}, err
@@ -227,15 +237,21 @@ func (b *Business) StartJoinLoop(ctx context.Context, now time.Time, actor audit
 	return st, run, nil
 }
 
-// sealFor seals the site's saved password for network to s's key, when
-// needed.
-func (b *Business) sealFor(ctx context.Context, s Sentinel, network string, needed bool) ([]byte, error) {
+// sealFor seals network's password to s's key, when needed: the one an
+// approver typed, or else the one the site saved.
+func (b *Business) sealFor(ctx context.Context, s Sentinel, network string, needed bool, approved *Approved) ([]byte, error) {
 	if !needed {
 		return nil, nil
 	}
 	key, err := b.storer.LiveKey(ctx, s.ID)
 	if err != nil {
 		return nil, fmt.Errorf("reading a sentinel's key: %w", err)
+	}
+	if approved != nil && approved.Password != "" {
+		if n := len(approved.Password); n < 8 || n > 128 {
+			return nil, fmt.Errorf("%w: a Wi-Fi password is 8 to 128 characters", ErrInvalid)
+		}
+		return seal.To(key.SealKey, []byte(approved.Password))
 	}
 	sealed, saved, err := b.connect.Seal(ctx, s.SiteID, network, key.SealKey)
 	switch {

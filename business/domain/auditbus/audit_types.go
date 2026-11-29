@@ -88,6 +88,8 @@ var (
 	CredentialRemove   = newVerb("credential.remove")
 	ProposalCreate     = newVerb("proposal.create")
 	ProposalApprove    = newVerb("proposal.approve")
+	ProposalDecline    = newVerb("proposal.decline")
+	ProposalExpire     = newVerb("proposal.expire")
 	SSHGrant           = newVerb("ssh.grant")
 	SSHRevoke          = newVerb("ssh.revoke")
 	DeclaredApprove    = newVerb("declared.approve")
