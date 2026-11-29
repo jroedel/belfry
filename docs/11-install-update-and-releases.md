@@ -114,11 +114,21 @@ it adopts that identity and starts it. On a box with none, it installs and
 waits: the service starts once `sudo /opt/sentinel/sentinel enrol …`
 gives it an identity.
 
-**To remove it**, `sudo /opt/sentinel/sentinel uninstall` stops and removes
-the units, `/opt/sentinel`, `/var/lib/sentinel` with the identity, and the
-user. Nothing is kept: an identity is no use once its sentinel is retired.
-If a step fails, it carries on with the rest and says what failed, and
-running it again removes what is left.
+**To remove it**, press **Uninstall** on its page in the console and
+confirm. Within a minute, while it is running, it sends what it hasn't yet,
+asks its root helper to remove it, and is retired in belfry. On the box,
+`sudo /opt/sentinel/sentinel uninstall` does the same: it tells belfry, so
+belfry retires it, then stops and removes the units, `/opt/sentinel`,
+`/var/lib/sentinel` with the identity, and the user. Nothing is kept: an
+identity is no use once its sentinel is retired. If a step fails, it
+carries on with the rest and says what failed, and running it again
+removes what is left.
+
+**To stop it without removing it**, press **Retire** instead. The sentinel
+stops the next time it calls belfry, and doesn't start at boot; its files
+stay. To bring it back, uninstall it on the box and enrol it again with a
+new code, as the first time; it comes back as a new sentinel
+([05](05-sentinel-protocol.md), "Retiring").
 
 Still to come, with the milestones that need them: Tailscale and joining
 the tailnet at enrolment, `sentinel uplink wifi` for a box that reaches the

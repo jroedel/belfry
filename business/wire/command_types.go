@@ -13,6 +13,9 @@ var commandKinds = make(map[string]CommandKind)
 var (
 	// CommandSettings carries the site's settings whole, as Settings.
 	CommandSettings = newCommandKind("settings.update")
+	// CommandUninstall asks the sentinel to remove itself from its machine.
+	// It answers done before it goes, and belfry retires it then.
+	CommandUninstall = newCommandKind("sentinel.uninstall")
 )
 
 func newCommandKind(value string) CommandKind {

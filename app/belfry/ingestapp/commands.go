@@ -89,7 +89,7 @@ func (a app) ack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := a.Sentinels.Ack(r.Context(), s, req.Acks)
+	err := a.Sentinels.Ack(r.Context(), now, s, req.Acks)
 	switch {
 	case errors.Is(err, sentinelbus.ErrInvalid):
 		problem(w, http.StatusBadRequest, err.Error())
@@ -99,5 +99,27 @@ func (a app) ack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// goodbye retires the sentinel that asks, POST /v1/sentinel/retire: it is
+// being uninstalled on its machine. Asked again by a sentinel already
+// retired, the answer is 410, which the sentinel takes as done.
+func (a app) goodbye(w http.ResponseWriter, r *http.Request) {
+	now := a.Now()
+
+	raw, ok := readBody(w, r, maxAck)
+	if !ok {
+		return
+	}
+	s, ok := a.authenticate(w, r, now, raw)
+	if !ok {
+		return
+	}
+
+	if err := a.Sentinels.Goodbye(r.Context(), now, s); err != nil {
+		a.fail(w, r, "retiring a sentinel at its word", err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

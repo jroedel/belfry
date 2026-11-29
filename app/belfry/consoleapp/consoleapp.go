@@ -68,6 +68,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 		"problem":    "templates/problem.html",
 		"enrolment":  "templates/enrolment.html",
 		"sentinel":   "templates/sentinel.html",
+		"remove":     "templates/remove.html",
 		"probes":     "templates/probes.html",
 		"me":         "templates/me.html",
 	} {
@@ -92,7 +93,10 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("POST /sites/{site}/members/{person}/remove", a.signedIn(a.removeMember))
 	mux.Handle("POST /sites/{site}/sentinels", a.signedIn(a.addSentinel))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}", a.signedIn(a.sentinel))
+	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.confirmRemove("retire")))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.retireSentinel))
+	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/uninstall", a.signedIn(a.confirmRemove("uninstall")))
+	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/uninstall", a.signedIn(a.uninstallSentinel))
 	mux.Handle("GET /audit", a.signedIn(a.audit))
 	mux.Handle("GET /me", a.signedIn(a.me))
 	mux.Handle("POST /me/keys", a.signedIn(a.createKey))
@@ -498,21 +502,88 @@ func (a app) sentinel(w http.ResponseWriter, r request) {
 	a.render(w, r, http.StatusOK, "sentinel", s.Name, v)
 }
 
-func (a app) retireSentinel(w http.ResponseWriter, r request) {
-	siteID, ok := a.pathID(w, r, "site")
-	if !ok {
-		return
-	}
-	sentinelID, ok := a.pathID(w, r, "sentinel")
-	if !ok {
-		return
-	}
+// removeView is the page that asks a person to confirm retiring or
+// uninstalling a sentinel; Action is which.
+type removeView struct {
+	Site     sitebus.Site
+	Sentinel sentinelbus.Sentinel
+	Action   string
+}
 
+// confirmRemove asks before action, retire or uninstall: either one can't
+// be undone from the console, and the buttons that lead here sit beside
+// ones that are harmless.
+func (a app) confirmRemove(action string) func(http.ResponseWriter, request) {
+	return func(w http.ResponseWriter, r request) {
+		siteID, ok := a.pathID(w, r, "site")
+		if !ok {
+			return
+		}
+		sentinelID, ok := a.pathID(w, r, "sentinel")
+		if !ok {
+			return
+		}
+
+		site, err := a.Sites.Site(r.ctx(), r.access, siteID)
+		if !a.answer(w, r, "reading a site", err) {
+			return
+		}
+		s, err := a.Sentinels.Sentinel(r.ctx(), r.access, siteID, sentinelID)
+		switch {
+		case !a.answer(w, r, "reading a sentinel", err):
+			return
+		case !r.access.CanAdmin(siteID):
+			a.answer(w, r, "", sitebus.ErrForbidden)
+			return
+		case !s.RetiredAt.IsZero():
+			see(w, r, "/sites/"+siteID.String()+"/sentinels/"+sentinelID.String())
+			return
+		}
+
+		title := "Retire " + s.Name
+		if action == "uninstall" {
+			title = "Uninstall " + s.Name
+		}
+		a.render(w, r, http.StatusOK, "remove", title, removeView{Site: site, Sentinel: s, Action: action})
+	}
+}
+
+// removeTarget reads the sentinel a removal is for, and sends a form that
+// wasn't sent from the confirmation page back to it.
+func (a app) removeTarget(w http.ResponseWriter, r request, action string) (siteID, sentinelID uuid.UUID, ok bool) {
+	if siteID, ok = a.pathID(w, r, "site"); !ok {
+		return
+	}
+	if sentinelID, ok = a.pathID(w, r, "sentinel"); !ok {
+		return
+	}
+	if r.PostFormValue("confirmed") != "yes" {
+		see(w, r, "/sites/"+siteID.String()+"/sentinels/"+sentinelID.String()+"/"+action)
+		return siteID, sentinelID, false
+	}
+	return siteID, sentinelID, true
+}
+
+func (a app) retireSentinel(w http.ResponseWriter, r request) {
+	siteID, sentinelID, ok := a.removeTarget(w, r, "retire")
+	if !ok {
+		return
+	}
 	if !a.answer(w, r, "retiring a sentinel", a.Sentinels.Retire(r.ctx(), a.Now(), r.person, r.access, siteID, sentinelID)) {
 		return
 	}
+	see(w, r, "/sites/"+siteID.String()+"/sentinels/"+sentinelID.String())
+}
 
-	see(w, r, "/sites/"+siteID.String())
+func (a app) uninstallSentinel(w http.ResponseWriter, r request) {
+	siteID, sentinelID, ok := a.removeTarget(w, r, "uninstall")
+	if !ok {
+		return
+	}
+	if !a.answer(w, r, "asking a sentinel to uninstall", a.Sentinels.RequestUninstall(r.ctx(), a.Now(), r.person, r.access, siteID, sentinelID)) {
+		return
+	}
+	see(w, r, "/sites/"+siteID.String()+"/sentinels/"+sentinelID.String())
 }
 
 // People and invitations -------------------------------------------------

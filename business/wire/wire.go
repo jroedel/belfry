@@ -28,12 +28,18 @@ const (
 	PathBatch    = "/v1/sentinel/batch"
 	PathCommands = "/v1/sentinel/commands"
 	PathAck      = "/v1/sentinel/ack"
+	PathRetire   = "/v1/sentinel/retire"
 
 	// Path204 answers 204 No Content to anyone, for the HTTP probe
 	// (docs/04): a sentinel that gets anything else is behind something
 	// that rewrites its traffic.
 	Path204 = "/v1/204"
 )
+
+// RetiredMessage is the problem belfry answers a retired sentinel's
+// requests with, under 410 Gone (docs/05, "Retiring"). The status is what
+// a sentinel acts on; the words are for its log.
+const RetiredMessage = "This sentinel was retired in belfry's console, and stops here. To use it again, enrol it with a new code."
 
 // EnrolRequest is what `sentinel enrol` sends, once, with the code an admin
 // was given.

@@ -72,6 +72,7 @@ func Routes(mux *http.ServeMux, cfg Config) {
 	mux.HandleFunc("POST "+wire.PathBatch, a.batch)
 	mux.HandleFunc("GET "+wire.PathCommands, a.commands)
 	mux.HandleFunc("POST "+wire.PathAck, a.ack)
+	mux.HandleFunc("POST "+wire.PathRetire, a.goodbye)
 }
 
 // answer writes v as JSON.
@@ -207,6 +208,11 @@ func (a app) authenticate(w http.ResponseWriter, r *http.Request, now time.Time,
 		a.Log.Warn("a sentinel request was refused", "id", web.RequestIDFrom(r.Context()), "source", web.ClientIP(r, true), "why", err)
 		w.Header().Set("WWW-Authenticate", wire.AuthScheme)
 		problem(w, http.StatusUnauthorized, "belfry doesn't know this sentinel, or its signature or clock is wrong. Check the time, or enrol it again.")
+		return s, false
+	case errors.Is(err, sentinelbus.ErrRetired):
+		// Gone, not unauthorized: the sentinel stops for good on this
+		// answer instead of retrying (docs/05, "Retiring").
+		problem(w, http.StatusGone, wire.RetiredMessage)
 		return s, false
 	case err != nil:
 		a.fail(w, r, "checking a sentinel", err)

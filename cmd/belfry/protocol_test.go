@@ -130,13 +130,96 @@ func TestASentinelEnrolsAndReports(t *testing.T) {
 		t.Errorf("GET %s = %d: %s", wire.PathTime, resp.StatusCode, body)
 	}
 
-	// Retired, it can send nothing.
-	resp, _ = s.do("POST", site+"/sentinels/"+enrolled.Sentinel+"/retire", url.Values{}, owner)
+	// Retiring is confirmed first: a form from anywhere but the
+	// confirmation page is sent to it.
+	sentinelPage := site + "/sentinels/" + enrolled.Sentinel
+	resp, _ = s.do("POST", sentinelPage+"/retire", url.Values{}, owner)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != sentinelPage+"/retire" {
+		t.Fatalf("retiring unconfirmed = %d to %q; want the confirmation page", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if resp, page := s.do("GET", sentinelPage+"/retire", nil, owner); resp.StatusCode != http.StatusOK || !strings.Contains(page, `name="confirmed" value="yes"`) {
+		t.Fatalf("the confirmation page = %d:\n%s", resp.StatusCode, page)
+	}
+	if resp, _ := s.call("POST", wire.PathBatch, batch, true, enrolled.Sentinel, priv); resp.StatusCode != http.StatusOK {
+		t.Fatalf("before confirming, a batch = %d", resp.StatusCode)
+	}
+	resp, _ = s.do("POST", sentinelPage+"/retire", url.Values{"confirmed": {"yes"}}, owner)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("retiring = %d", resp.StatusCode)
 	}
-	if resp, _ := s.call("POST", wire.PathBatch, batch, true, enrolled.Sentinel, priv); resp.StatusCode != http.StatusUnauthorized {
-		t.Errorf("a retired sentinel's batch = %d; want 401", resp.StatusCode)
+
+	// Retired, it can send nothing, and is told so: 410, which it stops on.
+	resp, body = s.call("POST", wire.PathBatch, batch, true, enrolled.Sentinel, priv)
+	if resp.StatusCode != http.StatusGone || !strings.Contains(string(body), "retired") {
+		t.Errorf("a retired sentinel's batch = %d: %s; want 410", resp.StatusCode, body)
+	}
+	_, stranger2, _ := ed25519.GenerateKey(nil)
+	if resp, _ := s.call("POST", wire.PathBatch, batch, true, enrolled.Sentinel, stranger2); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("another key for a retired sentinel = %d; want 401", resp.StatusCode)
+	}
+}
+
+// Uninstall in the console: the sentinel gets the command, answers it, and
+// is retired; then everything it sends is 410. A sentinel uninstalled on
+// its machine says goodbye instead, and is retired the same.
+func TestASentinelIsUninstalledFromTheConsole(t *testing.T) {
+	s := newServer(t, nil)
+	owner := s.owner()
+	site := s.createSite(owner, "Site A")
+
+	enrol := func(name string) (wire.EnrolAnswer, ed25519.PrivateKey) {
+		t.Helper()
+		_, page := s.do("POST", site+"/sentinels", url.Values{"name": {name}, "profile": {"pi5"}}, owner)
+		pub, priv, _ := ed25519.GenerateKey(nil)
+		req, _ := json.Marshal(wire.EnrolRequest{Code: enrolmentCode(page), SignKey: pub, SealKey: make([]byte, 32), Version: "v0.1.0", OS: "linux", Arch: "arm64"})
+		resp, body := s.call("POST", wire.PathEnrol, req, false, "", nil)
+		var enrolled wire.EnrolAnswer
+		if resp.StatusCode != http.StatusCreated || json.Unmarshal(body, &enrolled) != nil {
+			t.Fatalf("enrolling %s = %d: %s", name, resp.StatusCode, body)
+		}
+		return enrolled, priv
+	}
+
+	a, aKey := enrol("a-office")
+	page := site + "/sentinels/" + a.Sentinel
+
+	if resp, body := s.do("GET", page+"/uninstall", nil, owner); resp.StatusCode != http.StatusOK || !strings.Contains(body, "Uninstall a-office?") {
+		t.Fatalf("the confirmation page = %d:\n%s", resp.StatusCode, body)
+	}
+	if resp, _ := s.do("POST", page+"/uninstall", url.Values{"confirmed": {"yes"}}, owner); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("asking for the uninstall = %d", resp.StatusCode)
+	}
+	if _, body := s.do("GET", page, nil, owner); !strings.Contains(body, "Uninstall asked for") {
+		t.Errorf("the sentinel page doesn't show the uninstall asked for:\n%s", body)
+	}
+
+	resp, body := s.call("GET", wire.PathCommands+"?wait=0", nil, false, a.Sentinel, aKey)
+	var cmds wire.CommandsAnswer
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &cmds) != nil || len(cmds.Commands) != 1 || !cmds.Commands[0].Kind.Equal(wire.CommandUninstall) {
+		t.Fatalf("commands = %d: %s; want the uninstall", resp.StatusCode, body)
+	}
+
+	ack, _ := json.Marshal(wire.AckRequest{Acks: []wire.Ack{{ID: cmds.Commands[0].ID, Outcome: wire.OutcomeDone}}})
+	if resp, body := s.call("POST", wire.PathAck, ack, false, a.Sentinel, aKey); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("answering = %d: %s", resp.StatusCode, body)
+	}
+	if resp, _ := s.call("GET", wire.PathCommands+"?wait=0", nil, false, a.Sentinel, aKey); resp.StatusCode != http.StatusGone {
+		t.Errorf("after answering, commands = %d; want 410", resp.StatusCode)
+	}
+	if _, body := s.do("GET", page, nil, owner); !strings.Contains(body, "retired") {
+		t.Errorf("the sentinel page doesn't show it retired:\n%s", body)
+	}
+	if _, body := s.do("GET", "/audit", nil, owner); !strings.Contains(body, "sentinel.uninstall") || !strings.Contains(body, "sentinel.retire") {
+		t.Errorf("the audit log lacks the uninstall or the retirement:\n%s", body)
+	}
+
+	// Uninstalled on its machine instead.
+	b, bKey := enrol("a-hall")
+	if resp, body := s.call("POST", wire.PathRetire, nil, false, b.Sentinel, bKey); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("goodbye = %d: %s", resp.StatusCode, body)
+	}
+	if resp, _ := s.call("POST", wire.PathRetire, nil, false, b.Sentinel, bKey); resp.StatusCode != http.StatusGone {
+		t.Errorf("goodbye twice = %d; want 410", resp.StatusCode)
 	}
 }
 

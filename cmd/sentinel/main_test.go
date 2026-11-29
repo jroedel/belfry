@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"encoding/json/v2"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -171,5 +175,48 @@ func TestTheHelperSaysWhatItDid(t *testing.T) {
 	}
 	if strings.TrimSpace(out.String()) != "asked to disable" {
 		t.Errorf("helper said %q", out.String())
+	}
+}
+
+// Uninstalled on its machine, an enrolled sentinel tells belfry first, so
+// belfry retires it; when belfry can't be told, it says to retire it in the
+// console, and uninstalls all the same.
+func TestUninstallSaysGoodbye(t *testing.T) {
+	var told int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/sentinel/retire" && strings.HasPrefix(r.Header.Get("Authorization"), "Belfry-Ed25519 ") {
+			told++
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	for _, tc := range []struct {
+		hub, want string
+	}{
+		{srv.URL, "it is retired there"},
+		{"http://127.0.0.1:1", "Retire it on its page in the console"},
+	} {
+		_, host := asUser(t, 0)
+		var out bytes.Buffer
+		if err := run([]string{"install"}, &out, &out); err != nil {
+			t.Fatal(err)
+		}
+		_, key, _ := ed25519.GenerateKey(nil)
+		id, _ := json.Marshal(map[string]any{"sentinel": "0190a5e2-0000-7000-8000-000000000001", "name": "a-hall", "hub": tc.hub, "sign_key": []byte(key), "seal_key": make([]byte, 32)})
+		os.WriteFile(filepath.Join(host.Root, service.StateDir, "identity.json"), id, 0o600)
+
+		out.Reset()
+		if err := run([]string{"uninstall"}, &out, &out); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), tc.want) || !strings.Contains(out.String(), "Removed the sentinel") {
+			t.Errorf("with belfry at %s, uninstall said:\n%s", tc.hub, out.String())
+		}
+	}
+	if told != 1 {
+		t.Errorf("belfry was told %d times; want once", told)
 	}
 }

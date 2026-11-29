@@ -1,0 +1,18 @@
+{{define "content"}}
+{{$d := .Data}}
+<p><a href="/sites/{{$d.Site.ID}}">{{$d.Site.Name}}</a> · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}">{{$d.Sentinel.Name}}</a></p>
+{{if eq $d.Action "uninstall"}}
+<h1>Uninstall {{$d.Sentinel.Name}}?</h1>
+<p>The next time it asks belfry for commands (within a minute, while it is running), it sends what it hasn't sent yet, then removes itself from its machine: the service, its program in <code>/opt/sentinel</code>, its state and keys in <code>/var/lib/sentinel</code>, and its user. belfry retires it as it goes. Its reports stay here.</p>
+<p class="muted">If it is off or can't reach belfry, it does this when it next can. Not to wait, retire it instead.</p>
+{{else}}
+<h1>Retire {{$d.Sentinel.Name}}?</h1>
+<p>Its key is revoked at once: belfry takes nothing more from it. Its reports stay here.</p>
+<p class="muted">If it is still running, the next time it calls belfry it stops, and doesn't start again at boot. Its files stay on the machine; to remove them too, uninstall it instead, or run <code>sudo /opt/sentinel/sentinel uninstall</code> on it.</p>
+{{end}}
+<form method="post" action="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/{{$d.Action}}">
+  <input type="hidden" name="confirmed" value="yes">
+  <button class="danger">{{if eq $d.Action "uninstall"}}Uninstall{{else}}Retire{{end}} {{$d.Sentinel.Name}}</button>
+  <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}">Cancel</a>
+</form>
+{{end}}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 	"uuid"
 
 	"github.com/jroedel/belfry/business/wire"
@@ -16,13 +17,24 @@ import (
 // about the command itself: the sentinel's acknowledged version is enough.
 const settingsCommand = "settings-"
 
+// uninstallCommand is a sentinel.uninstall's id. Like the settings, it is
+// worked out from the sentinel's row rather than stored: it is sent while
+// a person's request stands and the sentinel isn't retired.
+const uninstallCommand = "uninstall"
+
 // maxAcks is how many answers one acknowledgement may carry.
 const maxAcks = 100
 
-// Commands is what s should do now (docs/05, "Commands"). For now that is
-// at most a settings.update, sent while the site's settings differ from
-// the ones s last acknowledged; stances will add stored commands.
+// Commands is what s should do now (docs/05, "Commands"): a
+// sentinel.uninstall alone when a person has asked for one, since nothing
+// else matters to a sentinel about to go; otherwise at most a
+// settings.update, sent while the site's settings differ from the ones s
+// last acknowledged. Stances will add stored commands.
 func (b *Business) Commands(ctx context.Context, s Sentinel) ([]wire.Command, error) {
+	if !s.UninstallRequestedAt.IsZero() {
+		return []wire.Command{{ID: uninstallCommand, Kind: wire.CommandUninstall}}, nil
+	}
+
 	settings, err := b.Settings(ctx, s.SiteID)
 	if err != nil {
 		return nil, err
@@ -47,12 +59,23 @@ func (b *Business) Commands(ctx context.Context, s Sentinel) ([]wire.Command, er
 // same, so belfry doesn't send the same settings every minute to a
 // sentinel that has said it can't use them. Changed settings are a new
 // version and go out again.
-func (b *Business) Ack(ctx context.Context, s Sentinel, acks []wire.Ack) error {
+//
+// A sentinel.uninstall answered done retires the sentinel: it is removing
+// itself, and will never be heard from again. One refused stays asked for,
+// and the console shows it until a person retires the sentinel instead.
+func (b *Business) Ack(ctx context.Context, now time.Time, s Sentinel, acks []wire.Ack) error {
 	if len(acks) > maxAcks {
 		return fmt.Errorf("%w: at most %d answers at a time", ErrInvalid, maxAcks)
 	}
 
 	for _, a := range acks {
+		if a.ID == uninstallCommand {
+			if err := b.ackUninstall(ctx, now, s, a); err != nil {
+				return err
+			}
+			continue
+		}
+
 		version, ok := strings.CutPrefix(a.ID, settingsCommand)
 		switch {
 		case !ok || version == "" || len(version) > 64:
@@ -70,6 +93,22 @@ func (b *Business) Ack(ctx context.Context, s Sentinel, acks []wire.Ack) error {
 	}
 
 	return nil
+}
+
+func (b *Business) ackUninstall(ctx context.Context, now time.Time, s Sentinel, a wire.Ack) error {
+	switch {
+	case s.UninstallRequestedAt.IsZero():
+		b.log.Warn("a sentinel answered an uninstall nobody asked for", "sentinel", s.ID.String())
+		return nil
+	case a.Outcome == wire.OutcomeRefused:
+		b.log.Warn("a sentinel refused to uninstall", "sentinel", s.ID.String(), "why", clip(a.Reason, 200))
+		return nil
+	case a.Outcome != wire.OutcomeDone:
+		return nil
+	}
+
+	b.log.Info("a sentinel is uninstalling itself, as asked; retiring it", "sentinel", s.ID.String())
+	return b.retireBySentinel(ctx, now, s, "uninstalled itself, as asked")
 }
 
 // waker lets a long poll wait for a change at its site. Each site has one

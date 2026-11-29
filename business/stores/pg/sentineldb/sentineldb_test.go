@@ -220,8 +220,12 @@ func TestOnlyTheEnrolledKeySigns(t *testing.T) {
 	if err := f.sentinels.Retire(t.Context(), f.now, f.owner, f.access, f.site.ID, b.sentinel.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.authenticate(t, f, body); !errors.Is(err, sentinelbus.ErrUnauthorized) {
-		t.Errorf("a retired sentinel = %v; want ErrUnauthorized", err)
+	if _, err := b.authenticate(t, f, body); !errors.Is(err, sentinelbus.ErrRetired) {
+		t.Errorf("a retired sentinel = %v; want ErrRetired", err)
+	}
+	// Only its own key learns that it was retired.
+	if _, err := forged.authenticate(t, f, body); !errors.Is(err, sentinelbus.ErrUnauthorized) {
+		t.Errorf("another key, after retirement = %v; want ErrUnauthorized", err)
 	}
 
 	// Retiring frees the name.
@@ -417,20 +421,20 @@ func TestASettingsUpdateIsSentUntilAnswered(t *testing.T) {
 
 	// Answers it doesn't recognise change nothing; a refusal counts as an
 	// answer, so the same settings aren't sent every minute.
-	if err := f.sentinels.Ack(ctx, current(), []wire.Ack{{ID: "stance-1", Outcome: wire.OutcomeDone}}); err != nil {
+	if err := f.sentinels.Ack(ctx, time.Now(), current(), []wire.Ack{{ID: "stance-1", Outcome: wire.OutcomeDone}}); err != nil {
 		t.Fatal(err)
 	}
 	if again, _ := f.sentinels.Commands(ctx, current()); len(again) != 1 {
 		t.Errorf("after an unrelated answer the commands = %v, want the update still", again)
 	}
-	if err := f.sentinels.Ack(ctx, current(), []wire.Ack{{ID: cmds[0].ID, Outcome: wire.OutcomeRefused, Reason: "test"}}); err != nil {
+	if err := f.sentinels.Ack(ctx, time.Now(), current(), []wire.Ack{{ID: cmds[0].ID, Outcome: wire.OutcomeRefused, Reason: "test"}}); err != nil {
 		t.Fatal(err)
 	}
 	if after, _ := f.sentinels.Commands(ctx, current()); len(after) != 0 {
 		t.Errorf("after a refusal the commands = %v, want none", after)
 	}
 
-	if err := f.sentinels.Ack(ctx, current(), make([]wire.Ack, 101)); !errors.Is(err, sentinelbus.ErrInvalid) {
+	if err := f.sentinels.Ack(ctx, time.Now(), current(), make([]wire.Ack, 101)); !errors.Is(err, sentinelbus.ErrInvalid) {
 		t.Errorf("101 answers = %v, want ErrInvalid", err)
 	}
 }
@@ -467,5 +471,101 @@ func TestAProbesTargetIsKept(t *testing.T) {
 	}
 	if len(r.Events) != 1 || r.Events[0].Target != "192.0.2.53" {
 		t.Errorf("events = %+v", r.Events)
+	}
+}
+
+// An uninstall is asked for by an admin, sent until answered, and retires
+// the sentinel when it is done, each step audited with who did it.
+func TestAnUninstallIsSentAndRetiresOnAnswer(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	b := f.enrol(t, "a-office")
+
+	current := func() sentinelbus.Sentinel {
+		t.Helper()
+		s, err := f.sentinels.Sentinel(ctx, f.access, f.site.ID, b.sentinel.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	_, token, err := f.sites.Invite(ctx, f.now, f.owner, f.access, f.site.ID, "viewer.a@example.org", sitebus.RoleViewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer, _ := f.users.EnsurePerson(ctx, f.now, "viewer.a@example.org", "")
+	if _, err := f.sites.AcceptInvitation(ctx, f.now, viewer, token); err != nil {
+		t.Fatal(err)
+	}
+	va, _ := f.sites.Access(ctx, viewer.ID)
+	if err := f.sentinels.RequestUninstall(ctx, f.now, viewer, va, f.site.ID, b.sentinel.ID); !errors.Is(err, sitebus.ErrForbidden) {
+		t.Errorf("a viewer asking for an uninstall = %v; want ErrForbidden", err)
+	}
+
+	for range 2 {
+		if err := f.sentinels.RequestUninstall(ctx, f.now, f.owner, f.access, f.site.ID, b.sentinel.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if current().UninstallRequestedAt.IsZero() {
+		t.Error("the request wasn't kept")
+	}
+	if asked, _ := f.audit.List(ctx, auditbus.Filter{Verb: auditbus.SentinelUninstall}); len(asked) != 1 || asked[0].Actor.ID != f.owner.ID.String() {
+		t.Errorf("asking twice was audited as %+v; want once, by the owner", asked)
+	}
+
+	cmds, err := f.sentinels.Commands(ctx, current())
+	if err != nil || len(cmds) != 1 || !cmds[0].Kind.Equal(wire.CommandUninstall) {
+		t.Fatalf("commands = %v, %v; want the uninstall alone", cmds, err)
+	}
+
+	// Refused, it stays asked for.
+	if err := f.sentinels.Ack(ctx, f.now, current(), []wire.Ack{{ID: cmds[0].ID, Outcome: wire.OutcomeRefused, Reason: "test"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !current().RetiredAt.IsZero() {
+		t.Fatal("a refused uninstall retired the sentinel")
+	}
+
+	if err := f.sentinels.Ack(ctx, f.now, current(), []wire.Ack{{ID: cmds[0].ID, Outcome: wire.OutcomeDone}}); err != nil {
+		t.Fatal(err)
+	}
+	if current().RetiredAt.IsZero() {
+		t.Fatal("a done uninstall didn't retire the sentinel")
+	}
+	retired, _ := f.audit.List(ctx, auditbus.Filter{Verb: auditbus.SentinelRetire})
+	if len(retired) != 1 || retired[0].Actor.Kind != auditbus.ActorSentinel || retired[0].Reason == "" {
+		t.Errorf("the retirement was audited as %+v; want the sentinel, with why", retired)
+	}
+	if _, err := b.authenticate(t, f, []byte(`{}`)); !errors.Is(err, sentinelbus.ErrRetired) {
+		t.Errorf("after uninstalling = %v; want ErrRetired", err)
+	}
+	if err := f.sentinels.RequestUninstall(ctx, f.now, f.owner, f.access, f.site.ID, b.sentinel.ID); !errors.Is(err, sentinelbus.ErrInvalid) {
+		t.Errorf("uninstalling a retired sentinel = %v; want ErrInvalid", err)
+	}
+}
+
+// Uninstalled on its machine, a sentinel says goodbye and is retired.
+func TestGoodbyeRetires(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	b := f.enrol(t, "a-office")
+
+	s, err := b.authenticate(t, f, []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.sentinels.Goodbye(ctx, f.now, s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.authenticate(t, f, []byte(`{}`)); !errors.Is(err, sentinelbus.ErrRetired) {
+		t.Errorf("after goodbye = %v; want ErrRetired", err)
+	}
+	if err := f.sentinels.Goodbye(ctx, f.now, s); err != nil {
+		t.Errorf("goodbye twice = %v", err)
+	}
+	if retired, _ := f.audit.List(ctx, auditbus.Filter{Verb: auditbus.SentinelRetire}); len(retired) != 1 || retired[0].Actor.Kind != auditbus.ActorSentinel {
+		t.Errorf("goodbye was audited as %+v", retired)
 	}
 }

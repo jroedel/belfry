@@ -79,6 +79,7 @@ var (
 	KeyRevoke          = newVerb("key.revoke")
 	SentinelEnrol      = newVerb("sentinel.enrol")
 	SentinelRetire     = newVerb("sentinel.retire")
+	SentinelUninstall  = newVerb("sentinel.uninstall")
 	EnrolmentCode      = newVerb("enrolment.code")
 	StanceSwitch       = newVerb("stance.switch")
 	ProposalCreate     = newVerb("proposal.create")
