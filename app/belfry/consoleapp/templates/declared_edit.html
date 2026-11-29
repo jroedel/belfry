@@ -1,0 +1,99 @@
+{{define "content"}}
+<p><a href="/sites/{{.Data.Site.ID}}">{{.Data.Site.Name}}</a> · <a href="/sites/{{.Data.Site.ID}}/declared">Declared state</a></p>
+<h1>Edit the declared state</h1>
+<p class="muted">Saving keeps this as the draft. Nothing changes until an admin approves it on the declared state page. A field left empty declares nothing, and raises no drift.</p>
+
+<form method="post" action="/sites/{{.Data.Site.ID}}/declared/draft">
+<input type="hidden" name="base" value="{{.Data.Base}}">
+<input type="hidden" name="links" value="{{len .Data.Links}}">
+<input type="hidden" name="networks" value="{{len .Data.Networks}}">
+
+<h2>Where each sentinel is</h2>
+{{range .Data.Sentinels}}
+<label>{{.Name}}
+  <input name="place_{{.ID}}" value="{{index $.Data.Places .ID}}" maxlength="200" placeholder="network cupboard, trunk port">
+</label>
+{{else}}
+<p class="muted">This site has no sentinels yet.</p>
+{{end}}
+
+<h2>Links</h2>
+<p class="muted">What each sentinel interface should be attached to. Bands are 2.4, 5 and 6, separated by spaces; empty means any. An empty VLAN declares the interface untagged. Speed is the slowest that is fine, in Mbit/s.</p>
+<div class="wide">
+<table>
+  <thead><tr><th>Sentinel</th><th>Interface</th><th>Network</th><th>Bands</th><th>VLAN</th><th>Subnet</th><th>Gateway</th><th>Speed</th><th>Duplex</th><th>Remove</th></tr></thead>
+  <tbody>
+  {{range $i, $l := .Data.Links}}
+  <tr>
+    <td><select name="link{{$i}}_sentinel" aria-label="Sentinel">
+      {{range $.Data.Sentinels}}<option value="{{.ID}}"{{if eq .ID.String $l.Sentinel.String}} selected{{end}}>{{.Name}}</option>{{end}}
+    </select></td>
+    <td><input name="link{{$i}}_iface" value="{{$l.Iface}}" size="6" placeholder="eth0" aria-label="Interface"></td>
+    <td><input name="link{{$i}}_ssid" value="{{$l.SSID}}" size="10" maxlength="32" aria-label="Network name"></td>
+    <td><input name="link{{$i}}_bands" value="{{$l.Bands}}" size="5" aria-label="Bands"></td>
+    <td><input name="link{{$i}}_vlan" value="{{$l.VLAN}}" size="4" inputmode="numeric" aria-label="VLAN"></td>
+    <td><input name="link{{$i}}_subnet" value="{{$l.Subnet}}" size="14" placeholder="192.0.2.0/24" aria-label="Subnet"></td>
+    <td><input name="link{{$i}}_gateway" value="{{$l.Gateway}}" size="12" aria-label="Gateway"></td>
+    <td><input name="link{{$i}}_speed" value="{{$l.Speed}}" size="5" inputmode="numeric" aria-label="Speed"></td>
+    <td><select name="link{{$i}}_duplex" aria-label="Duplex">
+      <option value=""{{if eq $l.Duplex ""}} selected{{end}}>any</option>
+      <option value="full"{{if eq $l.Duplex "full"}} selected{{end}}>full</option>
+      <option value="half"{{if eq $l.Duplex "half"}} selected{{end}}>half</option>
+    </select></td>
+    <td>{{if $l.Iface}}<input type="checkbox" name="link{{$i}}_remove" value="1" aria-label="Remove">{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+
+<h2>Networks the site broadcasts</h2>
+<p class="muted">As a scan should hear them. Channels are numbers separated by spaces, or empty for auto.</p>
+<div class="wide">
+<table>
+  <thead><tr><th>Name</th><th>Hidden</th><th>Security</th><th>Fast roaming</th><th>PMF</th><th>Bands</th><th>Channels</th><th>Remove</th></tr></thead>
+  <tbody>
+  {{range $i, $n := .Data.Networks}}
+  <tr>
+    <td><input name="net{{$i}}_ssid" value="{{$n.SSID}}" size="12" maxlength="32" aria-label="Network name"></td>
+    <td><input type="checkbox" name="net{{$i}}_hidden" value="1"{{if and $n.Hidden $n.Security}} checked{{end}} aria-label="Hidden"></td>
+    <td><select name="net{{$i}}_security" aria-label="Security">
+      {{range $.Data.Securities}}<option{{if eq . $n.Security}} selected{{end}}>{{.}}</option>{{end}}
+    </select></td>
+    <td><input type="checkbox" name="net{{$i}}_ft" value="1"{{if $n.FT}} checked{{end}} aria-label="Fast roaming"></td>
+    <td><select name="net{{$i}}_pmf" aria-label="PMF">
+      {{range $.Data.PMFs}}<option{{if eq . $n.PMF}} selected{{end}}>{{.}}</option>{{end}}
+    </select></td>
+    <td><input name="net{{$i}}_bands" value="{{$n.Bands}}" size="5" aria-label="Bands"></td>
+    <td><input name="net{{$i}}_channels" value="{{$n.Channels}}" size="8" aria-label="Channels"></td>
+    <td>{{if $n.Security}}<input type="checkbox" name="net{{$i}}_remove" value="1" aria-label="Remove">{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+
+<h2>Neighbours</h2>
+<label>Network names that are fine to hear, such as the next house's, one per line
+  <textarea name="neighbours" rows="4">{{.Data.Neighbours}}</textarea>
+</label>
+
+<h2>Thresholds</h2>
+<p class="muted">Empty uses belfry's default, shown greyed.</p>
+{{with .Data.Thresholds}}
+<div class="stack">
+  <label>Weak Wi-Fi signal, dBm <input name="weak_dbm" value="{{if .WeakDBm}}{{.WeakDBm}}{{end}}" placeholder="{{$.Data.Defaults.WeakDBm}}" inputmode="numeric"></label>
+  <label>Slow gateway, ms <input name="gateway_ms" value="{{if .GatewayMS}}{{.GatewayMS}}{{end}}" placeholder="{{$.Data.Defaults.GatewayMS}}" inputmode="numeric"></label>
+  <label>Gateway loss, % <input name="gateway_loss_pct" value="{{if .GatewayLossPct}}{{.GatewayLossPct}}{{end}}" placeholder="{{$.Data.Defaults.GatewayLossPct}}" inputmode="numeric"></label>
+  <label>Slow DNS, ms <input name="dns_ms" value="{{if .DNSMS}}{{.DNSMS}}{{end}}" placeholder="{{$.Data.Defaults.DNSMS}}" inputmode="numeric"></label>
+  <label>Slow DoT, ms <input name="dot_ms" value="{{if .DoTMS}}{{.DoTMS}}{{end}}" placeholder="{{$.Data.Defaults.DoTMS}}" inputmode="numeric"></label>
+  <label>Slow HTTP, ms <input name="http_ms" value="{{if .HTTPMS}}{{.HTTPMS}}{{end}}" placeholder="{{$.Data.Defaults.HTTPMS}}" inputmode="numeric"></label>
+</div>
+{{end}}
+
+<div class="actions">
+  <button>Save the draft</button>
+  <a href="/sites/{{.Data.Site.ID}}/declared">Cancel</a>
+</div>
+</form>
+{{end}}

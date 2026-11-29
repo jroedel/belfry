@@ -27,6 +27,7 @@ import (
 	"github.com/jroedel/belfry/app/sdk/mid"
 	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/declaredbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
@@ -44,6 +45,7 @@ type Config struct {
 	Sites     *sitebus.Business
 	Sentinels *sentinelbus.Business
 	Alerts    *alertbus.Business
+	Declared  *declaredbus.Business
 	Audit     *auditbus.Business
 
 	// BaseURL is belfry's public address, for the console links in every
@@ -98,6 +100,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	register(mux, server, a, logLines)
 	register(mux, server, a, scans)
 	register(mux, server, a, alertsTool)
+	register(mux, server, a, declaredState)
 	register(mux, server, a, auditLog)
 
 	// Stateless, with plain JSON answers: every tool is one request and one

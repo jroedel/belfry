@@ -16,12 +16,14 @@ import (
 	"github.com/jroedel/belfry/app/sdk/mid"
 	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/declaredbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
 	"github.com/jroedel/belfry/business/stores/pg/alertdb"
 	"github.com/jroedel/belfry/business/stores/pg/auditdb"
 	"github.com/jroedel/belfry/business/stores/pg/dbtest"
+	"github.com/jroedel/belfry/business/stores/pg/declareddb"
 	"github.com/jroedel/belfry/business/stores/pg/sentineldb"
 	"github.com/jroedel/belfry/business/stores/pg/sitedb"
 	"github.com/jroedel/belfry/business/stores/pg/userdb"
@@ -64,6 +66,7 @@ func newServerWith(t *testing.T, ready func(context.Context) error, f oauth.Fetc
 	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
 	rec := &mail.Recorder{}
 	alerts := alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool), rec, testBase)
+	declared := declaredbus.New(log, declareddb.New(pool), audit, pgdb.Transactor(pool))
 	connect(log, sites, sentinels, alerts)
 	if err := sentinels.KeepPartitions(t.Context(), time.Now()); err != nil {
 		t.Fatal(err)
@@ -73,7 +76,7 @@ func newServerWith(t *testing.T, ready func(context.Context) error, f oauth.Fetc
 		ready = func(context.Context) error { return nil }
 	}
 
-	h, err := routes(deps{log: log, ready: ready, users: users, sites: sites, sentinels: sentinels, alerts: alerts, audit: audit, mail: rec, baseURL: testBase, bootstrap: testBootstrap, fetcher: f})
+	h, err := routes(deps{log: log, ready: ready, users: users, sites: sites, sentinels: sentinels, alerts: alerts, declared: declared, audit: audit, mail: rec, baseURL: testBase, bootstrap: testBootstrap, fetcher: f})
 	if err != nil {
 		t.Fatal(err)
 	}

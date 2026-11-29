@@ -1,0 +1,115 @@
+{{define "content"}}
+<p><a href="/sites/{{.Data.Site.ID}}">{{.Data.Site.Name}}</a></p>
+<h1>Declared state</h1>
+<p class="muted">What {{.Data.Site.Name}} should look like from its sentinels: where each one is, what each interface should be attached to, the networks the site broadcasts, the neighbours' networks that are fine to hear, and what counts as weak or slow. Each approved change is a new version, and the audit log records who approved it and why.</p>
+
+{{if .Data.HasDraft}}
+<div class="notice">
+<h2>A draft is waiting</h2>
+<p>Made from {{if .Data.Draft.Base}}version {{.Data.Draft.Base}}{{else}}nothing yet declared{{end}}{{if .Data.Draft.MadeByLabel}}, last saved by {{.Data.Draft.MadeByLabel}}{{end}}, {{.Data.Draft.MadeAt.Format "2006-01-02 15:04"}} UTC.</p>
+{{with .Data.Findings}}
+<h3>Findings</h3>
+<p class="muted">Seen while drafting, and not to be declared as normal without a look.</p>
+<table>
+  <tbody>{{range .}}<tr><td>{{.Item}}</td><td>{{.To}}</td></tr>{{end}}</tbody>
+</table>
+{{end}}
+<h3>What it changes</h3>
+{{template "changes" .Data.DraftChanges}}
+{{if .Data.Admin}}
+<p><a href="/sites/{{.Data.Site.ID}}/declared/draft">Edit the draft</a></p>
+<form class="stack wide" method="post" action="/sites/{{.Data.Site.ID}}/declared/approve">
+  <label>Why (kept in the audit log)
+    <textarea name="note" rows="2" maxlength="2000"></textarea>
+  </label>
+  <label><span><input type="checkbox" name="authorised" value="1" required> This site's admins are authorised to test the networks it declares.</span></label>
+  <div class="actions">
+    <button>Approve as version {{.Data.Next}}</button>
+  </div>
+</form>
+<form class="inline" method="post" action="/sites/{{.Data.Site.ID}}/declared/discard"><button class="link danger">Discard the draft</button></form>
+{{end}}
+</div>
+{{else if .Data.Admin}}
+<p><a href="/sites/{{.Data.Site.ID}}/declared/draft">{{if .Data.Current.Number}}Change the declared state{{else}}Declare this site's state{{end}}</a></p>
+{{end}}
+
+{{with .Data.Current}}
+{{if .Number}}
+<h2>Version {{.Number}}</h2>
+<p class="muted">Approved by {{or .ApprovedByLabel "someone since removed"}}, {{.ApprovedAt.Format "2006-01-02 15:04"}} UTC.{{if .Note}} “{{.Note}}”{{end}}</p>
+{{with .Doc}}
+<h3>Sentinels</h3>
+{{if .Sentinels}}<table class="fields"><tbody>{{range .Sentinels}}<tr><th>{{or (index $.Data.Names .Sentinel) "a retired sentinel"}}</th><td>{{.Place}}</td></tr>{{end}}</tbody></table>{{else}}<p class="muted">No places given.</p>{{end}}
+<h3>Links</h3>
+{{range .Links}}
+<table class="fields"><tbody>
+  <tr><th>{{or (index $.Data.Names .Sentinel) "a retired sentinel"}}</th><td><strong>{{.Iface}}</strong></td></tr>
+  {{range .Fields}}<tr><th>{{.Name}}</th><td>{{.Value}}</td></tr>{{end}}
+</tbody></table>
+{{else}}<p class="muted">No links declared.</p>{{end}}
+<h3>Networks the site broadcasts</h3>
+{{range .Networks}}
+<table class="fields"><tbody>
+  <tr><th>Network</th><td><strong>{{if .SSID}}{{.SSID}}{{else}}(hidden){{end}}</strong></td></tr>
+  {{range .Fields}}<tr><th>{{.Name}}</th><td>{{.Value}}</td></tr>{{end}}
+</tbody></table>
+{{else}}<p class="muted">No networks declared.</p>{{end}}
+<h3>Neighbours</h3>
+{{if .Neighbours}}<p>{{range $i, $n := .Neighbours}}{{if $i}}, {{end}}{{$n}}{{end}}</p>{{else}}<p class="muted">None listed.</p>{{end}}
+<h3>Thresholds</h3>
+<table class="fields"><tbody>{{range .Thresholds.Fields}}<tr><th>{{.Name}}</th><td>{{.Value}}</td></tr>{{end}}</tbody></table>
+{{end}}
+{{else}}
+<p>Nothing is declared yet.</p>
+{{end}}
+{{end}}
+
+{{if .Data.Diff}}
+<h2>From version {{.Data.From}} to {{.Data.To}}</h2>
+{{template "changes" .Data.Diff}}
+{{else if .Data.To}}
+<h2>From version {{.Data.From}} to {{.Data.To}}</h2>
+<p class="muted">No differences.</p>
+{{end}}
+
+{{with .Data.Versions}}
+<h2>Versions</h2>
+<div class="wide">
+<table>
+  <thead><tr><th>Version</th><th>Approved</th><th>Why</th><th></th></tr></thead>
+  <tbody>
+  {{range .}}
+  <tr>
+    <td>{{.Number}}</td>
+    <td>{{or .ApprovedByLabel "someone since removed"}}<br><span class="muted">{{.ApprovedAt.Format "2006-01-02 15:04"}} UTC</span></td>
+    <td>{{.Note}}</td>
+    <td>{{if .Prev}}<a href="?from={{.Prev}}&amp;to={{.Number}}">What changed</a>{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{end}}
+{{end}}
+
+{{define "changes"}}
+{{if .}}
+<div class="wide">
+<table>
+  <thead><tr><th>Part</th><th>Item</th><th>Change</th></tr></thead>
+  <tbody>
+  {{range .}}
+  <tr>
+    <td>{{.Part}}</td>
+    <td>{{.Item}}</td>
+    <td>{{if .Field}}{{.Field}}: {{.From}} → {{.To}}{{else if .To}}added: {{.To}}{{else}}removed: {{.From}}{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<p class="muted">Nothing.</p>
+{{end}}
+{{end}}

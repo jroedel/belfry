@@ -25,6 +25,7 @@ import (
 	"github.com/jroedel/belfry/app/sdk/page"
 	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/domain/declaredbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
@@ -43,6 +44,7 @@ type Config struct {
 	Sites     *sitebus.Business
 	Sentinels *sentinelbus.Business
 	Alerts    *alertbus.Business
+	Declared  *declaredbus.Business
 	Audit     *auditbus.Business
 	Mail      mail.Sender
 	Pages     *page.Renderer
@@ -75,6 +77,9 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 		"me":          "templates/me.html",
 		"alerts":      "templates/alerts.html",
 		"acknowledge": "templates/acknowledge.html",
+		"declared":    "templates/declared.html",
+
+		"declared_edit": "templates/declared_edit.html",
 	} {
 		if err := cfg.Pages.Add(name, templates, file); err != nil {
 			return err
@@ -100,6 +105,11 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("GET /sites/{site}/alerts", a.signedIn(a.alerts))
 	mux.Handle("POST /sites/{site}/alerts/{alert}/acknowledge", a.signedIn(a.acknowledgeAlert))
 	mux.Handle("POST /sites/{site}/alert-rules", a.signedIn(a.setAlertRules))
+	mux.Handle("GET /sites/{site}/declared", a.signedIn(a.declared))
+	mux.Handle("GET /sites/{site}/declared/draft", a.signedIn(a.editDeclared))
+	mux.Handle("POST /sites/{site}/declared/draft", a.signedIn(a.saveDeclared))
+	mux.Handle("POST /sites/{site}/declared/approve", a.signedIn(a.approveDeclared))
+	mux.Handle("POST /sites/{site}/declared/discard", a.signedIn(a.discardDeclared))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/update-check", a.signedIn(a.checkUpdate))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}", a.signedIn(a.sentinel))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.confirmRemove("retire")))
@@ -175,8 +185,13 @@ func (a app) answer(w http.ResponseWriter, r request, doing string, err error) b
 		status, msg = http.StatusConflict, "A site already has that name. Choose another."
 	case errors.Is(err, sitebus.ErrWrongPerson):
 		status, msg = http.StatusForbidden, "This invitation was sent to another address. Sign out, then sign in with the address it was sent to."
-	case errors.Is(err, sitebus.ErrInvalid), errors.Is(err, sentinelbus.ErrInvalid), errors.Is(err, userbus.ErrInvalid), errors.Is(err, alertbus.ErrInvalid):
+	case errors.Is(err, sitebus.ErrInvalid), errors.Is(err, sentinelbus.ErrInvalid), errors.Is(err, userbus.ErrInvalid), errors.Is(err, alertbus.ErrInvalid),
+		errors.Is(err, declaredbus.ErrInvalid), errors.Is(err, errForm):
 		status, msg = http.StatusUnprocessableEntity, invalidMessage(err)
+	case errors.Is(err, declaredbus.ErrStale):
+		status, msg = http.StatusConflict, "Someone approved a new version of the declared state since this draft was made. Open the declared state again, and make the change on the current version."
+	case errors.Is(err, declaredbus.ErrNoDraft):
+		status, msg = http.StatusConflict, "There is no draft to approve or discard. Someone may have just approved or discarded it."
 	case errors.Is(err, sentinelbus.ErrNameTaken):
 		status, msg = http.StatusConflict, "A sentinel at this site already has that name, or an unused code was made for it. Choose another name."
 	default:
