@@ -84,6 +84,8 @@ var (
 	StanceSwitch       = newVerb("stance.switch")
 	StanceStop         = newVerb("stance.stop")
 	StanceRevert       = newVerb("stance.revert")
+	CredentialSet      = newVerb("credential.set")
+	CredentialRemove   = newVerb("credential.remove")
 	ProposalCreate     = newVerb("proposal.create")
 	ProposalApprove    = newVerb("proposal.approve")
 	SSHGrant           = newVerb("ssh.grant")

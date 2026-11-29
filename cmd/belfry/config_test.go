@@ -76,6 +76,29 @@ func TestSummaryLinesTheDeployReads(t *testing.T) {
 // -check's output is printed by the deploy into a public GitHub Actions log,
 // so the database URL, which carries the password and names the account,
 // never appears in it.
+// wifiKey is a [wifi] key for tests: 32 bytes in base64.
+const wifiKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+
+// The Wi-Fi password key is read, named in the summary, and never shown.
+func TestTheWiFiKeyIsReadAndNeverShown(t *testing.T) {
+	cfg, err := loadConfig(writeConfig(t, goodConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.summary("abc123"); !strings.Contains(got, "wifi passwords can't be saved (no [wifi] key)") {
+		t.Errorf("without a key, the summary says:\n%s", got)
+	}
+
+	cfg, err = loadConfig(writeConfig(t, goodConfig+"\n[wifi]\nkey_id = \"k1\"\nkey = \""+wifiKey+"\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.summary("abc123")
+	if !strings.Contains(got, "wifi passwords encrypted under key k1") || strings.Contains(got, wifiKey) || len(cfg.wifiKey) != 32 {
+		t.Errorf("with a key, the summary says:\n%s", got)
+	}
+}
+
 func TestSummaryNeverShowsTheDatabase(t *testing.T) {
 	cfg, err := loadConfig(writeConfig(t, goodConfig))
 	if err != nil {
@@ -114,6 +137,8 @@ func TestLoadConfigRefuses(t *testing.T) {
 		{"a base_url with a path", "[server]\naddr = \"127.0.0.1:8470\"\nbase_url = \"https://belfry.example.org/home\"\n", "only the scheme and host"},
 		{"plain http to a public host", "[server]\naddr = \"127.0.0.1:8470\"\nbase_url = \"http://belfry.example.org\"\n", "must start https://"},
 		{"a bad duration", goodConfig + "shutdown_grace = \"soon\"\n", "not a duration"},
+		{"a short Wi-Fi key", goodConfig + "\n[wifi]\nkey_id = \"k1\"\nkey = \"c2hvcnQ=\"\n", "isn't 32 bytes in base64"},
+		{"a Wi-Fi key with no name", goodConfig + "\n[wifi]\nkey = \"" + wifiKey + "\"\n", "needs [wifi] key_id"},
 	}
 
 	for _, tt := range tests {

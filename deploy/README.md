@@ -119,6 +119,24 @@ make prod-install        # the receiver, receive.conf, and the restricted key li
 make secrets-install     # config.toml
 ```
 
+### The Wi-Fi password key
+
+Saved Wi-Fi passwords (docs/05, "Credentials") are encrypted under a key in
+`config.toml`, which never goes in the database or a dump:
+
+```toml
+[wifi]
+key_id = "k1"
+key = "<the output of: head -c 32 /dev/urandom | base64>"
+```
+
+Add it only once a belfry that knows `[wifi]` is deployed: an older binary
+refuses a config with a section it doesn't know, and wouldn't start.
+`belfry -check` then says `wifi passwords encrypted under key k1`. Back the
+key up with the other secrets: without it, the saved passwords can't be
+read, and have to be typed again. Never change a key in place; to replace
+one, a new `key_id` comes with the release that keeps reading the old.
+
 ### 5. GitHub
 
 1. Settings → Environments: create **production**. Optionally add yourself

@@ -29,6 +29,7 @@ import (
 	"github.com/jroedel/belfry/business/wire"
 	"github.com/jroedel/belfry/foundation/credential"
 	"github.com/jroedel/belfry/foundation/pgdb"
+	"github.com/jroedel/belfry/foundation/seal"
 )
 
 // invitationLife is how long an invitation's link works (docs/03).
@@ -149,6 +150,14 @@ type Storer interface {
 	UpdateHold(ctx context.Context, siteID uuid.UUID) (string, error)
 	SetUpdateHold(ctx context.Context, siteID uuid.UUID, version string) error
 
+	// A site's saved Wi-Fi passwords (wifi.go). SetWiFiPassword reports
+	// whether it replaced one; WiFiPassword is ErrNotFound when none is
+	// saved for the name.
+	WiFiPasswords(ctx context.Context, siteID uuid.UUID) ([]SavedPassword, error)
+	WiFiPassword(ctx context.Context, siteID uuid.UUID, ssid string) (StoredPassword, error)
+	SetWiFiPassword(ctx context.Context, p StoredPassword) (bool, error)
+	DeleteWiFiPassword(ctx context.Context, siteID uuid.UUID, ssid string) (bool, error)
+
 	MembershipsOf(ctx context.Context, personID uuid.UUID) ([]Membership, error)
 	Members(ctx context.Context, siteID uuid.UUID) ([]Member, error)
 	Owners(ctx context.Context) ([]Member, error)
@@ -189,6 +198,10 @@ type Business struct {
 	// include.
 	hub      string
 	onProbes []func(siteID uuid.UUID)
+
+	// wifiKey encrypts saved Wi-Fi passwords (wifi.go); nil when belfry
+	// has none.
+	wifiKey *seal.Keyring
 }
 
 // New is a Business. It makes whoever claims the bootstrap an owner, in the

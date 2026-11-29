@@ -8,6 +8,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
@@ -20,6 +21,7 @@ import (
 )
 
 type fixture struct {
+	pool  *pgxpool.Pool
 	users *userbus.Business
 	sites *sitebus.Business
 	audit *auditbus.Business
@@ -40,7 +42,7 @@ func setup(t *testing.T) fixture {
 	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
 	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), "https://belfry.example.org")
 
-	f := fixture{users: users, sites: sites, audit: audit, now: time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)}
+	f := fixture{pool: pool, users: users, sites: sites, audit: audit, now: time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)}
 
 	req, err := users.BootstrapRequest(ctx, f.now, secret, secret, "owner@example.org", "Owner", "")
 	if err != nil {
