@@ -10,16 +10,23 @@ it is told what to do.
    belfry makes a one-time **enrolment code** (eight characters, grouped
    `XXXX-XXXX`), valid for 30 minutes, tied to that site and name. The
    request is audited.
-2. **On the box**, after installing ([11](11-install-update-and-releases.md)):
+2. **On the box**, where the downloaded program is, the first and only
+   command a person runs there ([11](11-install-update-and-releases.md)):
 
    ```
-   sudo sentinel enrol XXXX-XXXX
+   sudo ./sentinel enrol XXXX-XXXX
    ```
 
-   Enrolment runs as root (on Windows, in an elevated prompt) because it
-   joins the tailnet and stores the sentinel's keys where only the service
-   can read them. The service itself then runs unprivileged
-   ([04](04-the-sentinel.md), "Running on the box").
+   Enrolment installs the sentinel too: it enrols, copies the program to
+   `/opt/sentinel`, makes the service and its user, and starts it.
+   Enrolling comes first, so a mistyped or spent code leaves nothing
+   installed. It runs as root (on Windows, in an elevated prompt) because
+   it installs a service, joins the tailnet and stores the sentinel's keys
+   where only the service can read them. The service itself then runs
+   unprivileged ([04](04-the-sentinel.md), "Running on the box"). Without
+   root it refuses before it spends the code, since a sentinel enrolled but
+   not installed would stop at the next reboot; `--no-install`, or a
+   `--state` folder of its own, enrols in place instead, for development.
 
    **belfry's address is built in.** The sentinel's default hub is the
    reference deployment, `belfry.schoenstatt-fathers.us`, a constant in
@@ -105,31 +112,30 @@ A sentinel holds as little as possible:
 
 | Secret | Where | Why |
 |---|---|---|
-| Its Ed25519 and X25519 private keys | the OS credential store (below) | signing every request to belfry; opening sealed network passwords |
+| Its Ed25519 and X25519 private keys | its identity file, readable by the service alone (below) | signing every request to belfry; opening sealed network passwords |
 | Its Tailscale node key | `tailscaled`'s own state | belonging to the tailnet |
 | Credentials for networks it joins in an active stance | memory only, for the stance's duration | see "Credentials" |
 | Its **own** Wi-Fi password, if it reaches belfry over Wi-Fi | the OS credential store; where there is none, memory only, encrypted | see "The sentinel's own connection" |
 | The site's secret for hashing MAC addresses in monitor mode | memory only, sent with the monitor stance | [04](04-the-sentinel.md), "Monitor" |
 
-**The OS credential store** on a headless Linux box is not a desktop keyring
-(there is no login session). The sentinel uses **systemd credentials**:
-`sentinel enrol`, as root, encrypts the private keys with `systemd-creds`,
-and systemd hands them to the unprivileged service at start through
-`LoadCredentialEncrypted=`. Encryption is bound to the TPM where there is
-one. **A Raspberry Pi has no TPM**, so there the encryption key is the
-host's own, on the same SD card: it keeps the keys out of backups and
-casual copies, but not from someone holding the card. The real protection
-for a stolen sentinel is retiring it ([12](12-threat-model-and-privacy.md)). On a desktop Linux used as a sentinel,
-the Secret Service keyring is an alternative. Both sit behind
-`foundation/keyring`. On Windows it is DPAPI
-([13](13-windows-sentinels.md)).
+**On Linux, the keys are in the identity file**, `identity.json` in
+`/var/lib/sentinel`: mode 0600 in a folder of mode 0700, both owned by the
+service's own user, so only the service and root can read them. This was
+going to be **systemd credentials** (`systemd-creds`, handed to the
+service through `LoadCredentialEncrypted=`), and was set aside when the
+installer was built, because on the box sentinels run on it adds nothing:
+**a Raspberry Pi has no TPM**, so the encryption key would be the host's
+own, root-readable, on the same SD card as the keys. It would keep the keys
+out of a copy of the folder, but not from root or from someone holding the
+card, and it would split the identity, whose settings the service rewrites,
+into a part only root can change. The real protection for a stolen
+sentinel is retiring it ([12](12-threat-model-and-privacy.md)). On Windows
+it is DPAPI ([13](13-windows-sentinels.md)).
 
-**Run by hand**, for development and fixture mode, a sentinel has no
-service around it to hand it credentials. It then keeps its identity and
-keys in `identity.json` in its state directory (`--state`; by default
+**Run by hand**, for development and fixture mode, a sentinel keeps the same
+`identity.json` in its state directory (`--state`; by default
 `/var/lib/sentinel`, or `C:\ProgramData\belfry-sentinel` on Windows),
-readable only by its owner. `sentinel install` moves them into the
-credential store.
+readable only by its owner.
 
 **Its Tailscale node** is `tailscaled`'s on Linux, and embedded in the
 sentinel (`tsnet`) on Windows, where the PC may already belong to another
@@ -364,6 +370,9 @@ must already be in belfry when it does:
 
 ## Open questions
 
+- On a Linux box with a TPM, should the keys move into systemd credentials
+  bound to it, which would keep them from someone holding the disk? Not on
+  a Pi, which has none ("Identity, and its secrets").
 - Long poll or a WebSocket for commands over the tailnet? A long poll is
   plainer and goes through anything; a WebSocket is quicker for walkabout
   tags. A 50-second poll that returns at once is probably quick enough.

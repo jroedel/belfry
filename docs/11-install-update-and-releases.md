@@ -67,37 +67,72 @@ The sentinel checks the same signature in Go when it updates itself.
 
 ## Installing a sentinel
 
-On a fresh Raspberry Pi OS Lite (64-bit), or any systemd Linux (Windows:
+A sentinel is run once, by a person, and never touched again. On Raspberry
+Pi OS Lite (64-bit), or any systemd Linux (Windows:
 [13](13-windows-sentinels.md)):
 
-1. Install Tailscale with its official installer.
-2. Download `sentinel-linux-arm64` (or `-amd64`), `SHA256SUMS` and
-   `SHA256SUMS.sig` from the latest GitHub release, and verify them as
-   above. The install page gives the whole step as one command, which
-   refuses on a mismatch.
-3. `sudo ./sentinel install` copies the binary to `/opt/sentinel/`, creates
-   the `sentinel` and `sentinel-ssh` users, writes the systemd units (the
-   service, with its capabilities and `LoadCredentialEncrypted=` for its
-   keys, and the update helper below), tells NetworkManager (if present) to
-   leave the sentinel's interfaces alone, and sets the LED blue. It doesn't
-   start the service yet, because its keys don't exist yet.
-4. **Only if it reaches the internet over Wi-Fi**: `sudo sentinel uplink wifi
-   <network>`, which asks for the password ([05](05-sentinel-protocol.md),
-   "The sentinel's own connection").
-5. `sudo sentinel enrol XXXX-XXXX` with the code from the console. belfry's
-   address is built in, so the code is all it needs. It joins the tailnet,
-   stores the keys, and starts the service ([05](05-sentinel-protocol.md)).
-   The LED turns green.
+1. On the site's page in the console, **Add a sentinel**. The page shows
+   an enrolment code and the two lines to run.
+2. Put the program on the box: `sentinel-linux-arm64` (or `-amd64`) from
+   the latest GitHub release, verified as above, renamed `sentinel`.
+3. In that folder:
 
-`sudo sentinel uninstall` undoes all of it, including leaving the tailnet.
+   ```
+   chmod +x sentinel
+   sudo ./sentinel enrol --hub belfry.example.org ABCD-EFGH
+   ```
+
+   That is the whole installation. It enrols with belfry first, so a
+   mistyped or spent code leaves nothing installed, and then:
+   - copies the program to `/opt/sentinel/sentinel`, owned by root;
+   - makes the system user `sentinel`, with a group of its own and no
+     login;
+   - gives that user `/var/lib/sentinel` (mode 0700), which holds the
+     identity, its keys and the outbox ([05](05-sentinel-protocol.md));
+   - writes three systemd units in `/etc/systemd/system`:
+     `sentinel.service`, which runs `sentinel run` as `sentinel` with
+     `CAP_NET_ADMIN` and `CAP_NET_RAW`, restarts it whenever it stops, and
+     starts it at boot, and `sentinel-helper.path` and
+     `sentinel-helper.service`, the root helper ([04](04-the-sentinel.md),
+     "Running on the box");
+   - enables them and starts the service.
+
+   It prints where everything is. Without `sudo` it refuses before it
+   spends the code. Run on a box where a sentinel is already enrolled, it
+   refuses and says to uninstall first.
+
+Afterwards, `systemctl status sentinel` shows it running, and
+`journalctl -u sentinel -f` follows its log. The site's page in the console
+shows it heard from within a minute. After a reboot, it reports again on
+its own.
+
+**To replace the binary** before self-update exists, put the new one on the
+box and run `sudo ./sentinel install`. It swaps the program in place,
+rewrites the units if they changed, and restarts the service. On a box
+where a sentinel was enrolled by hand, as root, into `/var/lib/sentinel`,
+it adopts that identity and starts it. On a box with none, it installs and
+waits: the service starts once `sudo /opt/sentinel/sentinel enrol …`
+gives it an identity.
+
+**To remove it**, `sudo /opt/sentinel/sentinel uninstall` stops and removes
+the units, `/opt/sentinel`, `/var/lib/sentinel` with the identity, and the
+user. Nothing is kept: an identity is no use once its sentinel is retired.
+If a step fails, it carries on with the rest and says what failed, and
+running it again removes what is left.
+
+Still to come, with the milestones that need them: Tailscale and joining
+the tailnet at enrolment, `sentinel uplink wifi` for a box that reaches the
+internet over Wi-Fi ([05](05-sentinel-protocol.md), "The sentinel's own
+connection"), the `sentinel-ssh` user ([10](10-remote-access.md)), telling
+NetworkManager to leave the sentinel's interfaces alone, and the LED.
 
 ## Sentinels update themselves
 
 Unattended, because nobody will remember to visit a box in a cupboard. The
 work is split so that the service never needs root: the **service** finds,
-downloads and checks a release; a small **update helper** (a root-owned
-systemd unit, started by a `.path` unit when the service drops a release in
-its staging folder) installs it.
+downloads and checks a release; the **root helper** installs it, when the
+service asks with an `update` request ([04](04-the-sentinel.md), "Running
+on the box").
 
 1. **When**: every 6 hours, with up to an hour of random delay so a site's
    sentinels don't all update together; also on `update.check` from belfry.

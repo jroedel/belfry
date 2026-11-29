@@ -41,8 +41,8 @@
   ([05](05-sentinel-protocol.md), "Reaching belfry").
 - **A sentinel** is one static Go binary: a systemd service on a Raspberry
   Pi or any Linux box, or a Windows service on a PC. It keeps its outbox, its
-  stance and its settings in **SQLite**, and its few secrets in the
-  operating system's credential store ([05](05-sentinel-protocol.md)).
+  stance and its settings in **SQLite**, and its few secrets where only its
+  own service can read them ([05](05-sentinel-protocol.md)).
 
 ## Why these choices
 
