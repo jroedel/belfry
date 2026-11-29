@@ -36,6 +36,13 @@ type declaredView struct {
 	HasDraft     bool
 	DraftChanges []changeRow
 	Findings     []changeRow
+	// Seen is how often each drafted item was seen, from adoption.
+	Seen []changeRow
+
+	// Ready is whether the sentinels have reported long enough to draft
+	// from; Hours is how long they have.
+	Ready declaredbus.Readiness
+	Hours int
 
 	// Diff is between versions From and To, when asked for.
 	Diff     []changeRow
@@ -81,7 +88,19 @@ func (a app) declared(w http.ResponseWriter, r request) {
 		v.Next = v.Draft.Base + 1
 		v.DraftChanges = changeRows(declaredbus.Diff(v.Current.Doc, v.Draft.Doc), v.Names)
 		for _, f := range v.Draft.Findings {
-			v.Findings = append(v.Findings, changeRow{Part: f.Part.String(), Item: where(f.Part, f.Sentinel, f.Item, v.Names), To: f.Says})
+			row := changeRow{Part: f.Part.String(), Item: where(f.Part, f.Sentinel, f.Item, v.Names), To: f.Says}
+			if f.Seen {
+				v.Seen = append(v.Seen, row)
+			} else {
+				v.Findings = append(v.Findings, row)
+			}
+		}
+	} else if v.Admin {
+		if v.Ready, err = a.Declared.Ready(r.ctx(), a.Now(), r.access, id); !a.answer(w, r, "reading when sentinels started reporting", err) {
+			return
+		}
+		if !v.Ready.Since.IsZero() {
+			v.Hours = int(a.Now().Sub(v.Ready.Since).Hours())
 		}
 	}
 
@@ -162,6 +181,20 @@ func (a app) approveDeclared(w http.ResponseWriter, r request) {
 	}
 	_, err := a.Declared.Approve(r.ctx(), a.Now(), r.person, r.access, id, r.PostFormValue("note"), r.PostFormValue("authorised") == "1")
 	if !a.answer(w, r, "approving the declared state", err) {
+		return
+	}
+	see(w, r, "/sites/"+id.String()+"/declared")
+}
+
+// adoptDeclared drafts the declared state from what the site's sentinels
+// reported; anyway=1 drafts before a day of reports.
+func (a app) adoptDeclared(w http.ResponseWriter, r request) {
+	id, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+	_, err := a.Declared.Adopt(r.ctx(), a.Now(), r.person, r.access, id, r.PostFormValue("anyway") == "1")
+	if !a.answer(w, r, "drafting the declared state", err) {
 		return
 	}
 	see(w, r, "/sites/"+id.String()+"/declared")

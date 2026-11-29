@@ -3,6 +3,10 @@
 <h1>{{.Data.Site.Name}}</h1>
 <p class="muted">Time zone {{.Data.Site.TimeZone}} · <a href="/sites/{{.Data.Site.ID}}/alerts">Alerts</a> · <a href="/sites/{{.Data.Site.ID}}/declared">Declared state</a> · <a href="/sites/{{.Data.Site.ID}}/probes">Probe targets</a> · <a href="/audit?site={{.Data.Site.ID}}">Audit log</a></p>
 
+{{if .Data.Adopt}}
+<p class="notice">The sentinels have reported for a day: belfry can draft this site's <a href="/sites/{{.Data.Site.ID}}/declared">declared state</a> from what they saw, for you to review and approve.</p>
+{{end}}
+
 {{with .Data.Alerts}}
 <h2>Open alerts</h2>
 <ul>

@@ -14,6 +14,12 @@
   <tbody>{{range .}}<tr><td>{{.Item}}</td><td>{{.To}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
+{{with .Data.Seen}}
+<h3>How often each item was seen</h3>
+<table>
+  <tbody>{{range .}}<tr><td>{{.Item}}</td><td class="muted">{{.To}}</td></tr>{{end}}</tbody>
+</table>
+{{end}}
 <h3>What it changes</h3>
 {{template "changes" .Data.DraftChanges}}
 {{if .Data.Admin}}
@@ -31,7 +37,13 @@
 {{end}}
 </div>
 {{else if .Data.Admin}}
-<p><a href="/sites/{{.Data.Site.ID}}/declared/draft">{{if .Data.Current.Number}}Change the declared state{{else}}Declare this site's state{{end}}</a></p>
+<form class="stack wide" method="post" action="/sites/{{.Data.Site.ID}}/declared/adopt">
+  <p>{{if .Data.Current.Number}}Draft again from the last week of what the sentinels reported: the current version plus anything new.{{else}}Draft the declared state from the last week of what the sentinels reported, then review it before approving.{{end}}
+  {{if .Data.Ready.Since.IsZero}}<span class="muted">They have reported nothing in the last week yet.</span>{{else if not .Data.Ready.Ready}}<span class="muted">They have reported for {{.Data.Hours}} hours; a draft is better after a day.</span>{{end}}</p>
+  {{if and (not .Data.Ready.Ready) (not .Data.Ready.Since.IsZero)}}<label><span><input type="checkbox" name="anyway" value="1"> Draft anyway</span></label>{{end}}
+  <div class="actions"><button>Draft from what the sentinels saw</button></div>
+</form>
+<p><a href="/sites/{{.Data.Site.ID}}/declared/draft">{{if .Data.Current.Number}}Or change it by hand{{else}}Or declare it by hand{{end}}</a></p>
 {{end}}
 
 {{with .Data.Current}}

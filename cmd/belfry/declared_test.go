@@ -1,12 +1,16 @@
 package main
 
 import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jroedel/belfry/business/domain/auditbus"
+	"github.com/jroedel/belfry/business/wire"
 )
 
 func TestAnAdminDeclaresTheSiteAndClaudeReadsIt(t *testing.T) {
@@ -16,7 +20,7 @@ func TestAnAdminDeclaresTheSiteAndClaudeReadsIt(t *testing.T) {
 	siteID := strings.TrimPrefix(site, "/sites/")
 	hall, _ := s.enrol(owner, site, "a-hall")
 
-	if _, body := s.do("GET", site+"/declared", nil, owner); !strings.Contains(body, "Nothing is declared yet") || !strings.Contains(body, "Declare this site's state") {
+	if _, body := s.do("GET", site+"/declared", nil, owner); !strings.Contains(body, "Nothing is declared yet") || !strings.Contains(body, "Or declare it by hand") {
 		t.Fatalf("a new site's declared state page:\n%s", body)
 	}
 	if resp, body := s.do("GET", site+"/declared/draft", nil, owner); resp.StatusCode != http.StatusOK || !strings.Contains(body, ">a-hall</option>") {
@@ -117,5 +121,47 @@ func TestAnAdminDeclaresTheSiteAndClaudeReadsIt(t *testing.T) {
 	}
 	if len(diff.Changes) != 1 || diff.Changes[0].Field != "vlan" || diff.Changes[0].Observed.To != "20" {
 		t.Errorf("the changes from 1 to 2 = %+v", diff)
+	}
+}
+
+func TestAnAdminDraftsTheDeclaredStateFromReports(t *testing.T) {
+	s := newServer(t, nil)
+	owner := s.owner()
+	site := s.createSite(owner, "Site A")
+	hall, priv := s.enrol(owner, site, "a-hall")
+
+	if resp, body := s.do("POST", site+"/declared/adopt", nil, owner); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "reported nothing") {
+		t.Errorf("drafting with no reports = %d:\n%s", resp.StatusCode, body)
+	}
+
+	now := time.Now().UTC()
+	batch, _ := json.Marshal(wire.Batch{
+		Protocol: wire.Protocol, Sentinel: hall.Sentinel, Version: "v0.1.1",
+		Items: []wire.Item{
+			{Seq: 1, Kind: "link", At: now.Add(-2 * time.Hour), Iface: "eth0", State: jsontext.Value(`{"up":true,"carrier":true,"addresses":["192.0.2.10/24"],"gateway":"192.0.2.1","speed_mbps":1000,"duplex":"full"}`)},
+			{Seq: 2, Kind: "scan", At: now.Add(-time.Hour), Iface: "wlan0", APs: jsontext.Value(`[{"ssid":"a-hall","bssid":"00:00:5e:00:53:01","band":"5","signal_dbm":-50,"security":"wpa2-psk","pmf":"capable"}]`)},
+		},
+	})
+	if resp, body := s.call("POST", wire.PathBatch, batch, true, hall.Sentinel, priv); resp.StatusCode != http.StatusOK {
+		t.Fatalf("the batch = %d: %s", resp.StatusCode, body)
+	}
+
+	if _, body := s.do("GET", site, nil, owner); strings.Contains(body, "reported for a day") {
+		t.Error("the site page offers adoption after two hours")
+	}
+	if _, body := s.do("GET", site+"/declared", nil, owner); !strings.Contains(body, "Draft anyway") || !strings.Contains(body, "reported for 2 hours") {
+		t.Errorf("the declared state page after two hours:\n%s", body)
+	}
+	if resp, _ := s.do("POST", site+"/declared/adopt", nil, owner); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("drafting after two hours = %d; want 422", resp.StatusCode)
+	}
+	if resp, _ := s.do("POST", site+"/declared/adopt", url.Values{"anyway": {"1"}}, owner); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("drafting anyway = %d", resp.StatusCode)
+	}
+	_, body := s.do("GET", site+"/declared", nil, owner)
+	for _, want := range []string{"A draft is waiting", "How often each item was seen", "heard in 100% of scans", "a-hall eth0"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the drafted page doesn't show %q", want)
+		}
 	}
 }

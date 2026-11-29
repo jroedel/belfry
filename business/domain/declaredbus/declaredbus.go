@@ -36,6 +36,8 @@ var (
 	ErrNoDraft = errors.New("no draft")
 )
 
+func isNoDraft(err error) bool { return errors.Is(err, ErrNoDraft) }
+
 // maxNote caps an approval's note.
 const maxNote = 2000
 
@@ -74,11 +76,15 @@ type Draft struct {
 // Finding is something adoption saw that shouldn't be declared as normal
 // without a look: one name heard with two securities, a wired link at
 // 10 Mbit/s (docs/06, "Adopt, then review").
+//
+// Seen marks a note that is not a finding, only how often a drafted item
+// was seen ("heard in 96% of scans, at best −52 dBm"), for the reviewer.
 type Finding struct {
 	Part     Part      `json:"part"`
 	Sentinel uuid.UUID `json:"sentinel,omitzero"`
 	Item     string    `json:"item,omitzero"`
 	Says     string    `json:"says"`
+	Seen     bool      `json:"seen,omitzero"`
 }
 
 // Storer is what declaredbus needs from storage.
@@ -104,6 +110,15 @@ type Storer interface {
 	// Sentinels is every sentinel the site has had, retired ones too: a
 	// version may still name one.
 	Sentinels(ctx context.Context, siteID uuid.UUID) ([]uuid.UUID, error)
+
+	// Earliest is the time of the site's oldest link or scan since since;
+	// zero for none.
+	Earliest(ctx context.Context, siteID uuid.UUID, since time.Time) (time.Time, error)
+	// Links is the site's link rows since since, with the row each
+	// interface was last in before then, by sentinel, interface and time.
+	Links(ctx context.Context, siteID uuid.UUID, since time.Time) ([]LinkRow, error)
+	// Scans is the site's scans since since.
+	Scans(ctx context.Context, siteID uuid.UUID, since time.Time) ([]ScanRow, error)
 }
 
 // InTx runs fn in one transaction.
