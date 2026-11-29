@@ -38,7 +38,14 @@ admin. The Alerts screen at `/sites/<site>/alerts` lists every open alert
 and those of the last 30 days, with who acknowledged each and when it
 cleared. Below them are the site's rules: an admin turns each one off or on,
 sets its minutes, or goes back to belfry's rules, and a viewer sees them as
-a table. Subscriptions and quiet hours come with alert mail.
+a table.
+
+**Alert mail settings** are on the person's own page, `/me`: each site
+they see, with its mail on or off (and whether that is the default for
+their role), and one span of quiet hours. An alert email's acknowledge link
+opens `/alerts/acknowledge`, which needs no sign-in: it shows the alert and
+an *Acknowledge* button, and pressing the button acknowledges it
+([07](07-events-and-alerts.md), "Email, as built").
 
 Viewers see the same screens without the buttons.
 

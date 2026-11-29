@@ -108,8 +108,7 @@ declared state or stances and arrive with them.
   site page lists them, and its Alerts page lists every open alert plus
   those of the last 30 days. Claude reads them with the `alerts` tool, and
   in `list_sites` and `site_status` ([08](08-claude-and-mcp.md)).
-- **Not yet.** belfry sends no mail about alerts, and has no reminders,
-  subscriptions or quiet hours. Those arrive in the next change.
+- **Mail** is described under "Email, as built" below.
 
 ## Email
 
@@ -137,10 +136,54 @@ Email bodies carry what the events say, which can include network names
 heard over the air. Those are **data**: escaped, never rendered as links
 ([12](12-threat-model-and-privacy.md)).
 
+### Email, as built
+
+- **Who.** Each person chooses per site on their own page (`/me`). Without
+  a choice, **owners and the site's admins are subscribed and viewers are
+  not**. Owners count because they act as admins of every site, and a site's
+  creator is an owner who holds no role there; otherwise nobody would hear
+  of a new site's alerts. Disabled people, and people who can no longer see
+  the site, get nothing. Whoever is subscribed when an alert is first seen
+  hears about it to the end; subscribing later doesn't bring old alerts, and
+  unsubscribing stops the rest.
+- **When.** belfry checks for mail every minute, right after the alert
+  rules, so an alert is mailed in the minute it opens. Each person gets:
+  - one message when it opens;
+  - a reminder 12 hours after the last message while nobody has
+    acknowledged it, at most twice;
+  - one message when it clears.
+  An alert first seen more than a day after it opened (belfry was down) is
+  not mailed.
+- **Quiet hours.** Each person may set one span, such as 22:00 to 07:00,
+  read in each site's own time zone. Mail that comes due inside it waits
+  until it ends. Only an urgent alert's opening message and its reminders
+  break through. An alert that opened and cleared inside the span arrives as
+  one message, "Opened and cleared". Changing subscriptions or quiet hours
+  is a person's own setting and is not written to a site's audit log.
+- **What.** Plain text only. The subject is *"site A · a-hall: the gateway
+  failing on eth0"*, with "Reminder:", "Cleared:", "Opened and cleared:" or
+  "Urgent:" in front. The body gives the times in the site's time zone, the
+  episode's latest five event types and times (not their bodies), a link to
+  the site's Alerts page, a link to `/me`, and a note that the reported
+  text is data. The summary carries what a sentinel reported (targets,
+  interfaces, versions), so belfry takes its addresses apart (`http[:]//`,
+  `www[.]`) before a mail client can make links of them.
+- **The acknowledge link.** Each opening message and reminder sent to an
+  owner or admin carries one; a viewer's doesn't. It is single use, works
+  for 7 days, is bound to the person it was sent to, and is kept only as a
+  hash. Opening it shows the alert and a button, and changes nothing, so a
+  mail scanner that fetches it acknowledges nothing. Pressing the button
+  acknowledges as that person, **without signing in**: the link is the
+  credential, as an invitation's is. It is refused if the person has since
+  stopped being an admin of the site, or has been disabled. The audit entry
+  is `alert.acknowledge` with the reason "by the link in an alert's email".
+  A link that is wrong, spent or expired gets one answer, which says to
+  acknowledge in the console instead.
+- **Later.** The daily digest, and a daily "all quiet" message, are not
+  built.
+
 ## Open questions
 
 - Are the default thresholds right? They should be tuned on the first real
   site and then fixed in the defaults.
-- Should acknowledgement by email link require being signed in? A signed
-  single-use link is convenient; signing in is safer.
 - Is a daily "all quiet" mail useful, so silence isn't mistaken for health?

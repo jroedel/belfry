@@ -63,17 +63,18 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	}
 
 	for name, file := range map[string]string{
-		"sites":      "templates/sites.html",
-		"site":       "templates/site.html",
-		"audit":      "templates/audit.html",
-		"invitation": "templates/invitation.html",
-		"problem":    "templates/problem.html",
-		"enrolment":  "templates/enrolment.html",
-		"sentinel":   "templates/sentinel.html",
-		"remove":     "templates/remove.html",
-		"probes":     "templates/probes.html",
-		"me":         "templates/me.html",
-		"alerts":     "templates/alerts.html",
+		"sites":       "templates/sites.html",
+		"site":        "templates/site.html",
+		"audit":       "templates/audit.html",
+		"invitation":  "templates/invitation.html",
+		"problem":     "templates/problem.html",
+		"enrolment":   "templates/enrolment.html",
+		"sentinel":    "templates/sentinel.html",
+		"remove":      "templates/remove.html",
+		"probes":      "templates/probes.html",
+		"me":          "templates/me.html",
+		"alerts":      "templates/alerts.html",
+		"acknowledge": "templates/acknowledge.html",
 	} {
 		if err := cfg.Pages.Add(name, templates, file); err != nil {
 			return err
@@ -109,6 +110,14 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("GET /me", a.signedIn(a.me))
 	mux.Handle("POST /me/keys", a.signedIn(a.createKey))
 	mux.Handle("POST /me/keys/{key}/revoke", a.signedIn(a.revokeKey))
+	mux.Handle("POST /me/subscriptions/{site}", a.signedIn(a.subscribe))
+	mux.Handle("POST /me/quiet", a.signedIn(a.setQuiet))
+
+	// An alert email's acknowledge link (docs/07): the token is the
+	// credential, so these need no session. The GET only shows the alert,
+	// so a mail scanner that fetches the link acknowledges nothing.
+	mux.HandleFunc("GET /alerts/acknowledge", a.ackLink)
+	mux.HandleFunc("POST /alerts/acknowledge", a.ackByLink)
 
 	// The invitation page is open to anyone holding the link: it shows
 	// whom the invitation is for and offers a code to that address.

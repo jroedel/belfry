@@ -23,6 +23,7 @@ import (
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/domain/userbus"
+	"github.com/jroedel/belfry/foundation/mail"
 	"github.com/jroedel/belfry/foundation/pgdb"
 )
 
@@ -136,6 +137,37 @@ type Storer interface {
 	SiteAlerts(ctx context.Context, siteID uuid.UUID, since time.Time, limit int) ([]Alert, error)
 	// OpenCounts is how many alerts each site has open.
 	OpenCounts(ctx context.Context) (map[uuid.UUID]int, error)
+
+	// Mail (notify.go).
+
+	// Unnotified is every alert Notify hasn't seen yet.
+	Unnotified(ctx context.Context) ([]Alert, error)
+	// Subscribers is who wants a site's alert mail now: subscribed by
+	// choice or by default, able to see the site, and not disabled.
+	Subscribers(ctx context.Context, siteID uuid.UUID) ([]uuid.UUID, error)
+	// Notified marks an alert seen and makes a delivery for each person.
+	Notified(ctx context.Context, alertID uuid.UUID, at time.Time, people []uuid.UUID) error
+	// Pending is every delivery that may owe a message, of alerts opened
+	// since since.
+	Pending(ctx context.Context, since time.Time) ([]Pending, error)
+	// MarkSent records a message sent.
+	MarkSent(ctx context.Context, alertID, personID uuid.UUID, m Mark, at time.Time) error
+	// EpisodeEvents is an episode's latest events, newest first.
+	EpisodeEvents(ctx context.Context, sentinelID uuid.UUID, episode string, limit int) ([]Event, error)
+
+	InsertAckLink(ctx context.Context, l AckLink) error
+	// AckLink reads a link with its alert, its site's name and its person.
+	AckLink(ctx context.Context, id uuid.UUID) (AckLink, LinkView, error)
+	// UseAckLink spends an unspent link in one statement, and reports
+	// whether it did.
+	UseAckLink(ctx context.Context, id uuid.UUID, at time.Time) (bool, error)
+
+	// Subscriptions is the person's choices, by site; a site with none
+	// uses the default.
+	Subscriptions(ctx context.Context, personID uuid.UUID) (map[uuid.UUID]bool, error)
+	SetSubscription(ctx context.Context, personID, siteID uuid.UUID, on bool, at time.Time) error
+	Quiet(ctx context.Context, personID uuid.UUID) (*Quiet, error)
+	SetQuiet(ctx context.Context, personID uuid.UUID, q *Quiet) error
 }
 
 // InTx runs fn in one transaction.
@@ -143,15 +175,27 @@ type InTx func(ctx context.Context, fn func(tx pgdb.DB) error) error
 
 // Business is alerts.
 type Business struct {
-	log    *slog.Logger
-	storer Storer
-	audit  *auditbus.Business
-	inTx   InTx
+	log     *slog.Logger
+	storer  Storer
+	audit   *auditbus.Business
+	inTx    InTx
+	mail    mail.Sender
+	baseURL string
+
+	// accessOf is sitebus's Access, for an acknowledge link's person
+	// (UseAccess).
+	accessOf func(ctx context.Context, personID uuid.UUID) (sitebus.Access, error)
 }
 
-// New is a Business.
-func New(log *slog.Logger, storer Storer, audit *auditbus.Business, inTx InTx) *Business {
-	return &Business{log: log, storer: storer, audit: audit, inTx: inTx}
+// New is a Business that mails through sender, with links to baseURL.
+func New(log *slog.Logger, storer Storer, audit *auditbus.Business, inTx InTx, sender mail.Sender, baseURL string) *Business {
+	return &Business{log: log, storer: storer, audit: audit, inTx: inTx, mail: sender, baseURL: baseURL}
+}
+
+// UseAccess gives alerts what a person may do at each site, for checking
+// that an acknowledge link's person may still acknowledge.
+func (b *Business) UseAccess(f func(ctx context.Context, personID uuid.UUID) (sitebus.Access, error)) {
+	b.accessOf = f
 }
 
 // recentFor is how far back the console's list of a site's alerts goes.
@@ -211,24 +255,7 @@ func (b *Business) acknowledge(ctx context.Context, now time.Time, actor userbus
 	}
 
 	err = b.inTx(ctx, func(tx pgdb.DB) error {
-		store := b.storer.WithTx(tx)
-		ok, err := store.Acknowledge(ctx, alertID, actor.ID, now)
-		if err != nil || !ok {
-			return err
-		}
-		if clearsOnAcknowledge(al.Rule) {
-			if err := store.Clear(ctx, alertID, now); err != nil {
-				return err
-			}
-		}
-		return b.audit.NewWithTx(tx).Record(ctx, auditbus.Entry{
-			Actor:      auditbus.Actor{Kind: auditbus.ActorPerson, ID: actor.ID.String(), Label: actor.Label()},
-			Verb:       auditbus.AlertAcknowledge,
-			SiteID:     siteID,
-			ObjectType: "alert",
-			ObjectID:   alertID.String(),
-			Before:     auditbus.JSON(map[string]string{"rule": al.Rule.String(), "summary": al.Summary}),
-		})
+		return b.acknowledgeIn(ctx, tx, b.storer.WithTx(tx), now, actor, al, "")
 	})
 	if err != nil {
 		return fmt.Errorf("acknowledging an alert: %w", err)

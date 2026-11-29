@@ -357,3 +357,71 @@ func TestAlertsInTheConsole(t *testing.T) {
 		t.Errorf("after saving the rules, the page shows:\n%s", page)
 	}
 }
+
+// An alert's email reaches the owner with a link that works signed out:
+// opening it shows the alert and changes nothing, confirming acknowledges
+// it once. The owner's page turns the mail off and sets quiet hours.
+func TestAlertMailAndItsLink(t *testing.T) {
+	s := newServer(t, nil)
+	owner := s.owner()
+	site := s.createSite(owner, "Site A")
+
+	_, page := s.do("POST", site+"/sentinels", url.Values{"name": {"a-office"}, "profile": {"pi5"}}, owner)
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	req, _ := json.Marshal(wire.EnrolRequest{Code: enrolmentCode(page), SignKey: pub, SealKey: make([]byte, 32), Version: "v0.1.0", OS: "linux", Arch: "arm64"})
+	resp, body := s.call("POST", wire.PathEnrol, req, false, "", nil)
+	var enrolled wire.EnrolAnswer
+	if resp.StatusCode != http.StatusCreated || json.Unmarshal(body, &enrolled) != nil {
+		t.Fatalf("enrolling = %d: %s", resp.StatusCode, body)
+	}
+	batch, _ := json.Marshal(wire.Batch{
+		Protocol: wire.Protocol, Sentinel: enrolled.Sentinel, Version: "v0.1.0",
+		Items: []wire.Item{{Seq: 1, Kind: "event", At: time.Now(), Type: "sentinel.update_rolled_back", Body: jsontext.Value(`{"from":"v0.1.0","to":"v0.1.1"}`)}},
+	})
+	if resp, body := s.call("POST", wire.PathBatch, batch, true, enrolled.Sentinel, priv); resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST %s = %d: %s", wire.PathBatch, resp.StatusCode, body)
+	}
+
+	before := s.mail.Len()
+	if _, _, err := s.alerts.Evaluate(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if sent, err := s.alerts.Notify(t.Context(), time.Now()); err != nil || sent != 1 {
+		t.Fatalf("notify sent %d, %v", sent, err)
+	}
+	m, _ := s.awaitMail(before)
+	link := regexp.MustCompile(`https://belfry\.example\.org(/alerts/acknowledge\?token=\S+)`).FindStringSubmatch(m.Text)
+	if m.To != "owner@example.org" || link == nil {
+		t.Fatalf("the alert's message to %q:\n%s", m.To, m.Text)
+	}
+
+	resp, page = s.do("GET", link[1], nil, "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(page, "Acknowledge this alert?") || !strings.Contains(page, `class="status open"`) {
+		t.Fatalf("opening the link signed out = %d:\n%s", resp.StatusCode, page)
+	}
+	token, _ := url.QueryUnescape(strings.TrimPrefix(link[1], "/alerts/acknowledge?token="))
+	resp, page = s.do("POST", "/alerts/acknowledge", url.Values{"token": {token}}, "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(page, "You acknowledged this alert") || !strings.Contains(page, `class="status cleared"`) {
+		t.Fatalf("confirming = %d:\n%s", resp.StatusCode, page)
+	}
+	if resp, _ := s.do("POST", "/alerts/acknowledge", url.Values{"token": {token}}, ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("confirming twice = %d; want 404", resp.StatusCode)
+	}
+
+	resp, page = s.do("GET", "/me", nil, owner)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(page, "(the default)") || !strings.Contains(page, "Stop mail") {
+		t.Fatalf("the owner's page = %d:\n%s", resp.StatusCode, page)
+	}
+	if resp, _ := s.do("POST", "/me/subscriptions/"+strings.TrimPrefix(site, "/sites/"), url.Values{"on": {"0"}}, owner); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("stopping mail = %d", resp.StatusCode)
+	}
+	if resp, _ := s.do("POST", "/me/quiet", url.Values{"start": {"22:00"}, "end": {"25:00"}}, owner); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("a time that isn't one = %d; want 422", resp.StatusCode)
+	}
+	if resp, _ := s.do("POST", "/me/quiet", url.Values{"start": {"22:00"}, "end": {"07:00"}}, owner); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("setting quiet hours = %d", resp.StatusCode)
+	}
+	if _, page := s.do("GET", "/me", nil, owner); !strings.Contains(page, "Mail me") || !strings.Contains(page, `value="22:00"`) || !strings.Contains(page, `value="07:00"`) {
+		t.Errorf("after the changes, the owner's page:\n%s", page)
+	}
+}

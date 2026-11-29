@@ -62,12 +62,12 @@ func newServerWith(t *testing.T, ready func(context.Context) error, f oauth.Fetc
 	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
 	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), "https://belfry.example.org")
 	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
-	connect(log, sites, sentinels)
-	alerts := alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool))
+	rec := &mail.Recorder{}
+	alerts := alertbus.New(log, alertdb.New(pool), audit, pgdb.Transactor(pool), rec, testBase)
+	connect(log, sites, sentinels, alerts)
 	if err := sentinels.KeepPartitions(t.Context(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	rec := &mail.Recorder{}
 
 	if ready == nil {
 		ready = func(context.Context) error { return nil }

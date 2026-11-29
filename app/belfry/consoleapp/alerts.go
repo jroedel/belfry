@@ -1,10 +1,12 @@
 package consoleapp
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/jroedel/belfry/app/sdk/page"
 	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 )
@@ -119,4 +121,52 @@ func openAlerts(list []alertbus.Alert) []alertbus.Alert {
 		}
 	}
 	return out
+}
+
+// Acknowledging from an alert's email ---------------------------------------
+
+type ackView struct {
+	View  alertbus.LinkView
+	Token string
+	Done  bool
+}
+
+// ackLink shows the alert a link is for, and a button to acknowledge it.
+func (a app) ackLink(w http.ResponseWriter, r *http.Request) {
+	token := r.URL.Query().Get("token")
+	view, err := a.Alerts.ByLink(r.Context(), a.Now(), token)
+	if a.linkFailed(w, r, err) {
+		return
+	}
+	a.Pages.Render(w, r, http.StatusOK, "acknowledge", page.View{Title: "Acknowledge an alert", Data: ackView{View: view, Token: token}})
+}
+
+// ackByLink acknowledges as the person the link was sent to.
+func (a app) ackByLink(w http.ResponseWriter, r *http.Request) {
+	view, err := a.Alerts.AcknowledgeByLink(r.Context(), a.Now(), r.PostFormValue("token"))
+	if a.linkFailed(w, r, err) {
+		return
+	}
+	view.Alert, _ = a.Alerts.Reread(r.Context(), view.Alert)
+	a.Pages.Render(w, r, http.StatusOK, "acknowledge", page.View{Title: "Acknowledged", Data: ackView{View: view, Done: true}})
+}
+
+// linkFailed answers a link that doesn't work. Every way a link can fail
+// to work (wrong, spent, expired) reads the same, so the page says nothing
+// a guesser could use.
+func (a app) linkFailed(w http.ResponseWriter, r *http.Request, err error) bool {
+	msg, status := "", http.StatusOK
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, alertbus.ErrNotFound):
+		status, msg = http.StatusNotFound, "This link doesn't work: it was used already, it is more than 7 days old, or it isn't whole. Open the alert in belfry and acknowledge it there."
+	case errors.Is(err, sitebus.ErrForbidden):
+		status, msg = http.StatusForbidden, "You are no longer an admin of this site, so you can't acknowledge its alerts. Ask one of its admins."
+	default:
+		a.fail(w, r, "acknowledging by link", err)
+		return true
+	}
+	a.Pages.Render(w, r, status, "problem", page.View{Title: "Not done", Data: problemView{Message: msg}})
+	return true
 }

@@ -210,6 +210,3 @@ whatever it names.
   choice; check that its dependencies are few.
 - How is a second owner made: by an owner on the console, or only by the
   operator? Until it is decided, the bootstrap makes the only owner.
-- Should viewers' alert subscriptions be per person (opt in) or per site (all
-  viewers get them)? [07](07-events-and-alerts.md) assumes per person, with
-  admins subscribed by default.
