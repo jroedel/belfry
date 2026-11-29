@@ -24,3 +24,8 @@ var ErrUnsupported = errors.New("configuring an interface is built for Linux onl
 // own choice: far above what DHCP clients and NetworkManager use (up to
 // 600 for Wi-Fi).
 const TestMetric = 4000
+
+// AllMetric is the metric for a default route that must win over every
+// other: below what DHCP clients and NetworkManager use (100 and up), so
+// all of the machine's traffic takes it.
+const AllMetric = 10

@@ -257,10 +257,10 @@ without root. The parameters, as `stance.set` carries them
 stance radio), `network`, `band`, `bssids`, `security` (`open`, `owe`,
 `wpa2-psk`, `wpa3-sae`, `wpa3-transition`; empty tries WPA2 and WPA3 with a
 password, open without), `fast_roaming` (on only, off only, or as offered),
-`pmf` (`required`, `capable`, `off`) and `mac` (`own` or `random`).
-Enterprise networks and `path: all` are refused before the stance starts;
-so is a stance with no Wi-Fi radio to spare, or one that needs a password
-and carries none.
+`pmf` (`required`, `capable`, `off`) and `mac` (`own` or `random`), and
+`path` (`test`, or `all`). Enterprise networks are refused before the
+stance starts; so is a stance with no Wi-Fi radio to spare, or one that
+needs a password and carries none.
 
 - Every attempt is reported as it happens: `join.attempt` (`network`,
   `bssid`, `band`), then a `join.phase` for each of `auth`, `assoc`,
@@ -284,6 +284,16 @@ and carries none.
   with the minute's batch.
 - When the stance ends, the sentinel leaves the network, takes the address
   off and gives the lease back.
+- **`path: all`, as built**, puts the default route on the radio at metric
+  10, below what DHCP clients and NetworkManager use, so all of the
+  machine's traffic takes it, belfry's included, and drops the
+  connections to belfry made the old way. If belfry hasn't answered over
+  it 2 minutes after the route went on, the sentinel leaves the network,
+  which takes the route off, and reports `stance.reverted` with
+  `unreachable` the way it was connected before. The stance's offline
+  limit is 2 minutes. The radio is still one the sentinel has to spare:
+  moving the radio that carries the sentinel's own connection waits for
+  the Windows sentinel ([13](13-windows-sentinels.md)).
 
 ### Segmentation on a trunk port
 

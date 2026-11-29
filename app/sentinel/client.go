@@ -191,6 +191,14 @@ func (c *Client) Ack(ctx context.Context, acks []wire.Ack) error {
 	return c.do(ctx, http.MethodPost, wire.PathAck, body, false, true, nil)
 }
 
+// Moved drops the connections kept open to belfry, so the next request
+// dials again and takes the machine's routes as they are now: after a
+// connect with path: all has moved everything onto a new connection.
+func (c *Client) Moved() {
+	c.http.CloseIdleConnections()
+	c.poll.CloseIdleConnections()
+}
+
 // SyncClock asks belfry the time, so a sentinel with a bad clock signs its
 // first batch with a good one.
 func (c *Client) SyncClock(ctx context.Context) error {

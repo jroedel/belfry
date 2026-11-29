@@ -223,6 +223,7 @@ func TestClaudeConnectsASentinel(t *testing.T) {
 		"no reason":                     {map[string]any{"network": "HOME-GUEST"}, "reason"},
 		"a band it isn't declared on":   {map[string]any{"network": "HOME-MAIN", "band": "6", "reason": "r"}, "declared on 2.4 and 5 GHz only"},
 		"too long":                      {map[string]any{"network": "HOME-GUEST", "reason": "r", "minutes": 300}, "from 5 minutes to 4 hours"},
+		"a path that isn't":             {map[string]any{"network": "HOME-GUEST", "reason": "r", "path": "everywhere"}, "path is test"},
 	} {
 		if _, msg := connect(c.args); !strings.Contains(msg, c.want) {
 			t.Errorf("%s: %q; want it to say %q", name, msg, c.want)

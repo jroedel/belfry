@@ -54,11 +54,26 @@ var (
 	errStanceOffline  = errors.New("offline")
 )
 
-// running is the stance that runs now.
+// running is the stance that runs now, and how long it outlasts losing
+// belfry.
 type running struct {
 	set    wire.StanceSet
+	limit  time.Duration
 	cancel context.CancelCauseFunc
 	done   chan struct{}
+}
+
+// allOfflineLimit is a path: all connect's offline limit: everything goes
+// over the new connection, so losing belfry means losing it (docs/04).
+const allOfflineLimit = 2 * time.Minute
+
+// stanceLimit is set's own offline limit, 0 for the sentinel's.
+func stanceLimit(set wire.StanceSet) time.Duration {
+	var p wire.ConnectParams
+	if set.Stance == wire.StanceConnect && json.Unmarshal(set.Params, &p) == nil && p.Path == "all" {
+		return allOfflineLimit
+	}
+	return 0
 }
 
 // StanceActive reports whether an active stance runs, which an update
@@ -111,7 +126,7 @@ func (r *Runner) startStance(ctx context.Context, set wire.StanceSet) string {
 
 	sctx, cancel := context.WithCancelCause(ctx)
 	sctx, stopTimer := context.WithDeadlineCause(sctx, set.Until, errStanceTimer)
-	run := &running{set: set, cancel: cancel, done: make(chan struct{})}
+	run := &running{set: set, limit: stanceLimit(set), cancel: cancel, done: make(chan struct{})}
 
 	r.stanceMu.Lock()
 	r.active = run
@@ -143,6 +158,8 @@ func (r *Runner) startStance(ctx context.Context, set wire.StanceSet) string {
 			emit(stanceEvent("stance.reverted", set, map[string]any{"why": "timer"}))
 		case errors.Is(cause, errStanceOffline):
 			emit(stanceEvent("stance.reverted", set, map[string]any{"why": "offline"}))
+		case errors.Is(err, errUnreachable):
+			emit(stanceEvent("stance.reverted", set, map[string]any{"why": "unreachable"}))
 		case err != nil:
 			emit(stanceEvent("stance.ended", set, map[string]any{"why": "finished", "error": err.Error()}))
 		default:
@@ -255,6 +272,9 @@ func (r *Runner) revertLeftover() {
 // contact records that belfry answered just now.
 func (r *Runner) contact() { r.lastContact.Store(time.Now().UnixNano()) }
 
+// LastContact is when belfry last answered.
+func (r *Runner) LastContact() time.Time { return time.Unix(0, r.lastContact.Load()) }
+
 // watchOffline reverts the running stance once belfry hasn't answered for
 // longer than the offline limit, until ctx ends.
 func (r *Runner) watchOffline(ctx context.Context) {
@@ -270,10 +290,20 @@ func (r *Runner) watchOffline(ctx context.Context) {
 			return
 		case <-tick.C:
 		}
-		if !r.StanceActive() || time.Since(time.Unix(0, r.lastContact.Load())) <= limit {
+		r.stanceMu.Lock()
+		run := r.active
+		r.stanceMu.Unlock()
+		if run == nil {
 			continue
 		}
-		r.Log.Warn("belfry has been out of reach too long; the stance reverts", "limit", limit)
+		cur := limit
+		if run.limit > 0 {
+			cur = min(cur, run.limit)
+		}
+		if time.Since(time.Unix(0, r.lastContact.Load())) <= cur {
+			continue
+		}
+		r.Log.Warn("belfry has been out of reach too long; the stance reverts", "limit", cur)
 		r.endStance(errStanceOffline)
 	}
 }

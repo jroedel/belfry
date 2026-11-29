@@ -72,6 +72,7 @@ type connectRig struct {
 	radio   *fakeRadio
 	key     *ecdh.PrivateKey
 	applied []string
+	metric  atomic.Uint32
 	undone  atomic.Int32
 	release atomic.Int32
 	stopped chan struct{}
@@ -100,9 +101,7 @@ func newConnectRig(t *testing.T) *connectRig {
 		Release: func(string, dhcp4.Lease) error { g.release.Add(1); return nil },
 		Apply: func(iface string, addr netip.Prefix, gw netip.Addr, metric uint32) (func() error, error) {
 			g.applied = append(g.applied, iface, addr.String(), gw.String())
-			if metric != netconf.TestMetric {
-				t.Errorf("applied at metric %d", metric)
-			}
+			g.metric.Store(metric)
 			return func() error { g.undone.Add(1); return nil }, nil
 		},
 		Ping:   func(ctx context.Context, addr netip.Addr) (time.Duration, error) { return time.Millisecond, nil },
@@ -180,8 +179,8 @@ func TestAConnectJoinsReportsAndLeaves(t *testing.T) {
 	if obs, _ := g.next(t, "observation"); obs.Stance != "connect" {
 		t.Errorf("an observation over the connection has stance %q", obs.Stance)
 	}
-	if !slices.Equal(g.applied, []string{"wlan0", "192.0.2.41/24", "192.0.2.1"}) {
-		t.Errorf("applied %v", g.applied)
+	if !slices.Equal(g.applied, []string{"wlan0", "192.0.2.41/24", "192.0.2.1"}) || g.metric.Load() != netconf.TestMetric {
+		t.Errorf("applied %v at metric %d; want path test's metric, which never wins", g.applied, g.metric.Load())
 	}
 
 	// Dropped by the access point: reported, the address taken off.
@@ -218,7 +217,7 @@ func TestAConnectRefusesWhatItCantDo(t *testing.T) {
 	g := newConnectRig(t)
 	for name, c := range map[string]struct{ params, password string }{
 		"wired":               {`{"via":"wired","network":"a-hall","path":"test"}`, ""},
-		"path all":            {`{"via":"wifi","network":"a-hall","path":"all"}`, ""},
+		"path all, unwatched": {`{"via":"wifi","network":"a-hall","path":"all"}`, ""},
 		"no network":          {`{"via":"wifi","network":"","path":"test"}`, ""},
 		"enterprise":          {`{"via":"wifi","network":"a-hall","security":"wpa2-enterprise","path":"test"}`, ""},
 		"a missing password":  {`{"via":"wifi","network":"a-hall","security":"wpa2-psk","path":"test"}`, ""},
@@ -269,5 +268,67 @@ func TestTheNetworkFollowsTheParameters(t *testing.T) {
 	}
 	if n := network(connectParams{PMF: "off", MAC: "random"}, ""); n.PMF != 0 || !n.RandomMAC {
 		t.Errorf("pmf off, random MAC = %+v", n)
+	}
+}
+
+// joinedOver runs a path: all connect on g until it has joined, and
+// returns Run's end.
+func (g *connectRig) joinedOver(t *testing.T, ctx context.Context) <-chan error {
+	t.Helper()
+	set := g.set(t, `{"via":"wifi","network":"a-hall","security":"open","path":"all"}`, "")
+	if err := g.c.Check(set); err != nil {
+		t.Fatalf("path all refused: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- g.c.Run(ctx, set, func(it wire.Item) { g.items <- it }) }()
+	<-g.radio.joined
+	for _, k := range []wpactl.Kind{wpactl.Authenticating, wpactl.Associating, wpactl.Associated, wpactl.Connected} {
+		g.radio.events <- wpactl.Event{Kind: k, BSSID: "00:00:5e:00:53:1a", FreqMHz: 5180}
+	}
+	g.next(t, "observation")
+	return done
+}
+
+// With path: all, the new connection's route wins, connections made the
+// old way are dropped, and the stance runs on while belfry answers over
+// it.
+func TestAPathAllConnectMovesEverything(t *testing.T) {
+	g := newConnectRig(t)
+	var moved atomic.Int32
+	g.c.Reached, g.c.Moved, g.c.Unreachable = time.Now, func() { moved.Add(1) }, 30*time.Millisecond
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := g.joinedOver(t, ctx)
+	if g.metric.Load() != netconf.AllMetric || moved.Load() != 1 {
+		t.Errorf("metric %d, moved %d times; want everything over the new connection", g.metric.Load(), moved.Load())
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("Run ended while belfry answered: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("Run = %v", err)
+	}
+}
+
+// With path: all, a connection over which belfry isn't reached is given
+// up: the stance ends as unreachable, and the route comes off.
+func TestAPathAllConnectGivesUpWhenBelfryIsUnreachable(t *testing.T) {
+	g := newConnectRig(t)
+	g.c.Reached, g.c.Unreachable = func() time.Time { return time.Time{} }, 30*time.Millisecond
+
+	done := g.joinedOver(t, t.Context())
+	select {
+	case err := <-done:
+		if !errors.Is(err, errUnreachable) {
+			t.Errorf("Run = %v; want unreachable", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("still connected after belfry was unreachable")
+	}
+	if g.undone.Load() != 1 || !g.radio.left {
+		t.Errorf("undone %d, left %v; want the route off and the network left", g.undone.Load(), g.radio.left)
 	}
 }

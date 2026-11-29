@@ -198,3 +198,22 @@ func TestAStanceRunningAtARestartIsReverted(t *testing.T) {
 		}
 	}
 }
+
+// A connect given up because belfry was unreachable over it is reported
+// reverted, as unreachable; path: all's offline limit is 2 minutes.
+func TestAnUnreachableConnectIsReverted(t *testing.T) {
+	g := newStanceRig(t)
+	g.r.startStance(t.Context(), connectFor("s1", time.Hour))
+	<-g.fake.runs
+	g.fake.err = errUnreachable
+	close(g.fake.finish)
+	if b := g.said(t, "stance.reverted"); b["why"] != "unreachable" {
+		t.Errorf("stance.reverted = %v", b)
+	}
+
+	all := connectFor("s2", time.Hour)
+	all.Params = []byte(`{"via":"wifi","network":"a-hall","path":"all"}`)
+	if stanceLimit(all) != allOfflineLimit || stanceLimit(connectFor("s3", time.Hour)) != 0 {
+		t.Errorf("limits = %v, %v", stanceLimit(all), stanceLimit(connectFor("s3", time.Hour)))
+	}
+}

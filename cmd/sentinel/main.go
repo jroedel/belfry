@@ -512,6 +512,7 @@ func runSentinel(args []string, stderr io.Writer) error {
 		r.Stances = map[wire.Stance]sentinel.StanceRunner{
 			wire.StanceConnect: &sentinel.ConnectStance{
 				Log: log, SealKey: key, Route: netinfo.DefaultRoute, Settings: r.Settings, Asked: checkNow,
+				Reached: r.LastContact, Moved: r.Client.Moved,
 				CtrlDir: sentinel.WPACtrlDir, LocalDir: *state,
 			},
 		}
