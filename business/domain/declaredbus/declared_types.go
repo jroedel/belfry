@@ -4,8 +4,8 @@ import "fmt"
 
 // Part is one part of the declared state (docs/06, "The declared state").
 // Its zero value names no part. Milestone 6 has the parts sentinels can
-// check passively; the port, VLANs, reachability and known devices arrive
-// with the stances that check them.
+// check passively; VLANs and reachability came with segmentation, and the
+// port and known devices arrive with the stances that check them.
 type Part struct{ value string }
 
 var parts = make(map[string]Part)
@@ -21,6 +21,10 @@ var (
 	PartNeighbours = newPart("neighbours")
 	// PartThresholds is what counts as weak, slow or lossy at this site.
 	PartThresholds = newPart("thresholds")
+	// PartVLANs is the VLANs on sentinels' trunk ports.
+	PartVLANs = newPart("vlans")
+	// PartReachability is what must and must not be reachable from each.
+	PartReachability = newPart("reachability")
 )
 
 func newPart(value string) Part {

@@ -37,7 +37,21 @@ type Declared struct {
 	Links      []DeclaredLink      `json:"links"`
 	Networks   []DeclaredNetwork   `json:"networks"`
 	Thresholds DeclaredThresholds  `json:"thresholds"`
+	VLANs      []DeclaredVLAN      `json:"vlans,omitempty" jsonschema:"the VLANs on sentinels' trunk ports, and what each must and must not reach; a segmentation run checks them"`
 	Observed   DeclaredObserved    `json:"observed"`
+}
+
+// DeclaredVLAN is one VLAN on a sentinel's trunk port. Its name and
+// targets are an admin's words.
+type DeclaredVLAN struct {
+	Sentinel string   `json:"sentinel"`
+	Iface    string   `json:"iface" jsonschema:"the trunk interface, such as eth0"`
+	ID       int      `json:"id"`
+	Name     string   `json:"name,omitempty"`
+	Subnet   string   `json:"subnet,omitempty"`
+	Gateway  string   `json:"gateway,omitempty"`
+	Must     []string `json:"must,omitempty" jsonschema:"targets that must be reachable from it: an address or host name, with :port for a TCP connect (a ping without), vlan 10 for that VLAN's gateway, or internet"`
+	MustNot  []string `json:"must_not,omitempty" jsonschema:"targets that must not be reachable from it, written the same way"`
 }
 
 type DeclaredObserved struct {
@@ -101,7 +115,7 @@ type DeclaredChangeObserved struct {
 
 var declaredState = tool[declaredInput, declaredOutput]{
 	name: "declared_state",
-	description: "A site's declared state: what it should look like from its sentinels (where each is placed, what each interface should be attached to, the networks the site broadcasts, neighbours' networks that are fine to hear, and the thresholds for weak signal and slow probes). " +
+	description: "A site's declared state: what it should look like from its sentinels (where each is placed, what each interface should be attached to, the networks the site broadcasts, neighbours' networks that are fine to hear, the thresholds for weak signal and slow probes, and the VLANs on trunk ports with what each must and must not reach). " +
 		"The current version, an older one, or the changes between two. Versions are approved by the site's admins in belfry's console.",
 	call: func(ctx context.Context, a app, c caller, in declaredInput) (declaredOutput, error) {
 		siteID, err := parseID("site", in.Site)
@@ -150,7 +164,7 @@ var declaredState = tool[declaredInput, declaredOutput]{
 
 func toAppDeclared(d declaredbus.Doc) *Declared {
 	out := &Declared{
-		Sentinels: []DeclaredPlacement{}, Links: []DeclaredLink{}, Networks: []DeclaredNetwork{},
+		Sentinels: []DeclaredPlacement{}, Links: []DeclaredLink{}, Networks: []DeclaredNetwork{}, VLANs: []DeclaredVLAN{},
 		Observed: DeclaredObserved{Neighbours: append([]string{}, d.Neighbours...)},
 	}
 	for _, p := range d.Sentinels {
@@ -170,6 +184,22 @@ func toAppDeclared(d declaredbus.Doc) *Declared {
 	for _, n := range d.Networks {
 		out.Networks = append(out.Networks, DeclaredNetwork{Security: n.Security, FT: n.FT, PMF: n.PMF,
 			Bands: n.Bands, Channels: n.Channels, Observed: NetworkNameObserved{SSID: n.SSID}})
+	}
+	for _, v := range d.VLANs {
+		dv := DeclaredVLAN{Sentinel: v.Sentinel.String(), Iface: v.Iface, ID: v.ID, Name: v.Name}
+		if v.Subnet.IsValid() {
+			dv.Subnet = v.Subnet.String()
+		}
+		if v.Gateway.IsValid() {
+			dv.Gateway = v.Gateway.String()
+		}
+		for _, t := range v.Must {
+			dv.Must = append(dv.Must, t.String())
+		}
+		for _, t := range v.MustNot {
+			dv.MustNot = append(dv.MustNot, t.String())
+		}
+		out.VLANs = append(out.VLANs, dv)
 	}
 	t := d.Thresholds.Effective()
 	out.Thresholds = DeclaredThresholds{WeakDBm: t.WeakDBm, GatewayMS: t.GatewayMS, GatewayLossPct: t.GatewayLossPct,

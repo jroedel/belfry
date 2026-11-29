@@ -257,7 +257,11 @@ viewer's key is refused.
   defaults stay defaults. Approving it makes the next version, as the
   approver, who ticks that the site's admins are authorised to test the
   networks it declares; another version approved first overtakes it. Any
-  draft an admin is working on is left alone.
+  draft an admin is working on is left alone. VLANs are under `vlans`,
+  each with its `must` and `must_not` targets written as the console
+  writes them (`192.0.2.53:53`, `vlan 10`, `internet`;
+  [06](06-sites-and-declared-state.md)); a document without `vlans`
+  declares none.
 - A **walkabout** can only be proposed: someone has to carry the
   sentinel, and the admin who approves is the one who does. It lasts 10
   to 60 minutes (30 unless given), needs no password, and approving it

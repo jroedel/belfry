@@ -45,6 +45,9 @@ func Diff(a, b Doc) []Change {
 		}
 	}
 
+	out = append(out, diffItems(PartVLANs, a.VLANs, b.VLANs, vlanKey, vlanFields)...)
+	out = append(out, diffChanged(PartReachability, a.VLANs, b.VLANs, vlanKey, reachFields)...)
+
 	ta, tb := thresholdFields(a.Thresholds), thresholdFields(b.Thresholds)
 	for i, f := range ta {
 		if f.value != tb[i].value {
@@ -91,6 +94,19 @@ func diffItems[T any](part Part, a, b []T, key func(T) (uuid.UUID, string), fiel
 		s, k := key(x)
 		if _, found := find(b, s, k); !found {
 			out = append(out, Change{Part: part, Sentinel: s, Item: k, From: summary(fields(x))})
+		}
+	}
+	return out
+}
+
+// diffChanged is diffItems for a second set of an item's fields: only
+// their changes on items both sides have, and those declared on an item
+// added, since its adding is listed with the first set.
+func diffChanged[T any](part Part, a, b []T, key func(T) (uuid.UUID, string), fields func(T) []field) []Change {
+	var out []Change
+	for _, c := range diffItems(part, a, b, key, fields) {
+		if c.Field != "" || (c.To != "" && c.To != "declared") {
+			out = append(out, c)
 		}
 	}
 	return out
