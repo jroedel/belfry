@@ -8,3 +8,8 @@ import "net/netip"
 func Apply(iface string, addr netip.Prefix, gw netip.Addr, metric uint32) (undo func() error, err error) {
 	return nil, ErrUnsupported
 }
+
+// AddVLAN reports ErrUnsupported.
+func AddVLAN(parent string, id int) (name string, undo func() error, err error) {
+	return "", nil, ErrUnsupported
+}

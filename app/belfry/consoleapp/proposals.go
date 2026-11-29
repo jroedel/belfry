@@ -135,6 +135,10 @@ func describe(p proposalbus.Proposal) string {
 			add("MAC", c.MAC)
 			add("path", c.Path)
 		}
+		if sg := sp.Segmentation; sg != nil {
+			add("trunk", cmp.Or(sg.Iface, "the one the declared state has VLANs on"))
+			add("tries", "each declared VLAN in turn, and what must and must not be reachable from it")
+		}
 		if w := sp.Walkabout; w != nil {
 			add("radio", cmp.Or(w.Iface, "the one carrying its link"))
 			add("you", "carry the sentinel about, tapping each place on the walkabout page that opens")

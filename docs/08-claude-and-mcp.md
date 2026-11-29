@@ -240,10 +240,10 @@ retirement, roles and access. Those are always a person's
 the two propose tools are marked not read-only, like the acting ones; a
 viewer's key is refused.
 
-- `propose_stance` takes `stance` (`connect`, `join_loop` or
-  `walkabout`; the others arrive with the stances), its parameters under
-  `connect` or `join_loop` (a connect's or a join loop's, as for the
-  direct tools) or, for a walkabout, `iface`,
+- `propose_stance` takes `stance` (`connect`, `join_loop`, `walkabout` or
+  `segmentation`; the others arrive with the stances), its parameters
+  under `connect` or `join_loop` (a connect's or a join loop's, as for
+  the direct tools) or, for a walkabout or segmentation, `iface`,
   `minutes`, `reasoning` and `effect`. A network the declared state
   doesn't name is allowed, with its `security` said; the proposal is
   marked `undeclared`, and `needs_password` when the site has no
@@ -266,6 +266,13 @@ viewer's key is refused.
   sentinel, and the admin who approves is the one who does. It lasts 10
   to 60 minutes (30 unless given), needs no password, and approving it
   opens its page on the approver's phone ([09](09-the-admin-console.md)).
+- A **segmentation run** can only be proposed too: it brings the site's
+  VLANs up from inside. `iface` names the trunk, empty for the one the
+  declared state has VLANs on; it lasts 5 to 20 minutes, as long as its
+  VLANs need unless given. It tries exactly what the approved declared
+  state says, so to test something new, propose a declared change first.
+  Its results are in `get_test_run` (each VLAN as a sample) and in
+  `drift`.
 - `propose_places` takes `places`, names to add to the site's places (the
   walkabout's buttons, which `site_status` lists); names it has already,
   in any case, are left out, and a proposal adding none is refused.

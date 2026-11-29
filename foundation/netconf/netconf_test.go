@@ -18,3 +18,19 @@ func TestBroadcast(t *testing.T) {
 		}
 	}
 }
+
+func TestVLANName(t *testing.T) {
+	for _, c := range []struct {
+		parent string
+		id     int
+		want   string
+	}{
+		{"eth0", 20, "eth0.20"},
+		{"end0", 4094, "end0.4094"},
+		{"enx0011223344", 20, "vlan20.enx00112"},
+	} {
+		if got := VLANName(c.parent, c.id); got != c.want || len(got) > 15 {
+			t.Errorf("VLANName(%q, %d) = %q; want %q", c.parent, c.id, got, c.want)
+		}
+	}
+}

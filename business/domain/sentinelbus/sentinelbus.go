@@ -277,6 +277,9 @@ type Business struct {
 	hold         func(ctx context.Context, siteID uuid.UUID) (string, error)
 	thresholds   func(ctx context.Context, siteID uuid.UUID) (wire.Thresholds, error)
 	onRolledBack []func(ctx context.Context, siteID uuid.UUID, sentinel, from, to string)
+
+	// onSegmented hears of each segmentation run that sums up (segmentation.go).
+	onSegmented []func(ctx context.Context, s Segmented)
 }
 
 // New is a Business.
@@ -695,6 +698,7 @@ func (b *Business) Ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 	}
 
 	b.heardRollbacks(ctx, s, batch)
+	b.heardSegmentations(ctx, s, batch)
 	b.heard.wake(s.ID)
 
 	if batch.Protocol != wire.Protocol && batch.Protocol != wire.Protocol-1 {

@@ -20,6 +20,11 @@ import (
 // process's group in net.ipv4.ping_group_range, the second CAP_NET_RAW.
 var ErrNoICMP = errors.New("this process may not send ICMP echo requests")
 
+// ErrUnreachable means a router or the host answered the echo with
+// "destination unreachable". Only a raw socket hears that answer; a ping
+// socket hears nothing, and times out.
+var ErrUnreachable = errors.New("destination unreachable")
+
 // Ping sends one ICMP echo request to addr and returns how long the reply
 // took.
 func Ping(ctx context.Context, addr netip.Addr) (time.Duration, error) {
@@ -73,7 +78,13 @@ func Ping(ctx context.Context, addr netip.Addr) (time.Duration, error) {
 			return 0, err
 		}
 		m, err := icmp.ParseMessage(proto, buf[:n])
-		if err != nil || m.Type != reply {
+		if err != nil {
+			continue
+		}
+		if privileged && isUnreachable(m.Type) && aboutOurs(m, v4, id, seq) {
+			return 0, ErrUnreachable
+		}
+		if m.Type != reply {
 			continue
 		}
 		echo, ok := m.Body.(*icmp.Echo)
@@ -114,4 +125,31 @@ func listenICMP(ctx context.Context, v4 bool) (net.PacketConn, bool, error) {
 		return nil, false, fmt.Errorf("%w: %v", ErrNoICMP, err)
 	}
 	return c, true, nil
+}
+
+func isUnreachable(t icmp.Type) bool {
+	return t == ipv4.ICMPTypeDestinationUnreachable || t == ipv6.ICMPTypeDestinationUnreachable
+}
+
+// aboutOurs reports whether an ICMP error quotes this echo: its body holds
+// the start of the packet it is about, whose ICMP header has the echo's id
+// and sequence number.
+func aboutOurs(m *icmp.Message, v4 bool, id, seq int) bool {
+	du, ok := m.Body.(*icmp.DstUnreach)
+	if !ok {
+		return false
+	}
+	b := du.Data
+	header := 40
+	if v4 {
+		if len(b) < 1 {
+			return false
+		}
+		header = int(b[0]&0x0f) * 4
+	}
+	if len(b) < header+8 {
+		return false
+	}
+	echo := b[header:]
+	return int(echo[4])<<8|int(echo[5]) == id && int(echo[6])<<8|int(echo[7]) == seq
 }

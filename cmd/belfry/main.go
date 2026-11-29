@@ -426,8 +426,9 @@ type deps struct {
 // sentinels, the settings carry the site's update hold, a sentinel rolling
 // an update back holds its site, an acknowledge link's person is checked
 // against what they may do, and a newly approved declared state is checked
-// for drift at once and its thresholds sent to the site's sentinels. The
-// tests' server is wired with it too.
+// for drift at once and its thresholds sent to the site's sentinels, and a
+// segmentation run that sums up is judged against it. The tests' server is
+// wired with it too.
 func connect(log *slog.Logger, sites *sitebus.Business, sentinels *sentinelbus.Business, alerts *alertbus.Business, declared *declaredbus.Business) {
 	alerts.UseAccess(sites.Access)
 	declared.OnApproved(func(siteID uuid.UUID) {
@@ -449,6 +450,12 @@ func connect(log *slog.Logger, sites *sitebus.Business, sentinels *sentinelbus.B
 		},
 		Seal:            sites.SealWiFiPassword,
 		ClaudeMaySwitch: sites.SiteClaudeMaySwitch,
+		VLANs:           declared.SegVLANs,
+	})
+	sentinels.OnSegmented(func(ctx context.Context, s sentinelbus.Segmented) {
+		if _, _, err := declared.Segmented(ctx, time.Now(), s.SiteID, s.SentinelID, s.RunID, s.Iface, s.Results); err != nil {
+			log.Error("judging a segmentation run", "run", s.RunID.String(), "err", err)
+		}
 	})
 	sentinels.OnRolledBack(func(ctx context.Context, siteID uuid.UUID, sentinel, from, to string) {
 		if err := sites.HoldAfterRollback(ctx, siteID, sentinel, from, to); err != nil {
