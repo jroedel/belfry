@@ -338,6 +338,56 @@ func TestAMissingScanListOrLinkStateIsKeptEmpty(t *testing.T) {
 	}
 }
 
+// What a sentinel says its interfaces can do is kept, cleaned, until it
+// says again; a batch that doesn't say leaves it alone.
+func TestCapabilitiesAreKeptUntilSaidAgain(t *testing.T) {
+	f := setup(t)
+	b := f.enrol(t, "a-office")
+	ctx := t.Context()
+
+	read := func() []wire.Capability {
+		t.Helper()
+		s, err := f.sentinels.Sentinel(ctx, f.access, f.site.ID, b.sentinel.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Capabilities
+	}
+	if c := read(); c != nil {
+		t.Fatalf("before any were said: %+v", c)
+	}
+
+	said := batch(b.sentinel)
+	said.Capabilities = []wire.Capability{
+		{Iface: "wlan0", Wireless: true, Bands: []string{"6", "2.4", "60"}, Monitor: true},
+		{Iface: "eth0", VLAN: true},
+		{Iface: ""},
+	}
+	if _, err := f.sentinels.Ingest(ctx, f.now, b.sentinel, said); err != nil {
+		t.Fatal(err)
+	}
+	want := []wire.Capability{{Iface: "wlan0", Wireless: true, Bands: []string{"2.4", "6"}, Monitor: true}, {Iface: "eth0", VLAN: true}}
+	if c := read(); len(c) != 2 || c[0].Iface != want[0].Iface || !slices.Equal(c[0].Bands, want[0].Bands) || !c[0].Monitor || c[1].Iface != "eth0" || !c[1].VLAN {
+		t.Errorf("kept %+v; want %+v", c, want)
+	}
+
+	if _, err := f.sentinels.Ingest(ctx, f.now, b.sentinel, batch(b.sentinel)); err != nil {
+		t.Fatal(err)
+	}
+	if c := read(); len(c) != 2 {
+		t.Errorf("after a batch that doesn't say: %+v", c)
+	}
+
+	none := batch(b.sentinel)
+	none.Capabilities = []wire.Capability{}
+	if _, err := f.sentinels.Ingest(ctx, f.now, b.sentinel, none); err != nil {
+		t.Fatal(err)
+	}
+	if c := read(); c == nil || len(c) != 0 {
+		t.Errorf("after saying none: %+v; want an empty list, not nil", c)
+	}
+}
+
 func TestABatchMakesAMissingPartition(t *testing.T) {
 	f := setup(t)
 	b := f.enrol(t, "a-office")

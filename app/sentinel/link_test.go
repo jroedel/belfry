@@ -38,6 +38,9 @@ func (f *fakeWiFi) Scan(_ context.Context, name string) error {
 	return nil
 }
 func (f *fakeWiFi) Close() error { return nil }
+func (f *fakeWiFi) Radio(name string) (wifi.Radio, error) {
+	return wifi.Radio{Iface: name, Bands: []string{"2.4", "5"}}, nil
+}
 func (f *fakeWiFi) Station(name string) (wifi.Station, error) {
 	st := f.stations[name]
 	st.Iface = name
@@ -277,5 +280,34 @@ func TestOnlyTheNamedInterfaces(t *testing.T) {
 	r.sample()
 	if got := kinds(r.take()); !slices.Equal(got, []string{"link@eth0"}) {
 		t.Errorf("with --iface eth0 = %v", got)
+	}
+}
+
+// What the interfaces can do is told at the first reading, and again only
+// when it changes.
+func TestCapabilitiesAreToldWhenTheyChange(t *testing.T) {
+	r := newLinkRig(t)
+	var told [][]wire.Capability
+	r.w.Capabilities = func(c []wire.Capability) { told = append(told, c) }
+	r.w.VLANs = true
+
+	r.sample()
+	r.sample()
+	if len(told) != 1 {
+		t.Fatalf("told %d times; want once", len(told))
+	}
+	want := []wire.Capability{
+		{Iface: "eth0", VLAN: true},
+		{Iface: "wlan0", Wireless: true, Bands: []string{"2.4", "5"}},
+	}
+	if !slices.EqualFunc(told[0], want, sameCapability) {
+		t.Errorf("told %+v; want %+v", told[0], want)
+	}
+
+	// A USB radio plugged in.
+	r.list = append(r.list, ifaces.Info{Name: "wlan1", Up: true, Wireless: true})
+	r.sample()
+	if len(told) != 2 || len(told[1]) != 3 || told[1][2].Iface != "wlan1" {
+		t.Errorf("after a radio was plugged in: %+v", told)
 	}
 }

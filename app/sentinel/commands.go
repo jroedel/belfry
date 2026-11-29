@@ -11,35 +11,90 @@ import (
 	"github.com/jroedel/belfry/business/wire"
 )
 
-// obey asks belfry for commands at once and then every CommandsEvery until
-// ctx ends, does them, and answers each. changed hears when the settings
-// change.
+// How the commands loop paces itself (obey). Variables only so its tests
+// can run it in milliseconds.
+var (
+	// minGap is the least time between two requests for commands, so an
+	// answer that comes back at once can't make a loop of them.
+	minGap = time.Second
+
+	// firstBackoff is the first pause after a request fails; each failure
+	// after it doubles the pause, up to CommandsEvery.
+	firstBackoff = 5 * time.Second
+
+	// A long poll that fails after being held this long was most likely
+	// cut short by something between the sentinel and belfry, such as a
+	// proxy's timeout: the wait is halved, down to minWait.
+	cutAfter = 10 * time.Second
+)
+
+// minWait is the shortest wait a cut-short long poll is halved to.
+const minWait = 10
+
+// obey asks belfry for commands until ctx ends, does them, and answers
+// each. changed hears when the settings change.
 //
-// It asks with wait=0. Over the tailnet it will hold a long poll open
-// instead; on the fallback path, which is the only one until there is a
-// tailnet, docs/05 has it ask once a minute.
+// It holds a long poll open (docs/05, "Commands"): belfry answers as soon
+// as there is a command, or after CommandsWait seconds with none, and the
+// sentinel asks again. So a command reaches it within a second or two. A
+// request that fails is followed by plain requests (wait=0) after a pause
+// that grows to CommandsEvery, the fallback path's minute, until one works
+// and the long poll resumes. Over the public address a proxy may end a
+// held request before belfry does; a long poll cut short halves the wait
+// for as long as the sentinel runs, so it fits inside whatever the proxy
+// allows.
 func (r *Runner) obey(ctx context.Context, changed chan<- struct{}) {
-	tick := time.NewTicker(r.CommandsEvery)
-	defer tick.Stop()
-
+	wait, backoff := r.CommandsWait, time.Duration(0)
 	for {
-		r.checkCommands(ctx, changed)
+		w := wait
+		if backoff > 0 {
+			w = 0
+		}
 
-		select {
-		case <-ctx.Done():
+		started := time.Now()
+		unanswered, err := r.checkCommands(ctx, changed, w)
+		if ctx.Err() != nil {
 			return
-		case <-tick.C:
+		}
+
+		var pause time.Duration
+		switch {
+		case err != nil:
+			if w > 0 && time.Since(started) >= cutAfter && wait > minWait {
+				wait = max(wait/2, minWait)
+				r.Log.Info("a request for commands was cut short; asking belfry to hold them for less", "wait_s", wait)
+			}
+			backoff = min(max(2*backoff, firstBackoff), r.CommandsEvery)
+			pause = backoff
+		case unanswered:
+			// Something it couldn't do yet, such as saving settings: belfry
+			// sends it again at once, so asking at once would only fail
+			// again.
+			backoff, pause = 0, r.CommandsEvery
+		default:
+			backoff, pause = 0, minGap-time.Since(started)
+		}
+
+		if pause > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(pause):
+			}
 		}
 	}
 }
 
-func (r *Runner) checkCommands(ctx context.Context, changed chan<- struct{}) {
-	ans, err := r.Client.Commands(ctx, 0)
+// checkCommands asks belfry once, waiting up to wait seconds, does what it
+// is told and answers. unanswered is true when a command was left for
+// belfry to send again.
+func (r *Runner) checkCommands(ctx context.Context, changed chan<- struct{}, wait int) (unanswered bool, err error) {
+	ans, err := r.Client.Commands(ctx, wait)
 	if err != nil {
 		if ctx.Err() == nil {
 			r.logCommandsError("belfry could not be asked for commands", err)
 		}
-		return
+		return false, err
 	}
 
 	acks := make([]wire.Ack, 0, len(ans.Commands))
@@ -48,15 +103,16 @@ func (r *Runner) checkCommands(ctx context.Context, changed chan<- struct{}) {
 			acks = append(acks, ack)
 		}
 	}
+	unanswered = len(acks) < len(ans.Commands)
 	if len(acks) == 0 {
-		return
+		return unanswered, nil
 	}
 
 	if err := r.Client.Ack(ctx, acks); err != nil {
 		if ctx.Err() == nil {
 			r.logCommandsError("belfry could not be told what was done; it will ask again", err)
 		}
-		return
+		return unanswered, err
 	}
 
 	// Only once belfry knows: it retires the sentinel on this answer, and a
@@ -64,6 +120,7 @@ func (r *Runner) checkCommands(ctx context.Context, changed chan<- struct{}) {
 	if r.uninstalling.Load() {
 		r.halt(service.RequestUninstall, "belfry asked this sentinel to uninstall itself; it removes itself now")
 	}
+	return unanswered, nil
 }
 
 func (r *Runner) logCommandsError(msg string, err error) {

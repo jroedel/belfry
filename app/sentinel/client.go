@@ -26,6 +26,9 @@ const trustOwnClock = time.Minute
 type Client struct {
 	base *url.URL
 	http *http.Client
+	// poll is for a commands request belfry may hold open, which outlasts
+	// http's timeout; its context bounds it instead.
+	poll *http.Client
 	id   Identity
 
 	// offset is belfry's clock minus this one, in nanoseconds, once it is
@@ -35,7 +38,7 @@ type Client struct {
 
 // NewClient is a client for an enrolled sentinel.
 func NewClient(base *url.URL, id Identity) *Client {
-	return &Client{base: base, http: &http.Client{Timeout: 30 * time.Second}, id: id}
+	return &Client{base: base, http: &http.Client{Timeout: 30 * time.Second}, poll: &http.Client{}, id: id}
 }
 
 // Now is the time to sign and stamp with: this machine's, corrected by
@@ -77,15 +80,19 @@ func (e *ProtocolError) Error() string {
 // do sends one request and decodes the answer into out. Signed requests
 // that are refused for their time are tried once more with belfry's clock.
 func (c *Client) do(ctx context.Context, method, path string, body []byte, gz, signed bool, out any) error {
-	err := c.once(ctx, method, path, body, gz, signed, out)
+	return c.doWith(ctx, c.http, method, path, body, gz, signed, out)
+}
+
+func (c *Client) doWith(ctx context.Context, hc *http.Client, method, path string, body []byte, gz, signed bool, out any) error {
+	err := c.once(ctx, hc, method, path, body, gz, signed, out)
 
 	if pe, ok := errors.AsType[*ProtocolError](err); ok && pe.Status == http.StatusUnauthorized && signed && c.offset.Load() != 0 {
-		return c.once(ctx, method, path, body, gz, signed, out)
+		return c.once(ctx, hc, method, path, body, gz, signed, out)
 	}
 	return err
 }
 
-func (c *Client) once(ctx context.Context, method, path string, body []byte, gz, signed bool, out any) error {
+func (c *Client) once(ctx context.Context, hc *http.Client, method, path string, body []byte, gz, signed bool, out any) error {
 	if gz {
 		var buf bytes.Buffer
 		zw := gzip.NewWriter(&buf)
@@ -115,7 +122,7 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, gz,
 		req.Header.Set("Authorization", wire.Sign(c.id.Signer(), c.id.Sentinel, c.Now(), method, path, body))
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return fmt.Errorf("reaching belfry: %w", err)
 	}
@@ -161,7 +168,17 @@ func (c *Client) Batch(ctx context.Context, b wire.Batch) (wire.BatchAnswer, err
 // the request for a command to appear; 0 answers at once.
 func (c *Client) Commands(ctx context.Context, wait int) (wire.CommandsAnswer, error) {
 	var ans wire.CommandsAnswer
-	err := c.do(ctx, http.MethodGet, wire.PathCommands+"?wait="+strconv.Itoa(wait), nil, false, true, &ans)
+	path := wire.PathCommands + "?wait=" + strconv.Itoa(wait)
+	if wait <= 0 {
+		err := c.do(ctx, http.MethodGet, path, nil, false, true, &ans)
+		return ans, err
+	}
+
+	// belfry answers within wait seconds; the rest is for the answer to
+	// get here.
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(wait)*time.Second+20*time.Second)
+	defer cancel()
+	err := c.doWith(ctx, c.poll, http.MethodGet, path, nil, false, true, &ans)
 	return ans, err
 }
 

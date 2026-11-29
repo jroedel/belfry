@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 
 	mwifi "github.com/mdlayher/wifi"
 )
@@ -35,6 +36,33 @@ func (n nl) Interfaces() ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+func (n nl) Radio(name string) (Radio, error) {
+	ifi, err := n.find(name)
+	if err != nil {
+		return Radio{}, err
+	}
+	phys, err := n.c.PHYs()
+	if err != nil {
+		return Radio{}, err
+	}
+	for _, p := range phys {
+		if p.Index != ifi.PHY {
+			continue
+		}
+		r := Radio{Iface: name, Monitor: slices.Contains(p.SupportedIftypes, mwifi.InterfaceTypeMonitor)}
+		for _, b := range p.BandAttributes {
+			for _, f := range b.FrequencyAttributes {
+				if band := Band(f.Frequency); band != "" && !f.Disabled && !slices.Contains(r.Bands, band) {
+					r.Bands = append(r.Bands, band)
+				}
+			}
+		}
+		slices.SortFunc(r.Bands, func(a, b string) int { return bandOrder(a) - bandOrder(b) })
+		return r, nil
+	}
+	return Radio{}, fmt.Errorf("the radio %s belongs to can't be found", name)
 }
 
 func (n nl) find(name string) (*mwifi.Interface, error) {

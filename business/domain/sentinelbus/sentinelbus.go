@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -110,6 +111,10 @@ type Sentinel struct {
 	// SettingsVersion is the settings it last acknowledged, or was enrolled
 	// with.
 	SettingsVersion string
+
+	// Capabilities is what its interfaces can do, as it last said; nil
+	// until it has said (a sentinel from before they were sent never does).
+	Capabilities []wire.Capability
 }
 
 // Key is a sentinel's public keys.
@@ -382,6 +387,30 @@ func (b *Business) Enrol(ctx context.Context, now time.Time, req wire.EnrolReque
 
 // clip keeps s to n bytes of valid UTF-8 with no NUL, which Postgres text
 // can't hold.
+// maxCapabilities is the most interfaces belfry keeps the abilities of.
+const maxCapabilities = 64
+
+// cleanCapabilities keeps what belfry can use of what a sentinel said its
+// interfaces can do: named interfaces, known bands, and no more than
+// maxCapabilities of them. Never nil, so "none" stays apart from "not
+// said".
+func cleanCapabilities(in []wire.Capability) []wire.Capability {
+	out := make([]wire.Capability, 0, min(len(in), maxCapabilities))
+	for _, c := range in {
+		if c.Iface == "" || len(out) == maxCapabilities {
+			continue
+		}
+		clean := wire.Capability{Iface: clip(c.Iface, 32), Wireless: c.Wireless, Monitor: c.Monitor, VLAN: c.VLAN}
+		for _, band := range []string{"2.4", "5", "6"} {
+			if slices.Contains(c.Bands, band) {
+				clean.Bands = append(clean.Bands, band)
+			}
+		}
+		out = append(out, clean)
+	}
+	return out
+}
+
 func clip(s string, n int) string {
 	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "�")
 	if len(s) <= n {
@@ -708,6 +737,9 @@ func (b *Business) ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 
 		cur.LastSeq, cur.LastSeenAt = highest, now
 		cur.Version, cur.ClockOffsetMS = clip(batch.Version, 64), batch.ClockOffsetMS
+		if batch.Capabilities != nil {
+			cur.Capabilities = cleanCapabilities(batch.Capabilities)
+		}
 		res.Stored = highest
 
 		return store.Seen(ctx, cur)

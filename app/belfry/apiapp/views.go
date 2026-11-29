@@ -12,6 +12,7 @@ import (
 	"github.com/jroedel/belfry/business/domain/alertbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
+	"github.com/jroedel/belfry/business/wire"
 )
 
 // What the tools answer with. Every time is UTC with milliseconds, and
@@ -128,6 +129,10 @@ type Sentinel struct {
 // SentinelObserved is what the sentinel said about itself.
 type SentinelObserved struct {
 	Hostname string `json:"hostname"`
+
+	// Capabilities is what each interface can do, as the sentinel last
+	// said; absent until it has said.
+	Capabilities []wire.Capability `json:"capabilities,omitzero"`
 }
 
 func (a app) sentinel(now time.Time, s sentinelbus.Sentinel) Sentinel {
@@ -136,7 +141,7 @@ func (a app) sentinel(now time.Time, s sentinelbus.Sentinel) Sentinel {
 		LastSeen: stamp(s.LastSeenAt), Version: s.Version, OS: s.OS, Arch: s.Arch,
 		ClockOffsetMS: s.ClockOffsetMS, EnrolledAt: stamp(s.EnrolledAt), Retired: !s.RetiredAt.IsZero(),
 		URL:      a.sentinelURL(s.SiteID, s.ID),
-		Observed: SentinelObserved{Hostname: s.Hostname},
+		Observed: SentinelObserved{Hostname: s.Hostname, Capabilities: s.Capabilities},
 	}
 }
 

@@ -55,7 +55,22 @@ type Reader interface {
 	// Scan asks the radio to scan now. It sends probe requests, as any
 	// client does; ctx bounds the wait for results.
 	Scan(ctx context.Context, iface string) error
+	// Radio reads what iface's radio can do. It doesn't change while the
+	// radio is plugged in, so a caller may keep the answer.
+	Radio(iface string) (Radio, error)
 	Close() error
+}
+
+// Radio is what a Wi-Fi interface's radio can do.
+type Radio struct {
+	Iface string
+
+	// Bands are the bands it has a channel it may use on, by the
+	// regulatory rules it runs under: "2.4", "5", "6", in that order.
+	Bands []string
+
+	// Monitor is whether it can listen in monitor mode.
+	Monitor bool
 }
 
 // SSID turns the bytes a radio heard as a network's name into text. An SSID
@@ -84,6 +99,17 @@ func Band(freqMHz int) string {
 		return "6"
 	}
 	return ""
+}
+
+// bandOrder sorts bands by frequency.
+func bandOrder(band string) int {
+	switch band {
+	case "2.4":
+		return 0
+	case "5":
+		return 1
+	}
+	return 2
 }
 
 // Channel is the channel number of a frequency, or 0.

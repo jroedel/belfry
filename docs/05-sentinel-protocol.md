@@ -241,6 +241,8 @@ events:
   "sentinel": "s_01H…",
   "version": "v0.4.2",
   "seq_from": 18231, "seq_to": 18290,
+  "capabilities": [{"iface": "eth0", "vlan": true},
+                   {"iface": "wlan0", "wireless": true, "bands": ["2.4", "5", "6"], "monitor": true}],
   "items": [
     {"seq": 18231, "kind": "observation", "at": "2026-01-05T10:01:00Z",
      "iface": "wlan0", "metric": "wifi.rssi_dbm", "stance": "passive",
@@ -260,6 +262,16 @@ events:
 }
 ```
 
+- **`capabilities`** is what each watched interface can do: `wireless`;
+  a radio's `bands` (those its regulatory rules leave it a channel on)
+  and whether it can do `monitor` mode; and whether a wired one can carry
+  `vlan` subinterfaces (Linux; not Windows). It rides in the first batch
+  after the sentinel starts and in the first after it changes (a USB radio
+  plugged in), until belfry has stored it, and is left out otherwise.
+  belfry keeps the last it got, at most 64 interfaces and only the bands
+  it knows, shows it on the sentinel's page and in `get_sentinel`, and
+  offers only the stances it allows. `[]` says no interface is watched;
+  absent says nothing.
 - **A link's `state`** is the interface as the link reader read it
   ([04](04-the-sentinel.md)): `up`, `carrier`, `mac`, `addresses` (with
   prefixes, IPv4 first), `gateway`, `speed_mbps` and `duplex` (wired),
@@ -355,9 +367,19 @@ POST /v1/sentinel/ack
 ```
 
 - `wait` is at most 50 seconds; more is treated as 50. `wait=0` answers at
-  once, and is what a sentinel on the fallback path sends once a minute.
-  belfry answers a held request as soon as a command appears, such as the
-  moment an admin saves the site's probe targets.
+  once. belfry answers a held request as soon as a command appears, such as
+  the moment an admin saves the site's probe targets.
+- **As built, until there is a tailnet**, the sentinel long-polls over the
+  public address, the only path it has, so commands reach it within a
+  second or two there too. It asks again at once after each answer (at
+  most once a second). A request that fails is followed by plain
+  `wait=0` requests after a pause that starts at 5 seconds and doubles to
+  a minute, until one works and the long poll resumes. Something between
+  the sentinel and belfry, such as the hosting's proxy, may end a held
+  request before belfry answers it; a long poll that fails after being
+  held 10 seconds or more halves the wait the sentinel asks for, down to
+  10 seconds, for as long as it runs. Sentinels released before this ask with
+  `wait=0` once a minute.
 - A command is sent again on every request until it is acknowledged, so a
   sentinel may see one twice and treats the second like the first. One ack
   carries at most 100 answers.
@@ -447,8 +469,6 @@ must already be in belfry when it does:
 - Long poll or a WebSocket for commands over the tailnet? A long poll is
   plainer and goes through anything; a WebSocket is quicker for walkabout
   tags. A 50-second poll that returns at once is probably quick enough.
-- On the fallback path, is a 60-second check quick enough for Claude's
-  direct tools, or should the tools say so and wait longer?
 - Should enrolment be possible without the public endpoint, with the admin
   pasting a Tailscale auth key and the code on the box? That would be useful
   if belfry's public face is down.
