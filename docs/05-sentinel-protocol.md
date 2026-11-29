@@ -335,7 +335,14 @@ POST /v1/sentinel/ack
 - A command is sent again on every request until it is acknowledged, so a
   sentinel may see one twice and treats the second like the first. One ack
   carries at most 100 answers.
-- **`settings.update`** carries the site's settings whole. belfry sends it
+- **`update.check`**, with the id `update-check`, is sent after any
+  settings.update while a person's *Check for updates now* stands, and
+  cleared by any answer. The sentinel looks for a release at once
+  ([11](11-install-update-and-releases.md)); one that doesn't update
+  itself (a development build, or not the installed service) refuses it.
+- **`settings.update`** carries the site's settings whole, including
+  `update_hold`, the highest release the site's sentinels may install
+  (absent for none). belfry sends it
   whenever the version the sentinel last acknowledged differs from the
   site's, so a sentinel that was off when the settings changed gets them
   when it is back, and one enrolled before a change gets it at once. The

@@ -113,6 +113,31 @@ func (s *Store) ArchiveSite(ctx context.Context, id uuid.UUID, now time.Time) (b
 	return tag.RowsAffected() == 1, err
 }
 
+// UpdateHold reads the site's hold on sentinel versions (migration 0012):
+// "" for none.
+func (s *Store) UpdateHold(ctx context.Context, siteID uuid.UUID) (string, error) {
+	var hold *string
+	if err := s.db.QueryRow(ctx, "SELECT update_hold FROM site WHERE id = $1", siteID).Scan(&hold); err != nil {
+		return "", notFound(err)
+	}
+	if hold == nil {
+		return "", nil
+	}
+	return *hold, nil
+}
+
+func (s *Store) SetUpdateHold(ctx context.Context, siteID uuid.UUID, version string) error {
+	var v any
+	if version != "" {
+		v = version
+	}
+	tag, err := s.db.Exec(ctx, "UPDATE site SET update_hold = $2 WHERE id = $1", siteID, v)
+	if err == nil && tag.RowsAffected() == 0 {
+		return sitebus.ErrNotFound
+	}
+	return err
+}
+
 // Probes reads the site's probe targets (migration 0006). An archived site
 // still has them; a missing site is ErrNotFound.
 func (s *Store) Probes(ctx context.Context, siteID uuid.UUID) (*wire.Probes, error) {

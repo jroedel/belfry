@@ -151,9 +151,14 @@ on the box").
    (belfry's `build-*` prereleases are never sentinel releases). Accept only a
    strict `vX.Y.Z` newer than this one, and not on the local **refused**
    list. A development build never updates.
-3. **Respect belfry's hold**: belfry can hold a site's sentinels at a
-   version (an admin's choice, or automatically when another sentinel just
-   rolled back that version). The sentinel asks belfry before installing.
+3. **Respect the site's hold**: belfry can hold a site's sentinels at a
+   version, the highest release they may install. An admin sets or lifts it
+   on the site's page; belfry sets it itself, to the version a sentinel went
+   back to, when one rolls an update back, unless a hold at or below that
+   already stands. The hold reaches the sentinels in their settings
+   (`update_hold`, [05](05-sentinel-protocol.md)), so a sentinel needs no
+   extra call to learn it, and one that was off gets it with its settings
+   when it is back. A release past the hold waits.
 4. **Download and verify** (the service), into `/var/lib/sentinel/update/`.
    `SHA256SUMS` and `SHA256SUMS.sig` first. The signature is checked as
    `ssh-keygen -Y verify -n belfry-release` would check it, against the

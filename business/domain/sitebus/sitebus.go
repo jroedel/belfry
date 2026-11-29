@@ -145,6 +145,10 @@ type Storer interface {
 	// SetProbes keeps p; nil returns the site to the defaults.
 	SetProbes(ctx context.Context, siteID uuid.UUID, p *wire.Probes) error
 
+	// UpdateHold is "" while the site's sentinels may install any release.
+	UpdateHold(ctx context.Context, siteID uuid.UUID) (string, error)
+	SetUpdateHold(ctx context.Context, siteID uuid.UUID, version string) error
+
 	MembershipsOf(ctx context.Context, personID uuid.UUID) ([]Membership, error)
 	Members(ctx context.Context, siteID uuid.UUID) ([]Member, error)
 	Owners(ctx context.Context) ([]Member, error)
