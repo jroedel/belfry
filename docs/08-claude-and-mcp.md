@@ -132,6 +132,36 @@ answer:
 | `scan_now` | Scans at once and returns what the sentinel hears |
 | `stop_stance` | Returns the sentinel to passive, if Claude started the running stance |
 
+**As built** (milestone 7): `connect_sentinel`, `check_now`, `scan_now`
+and `stop_stance`, each also `POST /api/v1/<tool>`. They are marked not
+read-only, so a client asks its person before Claude first calls one, and
+not destructive, since everything they start ends by itself.
+
+- `connect_sentinel` takes `network`, and optionally `iface`, `band`,
+  `bssids`, `security`, `fast_roaming`, `pmf`, `mac` and `minutes` (5 to
+  240, 30 unless given), and requires `reason`. It waits up to **50
+  seconds**, under a minute because a proxy on the way may end a request
+  held longer, and answers with the stance and a `state`: `asked` (the
+  sentinel hasn't taken it up), `joining`, `joined` (a join reached its
+  first traffic), `connected` (the first round of probes over it is in),
+  or `refused` and `ended`. Under `observed` are the stance's join, stance
+  and `check.ran` events and its probes' measurements, oldest first.
+  Wi-Fi with `path: test` only, for now; `join_loop` comes with test runs.
+- `check_now` and `scan_now` send `check.now` and `scan.now`
+  ([05](05-sentinel-protocol.md)) and wait up to 30 seconds for every
+  round: one on the sentinel's own link, and one more over a connect
+  stance's while one runs. They answer `done`, `refused` with the
+  sentinel's reason, `waiting` (it answered; some results may still come)
+  or `unanswered`, with what arrived since belfry asked under `observed`.
+  belfry keeps these requests in memory while a tool waits, never more
+  than four for one sentinel.
+- `stop_stance` waits up to 15 seconds for the sentinel to say it stopped.
+- `get_sentinel` gives the active stance: who started it, why, its end,
+  and its parameters (under `observed`, since they name a network).
+- The JSON API answers a viewer's key, or Claude where the site's setting
+  is off, with 403; *busy* with 409; past the hourly limit with 429; each
+  with the sentence Claude gets.
+
 These tools work only within limits that make them safe to use without a
 person in the loop:
 

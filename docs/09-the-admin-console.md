@@ -46,8 +46,27 @@ a table.
 page shows the active stance with who started it, why, its end, and
 whether the sentinel has started it yet; an admin's *Stop the stance*
 returns it to passive within seconds. A sentinel whose last batch reports a
-stance belfry doesn't have live is marked. *Switch stance* arrives with the
-first stance a sentinel can run (connect).
+stance belfry doesn't have live is marked.
+
+*Switch stance*, as built, offers **connect**, from a link on the sentinel
+page for an admin (`/sites/<site>/sentinels/<sentinel>/connect`). It lists
+the networks of the site's declared state that a sentinel can join (not
+hidden, not enterprise); one with no saved password is shown but can't be
+chosen, with a link to the passwords page. The form takes the radio (from
+the interfaces the sentinel said are Wi-Fi, or any one to spare), band,
+access points, security, fast roaming, PMF, MAC address, how long (5 to
+240 minutes, 30 unless changed) and why. The rules are the ones Claude's
+`connect_sentinel` meets ([08](08-claude-and-mcp.md)), less Claude's own,
+and a choice they refuse shows their sentence. Starting it replaces any
+running stance and returns to the sentinel page, where it shows as waiting
+until the sentinel takes it up. Until the LED is built
+([04](04-the-sentinel.md)), the page doesn't name its colour.
+
+**Claude's direct actions**, as built, are a setting on the site page,
+under *Claude*: on by default, it says what Claude may do there, and an
+admin turns it off or on. Turning it off is audited as `site.update`
+(`claude_may_switch`); a stance Claude already started runs to its end,
+and Claude may still stop it.
 
 **Wi-Fi passwords**, as built, are their own page,
 `/sites/<site>/passwords`, linked from the site page: the saved networks by

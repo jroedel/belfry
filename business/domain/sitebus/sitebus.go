@@ -150,6 +150,11 @@ type Storer interface {
 	UpdateHold(ctx context.Context, siteID uuid.UUID) (string, error)
 	SetUpdateHold(ctx context.Context, siteID uuid.UUID, version string) error
 
+	// ClaudeMaySwitch is whether Claude may act directly at the site
+	// (claude.go).
+	ClaudeMaySwitch(ctx context.Context, siteID uuid.UUID) (bool, error)
+	SetClaudeMaySwitch(ctx context.Context, siteID uuid.UUID, on bool) error
+
 	// A site's saved Wi-Fi passwords (wifi.go). SetWiFiPassword reports
 	// whether it replaced one; WiFiPassword is ErrNotFound when none is
 	// saved for the name.
