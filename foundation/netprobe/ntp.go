@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
-	"net"
 	"time"
 )
 
@@ -31,8 +30,7 @@ func NTP(ctx context.Context, server string) (NTPResult, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "udp", server)
+	conn, err := dialer(ctx).DialContext(ctx, "udp", server)
 	if err != nil {
 		return NTPResult{}, err
 	}

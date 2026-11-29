@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
-	"net"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -26,8 +25,7 @@ func DNS(ctx context.Context, server, name string) (time.Duration, error) {
 		return 0, err
 	}
 
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "udp", server)
+	conn, err := dialer(ctx).DialContext(ctx, "udp", server)
 	if err != nil {
 		return 0, err
 	}
@@ -81,7 +79,7 @@ func DoT(ctx context.Context, server, serverName, name string, config *tls.Confi
 
 	start := time.Now()
 
-	d := tls.Dialer{Config: cfg}
+	d := tls.Dialer{NetDialer: dialer(ctx), Config: cfg}
 	conn, err := d.DialContext(ctx, "tcp", server)
 	if err != nil {
 		return 0, err
