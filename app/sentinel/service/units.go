@@ -10,6 +10,9 @@ package service
 // box in a cupboard; RestartPreventExitStatus is its one way to stay
 // stopped, used when it has asked the helper to stop or remove it.
 //
+// The journal is read as a member of systemd-journal (docs/04, R9), which
+// every systemd distribution has.
+//
 // The capabilities are the two docs/04 names: CAP_NET_RAW for ICMP and the
 // listeners, CAP_NET_ADMIN for moving its own interfaces. The rest of the
 // hardening keeps the service to its own state folder.
@@ -26,6 +29,7 @@ StartLimitIntervalSec=0
 [Service]
 User=sentinel
 Group=sentinel
+SupplementaryGroups=systemd-journal
 ExecStart=/opt/sentinel/sentinel run
 Restart=always
 RestartSec=10s

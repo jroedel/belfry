@@ -442,7 +442,7 @@ func runSentinel(args []string, stderr io.Writer) error {
 			link.Only = strings.Split(*only, ",")
 			scan.Only = link.Only
 		}
-		sources = append(sources, prober, link, scan)
+		sources = append(sources, prober, link, scan, &sentinel.JournalWatch{Log: log})
 	}
 
 	id, err := sentinel.LoadIdentity(*state)
@@ -468,9 +468,6 @@ func runSentinel(args []string, stderr io.Writer) error {
 		names = append(names, s.Name())
 	}
 	log.Info("starting", "version", version, "sentinel", id.Name, "hub", id.Hub, "sources", strings.Join(names, ","))
-	if prober != nil {
-		log.Info("this build reads no journal yet")
-	}
 
 	r := &sentinel.Runner{
 		Log:     log,
