@@ -38,7 +38,7 @@ belfry remembers what it last said of each sentinel, so each is said once.
 | **drift** | `drift.link`, `drift.network`, `drift.port`, `drift.vlan`, `drift.reachability`, `drift.probe` | belfry ([06](06-sites-and-declared-state.md)). Built: `drift.link`, `drift.network` and `drift.probe`, each raised when a drift opens and again when it clears, with body `{item, field, declared, observed, state: "open" or "cleared", reason, version}` |
 | **sentinel** | `sentinel.silent` (2 min), `sentinel.offline` (5 min), `sentinel.back`, `sentinel.fallback` (reporting over the internet, not the tailnet), `sentinel.tailnet_back`, `sentinel.needs_update` | belfry |
 | **sentinel** (its own) | `sentinel.updated`, `sentinel.update_rolled_back`, each with `{"from", "to"}` versions ([11](11-install-update-and-releases.md)) | sentinel, once, at the start after the update |
-| **stance** | `stance.started`, `stance.ended`, `stance.reverted` (by timer, loss of belfry, or `unreachable` when a connect with `path: all` couldn't reach belfry), `stance.refused` | sentinel, belfry |
+| **stance** | `stance.started`, `stance.ended`, `stance.reverted` (by timer, loss of belfry, or `unreachable` when a connect with `path: all` couldn't reach belfry), `stance.refused`. Built: each body has the stance's `id` and `stance`; `stance.started` adds `until`; `stance.ended` adds `why`, `finished` or `stopped` (and `error` when it couldn't go on); `stance.reverted` adds `why`, `timer`, `offline`, `unreachable` or `restarted` (the sentinel restarted while it ran); `stance.refused` adds `why`, in words | sentinel |
 | **test** | `test.finished` with its summary | sentinel |
 
 Events are stored for two years ([06](06-sites-and-declared-state.md)).
@@ -72,13 +72,20 @@ defaults, and are edited by the site's admins:
 
 ### What belfry does now
 
-Six rules work today: **sentinel offline**, **probe failing**, **update
-rolled back**, **join failure loop**, **drift** and **wired link
-degraded**. The join rule is in place but fires only once sentinels report
-joins, which comes with M7. The drift rules fire only at a site with an
-approved declared state ([06](06-sites-and-declared-state.md)). Segmentation,
-port topology and stance rules arrive with the stances that raise their
-events.
+Seven rules work today: **sentinel offline**, **probe failing**, **update
+rolled back**, **join failure loop**, **drift**, **wired link degraded**
+and **stance didn't revert**. The join rule is in place but fires only once
+sentinels report joins, which comes with M7. The drift rules fire only at a
+site with an approved declared state
+([06](06-sites-and-declared-state.md)). Segmentation and port topology
+arrive with the stances that raise their events.
+
+- **Stance didn't revert.** A reporting sentinel whose last batch still
+  names an active stance 2 minutes after that stance's `until` opens an
+  alert, episode `stance:<id>`: "still running connect, which was to end at
+  … UTC". It clears once the sentinel reports that stance no more. A
+  sentinel reverts by itself, so this means something on it is wrong; one
+  that has gone offline is the offline rule's.
 
 - **Drift.** A `drift.*` episode whose newest event opened it, for 30
   minutes, opens an alert; the drift's clearing event clears it. A wired

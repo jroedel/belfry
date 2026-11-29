@@ -49,6 +49,10 @@ type Rules struct {
 	// or its duplex not the declared one, as soon as the drift opens;
 	// clears when the drift does.
 	Wired bool `json:"wired"`
+
+	// Stance didn't revert: an active stance still reported 2 minutes
+	// after its end; clears when the sentinel reports it no more.
+	StanceStuck bool `json:"stance_stuck"`
 }
 
 // DefaultRules are docs/07's: every rule on, with its numbers.
@@ -59,7 +63,8 @@ func DefaultRules() Rules {
 		Rollback: true,
 		Join:     true, JoinCount: 3, JoinWithinMinutes: 10, JoinClearMinutes: 30,
 		Drift: true, DriftMinutes: 30,
-		Wired: true,
+		Wired:       true,
+		StanceStuck: true,
 	}
 }
 

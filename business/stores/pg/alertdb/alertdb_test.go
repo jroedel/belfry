@@ -427,3 +427,28 @@ func TestDriftAlerts(t *testing.T) {
 	f.driftEvent(s, f.now.Add(40*time.Minute), "drift.link", "eth1", "duplex", "full", "half", "open")
 	f.evaluate(90*time.Minute, 0, 0)
 }
+
+// A stance still reported 2 minutes after its end is an alert, which
+// clears once the sentinel reports it no more.
+func TestAStanceThatDidntRevert(t *testing.T) {
+	f := setup(t)
+	s := f.enrol("a-hall")
+	f.report(s, f.now, wire.Item{At: f.now, Type: "sentinel.started"})
+
+	until := f.now.Add(10 * time.Minute)
+	if _, err := f.pool.Exec(t.Context(), `UPDATE sentinel SET reported_stance = $2 WHERE id = $1`, s.ID,
+		`{"id":"s1","stance":"connect","until":"`+until.Format(time.RFC3339)+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	f.evaluate(11*time.Minute, 0, 0)
+	f.evaluate(12*time.Minute, 1, 0)
+	if got := f.list(); len(got) != 1 || got[0].Rule != alertbus.RuleStanceStuck || got[0].Episode != "stance:s1" ||
+		got[0].Summary != "still running connect, which was to end at 2026-11-28 09:10 UTC" {
+		t.Fatalf("alerts = %+v", got)
+	}
+
+	if _, err := f.pool.Exec(t.Context(), `UPDATE sentinel SET reported_stance = NULL WHERE id = $1`, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.evaluate(13*time.Minute, 0, 1)
+}

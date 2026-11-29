@@ -41,6 +41,14 @@ cleared. Below them are the site's rules: an admin turns each one off or on,
 sets its minutes, or goes back to belfry's rules, and a viewer sees them as
 a table.
 
+**Stances**, as built so far: the site page shows each sentinel's stance
+(passive, or the active one with its end and who started it). The sentinel
+page shows the active stance with who started it, why, its end, and
+whether the sentinel has started it yet; an admin's *Stop the stance*
+returns it to passive within seconds. A sentinel whose last batch reports a
+stance belfry doesn't have live is marked. *Switch stance* arrives with the
+first stance a sentinel can run (connect).
+
 **Alert mail settings** are on the person's own page, `/me`: each site
 they see, with its mail on or off (and whether that is the default for
 their role), and one span of quiet hours. An alert email's acknowledge link

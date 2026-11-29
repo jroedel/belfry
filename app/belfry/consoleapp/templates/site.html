@@ -30,12 +30,13 @@
 <h2>Sentinels</h2>
 {{with .Data.Sentinels}}
 <table>
-  <thead><tr><th>Sentinel</th><th>Status</th><th>Version</th>{{if $.Data.Admin}}<th></th>{{end}}</tr></thead>
+  <thead><tr><th>Sentinel</th><th>Status</th><th>Stance</th><th>Version</th>{{if $.Data.Admin}}<th></th>{{end}}</tr></thead>
   <tbody>
   {{range .}}
   <tr>
     <td><a href="/sites/{{$.Data.Site.ID}}/sentinels/{{.ID}}">{{.Name}}</a><br><span class="muted">{{.Profile}}{{with .Hostname}} · {{.}}{{end}}</span></td>
     <td><span class="status {{.Status}}">{{.Status}}</span>{{if not .LastSeenAt.IsZero}}<br><span class="muted">{{.LastSeenAt.Format "2006-01-02 15:04:05"}} UTC</span>{{end}}</td>
+    <td>{{if .Stance.Kind.IsZero}}passive{{else}}<strong>{{.Stance.Kind}}</strong><br><span class="muted">until {{.Stance.Until.Format "15:04"}} UTC, by {{.Stance.By.Label}}</span>{{end}}</td>
     <td>{{.Version}}</td>
     {{if $.Data.Admin}}<td>
       <a class="danger" href="/sites/{{$.Data.Site.ID}}/sentinels/{{.ID}}/uninstall">Uninstall…</a> · <a class="danger" href="/sites/{{$.Data.Site.ID}}/sentinels/{{.ID}}/retire">Retire…</a>

@@ -199,7 +199,45 @@ type Batch struct {
 	// offers only the stances a sentinel can run (docs/04, "Hardware").
 	Capabilities []Capability `json:"capabilities,omitzero"`
 
+	// Stance is the active stance the sentinel is running; absent while it
+	// is passive. belfry reads it on every batch: a stance still reported
+	// after its Until is one that didn't revert (docs/07).
+	Stance *CurrentStance `json:"stance,omitzero"`
+
 	Items []Item `json:"items"`
+}
+
+// CurrentStance is the active stance a batch reports.
+type CurrentStance struct {
+	ID     string    `json:"id"`
+	Stance Stance    `json:"stance"`
+	Until  time.Time `json:"until"`
+}
+
+// StanceSet is stance.set's body: start this stance, replacing any that is
+// running, until Until. The sentinel ends it by itself then, or sooner
+// when it finishes or loses belfry (docs/04, "Stances").
+type StanceSet struct {
+	// ID is the stance's id, which its events and the batch's Stance carry.
+	ID     string `json:"id"`
+	Stance Stance `json:"stance"`
+
+	// Params are the stance's own, as each stance defines them.
+	Params jsontext.Value `json:"params,omitzero"`
+	Until  time.Time      `json:"until"`
+
+	// Sealed is a network password sealed to this sentinel's key, for a
+	// stance that joins a network; it is opened and kept in memory for the
+	// stance only.
+	Sealed []byte `json:"sealed,omitzero"`
+
+	// Audit is the id of the audit entry that started it.
+	Audit string `json:"audit"`
+}
+
+// StanceStop is stance.stop's body.
+type StanceStop struct {
+	ID string `json:"id"`
 }
 
 // Capability is what one interface can do.

@@ -8,6 +8,19 @@
   · enrolled {{$d.Sentinel.EnrolledAt.Format "2006-01-02"}}
   {{if $d.Sentinel.ClockOffsetMS}}· <span class="error">its clock is {{$d.Sentinel.ClockOffsetMS}} ms off belfry's</span>{{end}}
   {{if not $d.Sentinel.RetiredAt.IsZero}}· <span class="error">retired {{$d.Sentinel.RetiredAt.Format "2006-01-02"}}</span>{{end}}</p>
+{{if $d.HasStance}}{{with $d.Stance}}
+<p><strong>{{.Kind}}</strong> until {{.Until.Format "2006-01-02 15:04"}} UTC
+  · started by {{.By.Label}}{{if .By.OnBehalfOf}} (Claude, on their behalf){{end}}{{with .Reason}}: “{{.}}”{{end}}
+  · {{if not .StopRequestedAt.IsZero}}stopping{{else if .AcceptedAt.IsZero}}waiting for the sentinel to start it{{else}}running{{end}}</p>
+{{if and $d.Admin .StopRequestedAt.IsZero}}
+<form class="inline" method="post" action="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/stop-stance">
+  <button>Stop the stance</button>
+  <span class="muted">it goes back to passive within seconds</span>
+</form>
+{{end}}
+{{end}}{{else}}
+<p>Passive{{with $d.Sentinel.ReportedStance}} · <span class="error">but its last batch reported {{.Stance}} until {{.Until.Format "15:04"}} UTC</span>{{end}}</p>
+{{end}}
 {{if and $d.Admin $d.Sentinel.RetiredAt.IsZero}}
 <form class="inline" method="post" action="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/update-check">
   <button class="link">Check for updates now</button>

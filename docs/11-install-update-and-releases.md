@@ -147,6 +147,8 @@ on the box").
 1. **When**: every 6 hours, with up to an hour of random delay so a site's
    sentinels don't all update together; also on `update.check` from belfry.
    **Only while passive**: never during an active stance or an SSH session.
+   A check that comes while a stance runs, `update.check` included, is
+   skipped and logged; the next one, at most 6 hours later, tries again.
 2. **Ask GitHub** for the latest release. Refuse drafts and pre-releases
    (belfry's `build-*` prereleases are never sentinel releases). Accept only a
    strict `vX.Y.Z` newer than this one, and not on the local **refused**

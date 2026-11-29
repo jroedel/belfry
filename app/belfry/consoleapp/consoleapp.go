@@ -114,6 +114,7 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	mux.Handle("POST /sites/{site}/declared/adopt", a.signedIn(a.adoptDeclared))
 	mux.Handle("GET /sites/{site}/drift", a.signedIn(a.drift))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/update-check", a.signedIn(a.checkUpdate))
+	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/stop-stance", a.signedIn(a.stopStance))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}", a.signedIn(a.sentinel))
 	mux.Handle("GET /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.confirmRemove("retire")))
 	mux.Handle("POST /sites/{site}/sentinels/{sentinel}/retire", a.signedIn(a.retireSentinel))
@@ -302,6 +303,8 @@ type siteView struct {
 type sentinelRow struct {
 	sentinelbus.Sentinel
 	Status sentinelbus.Status
+	// Stance is its live stance; its Kind is zero while it is passive.
+	Stance sentinelbus.Stance
 }
 
 type invitationRow struct {
@@ -373,9 +376,13 @@ func (a app) site(w http.ResponseWriter, r request) {
 		}
 	}
 
+	stances, err := a.Sentinels.LiveStances(r.ctx(), r.access, id)
+	if !a.answer(w, r, "reading the site's stances", err) {
+		return
+	}
 	sentinelRows := make([]sentinelRow, 0, len(sentinels))
 	for _, sn := range sentinels {
-		sentinelRows = append(sentinelRows, sentinelRow{Sentinel: sn, Status: sn.Status(now)})
+		sentinelRows = append(sentinelRows, sentinelRow{Sentinel: sn, Status: sn.Status(now), Stance: stances[sn.ID]})
 	}
 
 	rows := make([]invitationRow, 0, len(invs))
@@ -427,6 +434,23 @@ func (a app) checkUpdate(w http.ResponseWriter, r request) {
 		return
 	}
 	if !a.answer(w, r, "asking a sentinel to check for an update", a.Sentinels.RequestUpdateCheck(r.ctx(), a.Now(), r.person, r.access, siteID, sentinelID)) {
+		return
+	}
+	see(w, r, "/sites/"+siteID.String()+"/sentinels/"+sentinelID.String())
+}
+
+// stopStance asks a sentinel to end its active stance now.
+func (a app) stopStance(w http.ResponseWriter, r request) {
+	siteID, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+	sentinelID, ok := a.pathID(w, r, "sentinel")
+	if !ok {
+		return
+	}
+	err := a.Sentinels.StopStance(r.ctx(), a.Now(), r.person.Actor(), r.access, siteID, sentinelID, r.PostFormValue("reason"))
+	if !a.answer(w, r, "stopping a stance", err) {
 		return
 	}
 	see(w, r, "/sites/"+siteID.String()+"/sentinels/"+sentinelID.String())
@@ -569,6 +593,10 @@ type sentinelView struct {
 	Admin    bool
 	Now      time.Time
 
+	// Stance is its live stance, when HasStance.
+	Stance    sentinelbus.Stance
+	HasStance bool
+
 	Links   []linkRow
 	Scan    sentinelbus.Scan
 	APs     table
@@ -616,6 +644,10 @@ func (a app) sentinel(w http.ResponseWriter, r request) {
 	v := sentinelView{
 		Site: site, Sentinel: s, Status: s.Status(now), Admin: r.access.CanAdmin(siteID), Now: now,
 		Scan: rep.Scan, APs: tabulate(rep.Scan.APs), Metrics: rep.Metrics, Logs: rep.Logs,
+	}
+	v.Stance, v.HasStance, err = a.Sentinels.LiveStance(r.ctx(), r.access, siteID, sentinelID)
+	if !a.answer(w, r, "reading a sentinel's stance", err) {
+		return
 	}
 	for _, l := range rep.Links {
 		v.Links = append(v.Links, linkRow{Link: l, Fields: fields(l.State)})

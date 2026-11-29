@@ -87,6 +87,10 @@ type SentinelState struct {
 	Name       string
 	Health     string
 	LastSeenAt time.Time
+
+	// The active stance it last reported, empty while passive.
+	StanceID, Stance string
+	StanceUntil      time.Time
 }
 
 // Event is an event as the rules read it.

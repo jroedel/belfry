@@ -181,7 +181,7 @@ An entry holds:
   `site.update`, `site.archive`, `membership.grant`, `membership.change`,
   `membership.revoke`, `invitation.create`, `invitation.withdraw`,
   `session.revoke`, `key.create`, `key.revoke`, `enrolment.code`, `sentinel.enrol`, `sentinel.retire`, `sentinel.uninstall`,
-  `stance.switch`, `proposal.create`, `proposal.approve`, `ssh.grant`,
+  `stance.switch`, `stance.stop`, `stance.revert`, `proposal.create`, `proposal.approve`, `ssh.grant`,
   `ssh.revoke`, `declared.approve`, `alert_rule.update`, `alert.acknowledge`). The list lives in
   `business/domain/auditbus`; a new kind of change adds its verb there;
 - **which**: the site and the object;

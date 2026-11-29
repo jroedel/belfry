@@ -95,6 +95,7 @@ func (a app) setAlertRules(w http.ResponseWriter, r request) {
 			Drift:             r.PostFormValue("drift") != "",
 			DriftMinutes:      number(r.PostFormValue("drift_minutes")),
 			Wired:             r.PostFormValue("wired") != "",
+			StanceStuck:       r.PostFormValue("stance_stuck") != "",
 		}
 	}
 

@@ -115,6 +115,10 @@ type Sentinel struct {
 	// Capabilities is what its interfaces can do, as it last said; nil
 	// until it has said (a sentinel from before they were sent never does).
 	Capabilities []wire.Capability
+
+	// ReportedStance is the active stance its last batch reported; nil
+	// while it reports none.
+	ReportedStance *wire.CurrentStance
 }
 
 // Key is a sentinel's public keys.
@@ -194,6 +198,17 @@ type Storer interface {
 	SetSettingsVersion(ctx context.Context, id uuid.UUID, version string) error
 	// Seen records a batch's arrival and the highest sequence stored.
 	Seen(ctx context.Context, s Sentinel) error
+
+	// The stances belfry asked sentinels to run (stance.go). LiveStance is
+	// ErrNotFound while the sentinel is passive; EndStance and RequestStop
+	// change only a live stance, and say whether they did.
+	InsertStance(ctx context.Context, st Stance) error
+	StanceByID(ctx context.Context, id uuid.UUID) (Stance, error)
+	LiveStance(ctx context.Context, sentinelID uuid.UUID) (Stance, error)
+	LiveStances(ctx context.Context, siteID uuid.UUID) ([]Stance, error)
+	AcceptStance(ctx context.Context, id uuid.UUID, at time.Time) error
+	RequestStop(ctx context.Context, id uuid.UUID, at time.Time) (bool, error)
+	EndStance(ctx context.Context, id uuid.UUID, at time.Time, reason string) (bool, error)
 	// InsertItem stores one item inside the caller's transaction, or
 	// returns ErrNoPartition or ErrItemRefused and leaves the transaction
 	// usable.
@@ -733,12 +748,25 @@ func (b *Business) ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 				return err
 			}
 			res.New++
+
+			if kind == wire.KindEvent {
+				if err := b.stanceEnded(ctx, tx, cur, item); err != nil {
+					return err
+				}
+			}
 		}
 
 		cur.LastSeq, cur.LastSeenAt = highest, now
 		cur.Version, cur.ClockOffsetMS = clip(batch.Version, 64), batch.ClockOffsetMS
 		if batch.Capabilities != nil {
 			cur.Capabilities = cleanCapabilities(batch.Capabilities)
+		}
+		cur.ReportedStance = nil
+		if st := batch.Stance; st != nil && supported {
+			cur.ReportedStance = &wire.CurrentStance{ID: clip(st.ID, 64), Stance: wire.Stance{}, Until: st.Until}
+			if st.Stance.Known() {
+				cur.ReportedStance.Stance = st.Stance
+			}
 		}
 		res.Stored = highest
 

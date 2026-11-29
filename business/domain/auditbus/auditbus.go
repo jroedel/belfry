@@ -133,7 +133,11 @@ func (b *Business) Record(ctx context.Context, e Entry) error {
 		return fmt.Errorf("%w: only Claude acts on behalf of someone", ErrInvalid)
 	}
 
-	e.ID = uuid.NewV7()
+	// A caller that must name the entry before it is written (a stance
+	// command carries its audit id) sets ID itself.
+	if e.ID == (uuid.UUID{}) {
+		e.ID = uuid.NewV7()
+	}
 	e.At = b.now().UTC()
 
 	if err := b.storer.Insert(ctx, e); err != nil {

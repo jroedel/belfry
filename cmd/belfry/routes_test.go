@@ -40,13 +40,15 @@ const (
 // server is the whole app, middleware included, on a fresh database, with a
 // mail recorder in place of the relay.
 type server struct {
-	t        *testing.T
-	srv      *httptest.Server
-	mail     *mail.Recorder
-	users    *userbus.Business
-	audit    *auditbus.Business
-	alerts   *alertbus.Business
-	declared *declaredbus.Business
+	t         *testing.T
+	srv       *httptest.Server
+	mail      *mail.Recorder
+	users     *userbus.Business
+	audit     *auditbus.Business
+	alerts    *alertbus.Business
+	declared  *declaredbus.Business
+	sites     *sitebus.Business
+	sentinels *sentinelbus.Business
 }
 
 func newServer(t *testing.T, ready func(context.Context) error) server {
@@ -82,7 +84,8 @@ func newServerWith(t *testing.T, ready func(context.Context) error, f oauth.Fetc
 		t.Fatal(err)
 	}
 
-	return server{t: t, srv: httptest.NewTestServer(t, h), mail: rec, users: users, audit: audit, alerts: alerts, declared: declared}
+	return server{t: t, srv: httptest.NewTestServer(t, h), mail: rec, users: users, audit: audit, alerts: alerts, declared: declared,
+		sites: sites, sentinels: sentinels}
 }
 
 // do sends one request as a page of this site would, with the session
