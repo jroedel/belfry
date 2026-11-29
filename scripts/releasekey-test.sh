@@ -82,6 +82,25 @@ ssh-keygen -q -t ed25519 -N '' -C release@belfry -f "$tmp/stale"
 printf 'release@belfry namespaces="belfry-release" %s\n' "$(cut -d' ' -f1,2 "$tmp/stale.pub")" >"$ALLOWED_SIGNERS"
 if "$rk" check >"$tmp/out" 2>&1; then nope "check passed with a stale allowed_signers"; else pass "check catches a stale allowed_signers"; fi
 
+# The release environment's branch rule, against a fake gh that answers as
+# GitHub would for each setting. Nothing here reaches GitHub.
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+*deployment-branch-policies*) printf '%s\n' "$FAKE_NAMES" ;;
+*environments/release*) printf '%s\n' "$FAKE_CUSTOM" ;;
+*) exit 1 ;;
+esac
+EOF
+chmod +x "$tmp/bin/gh"
+env_check() { PATH="$tmp/bin:$PATH" FAKE_CUSTOM="$1" FAKE_NAMES="$2" "$rk" environment >"$tmp/out" 2>&1; }
+
+if env_check true main; then pass "environment: main only passes"; else nope "environment, main only: $(cat "$tmp/out")"; fi
+if env_check false ""; then nope "environment passed with no branch rule"; else pass "environment refuses every branch, and says: $(grep -o 'Settings > Environments > release' "$tmp/out")"; fi
+if env_check true "main release-*"; then nope "environment passed with a second branch rule"; else pass "environment refuses main plus another rule"; fi
+if env_check true ""; then nope "environment passed with selected branches but none named"; else pass "environment refuses an empty selection"; fi
+
 if [ "$failures" -gt 0 ]; then
 	echo "$failures releasekey tests failed"
 	exit 1
