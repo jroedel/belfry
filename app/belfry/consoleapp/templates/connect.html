@@ -2,7 +2,7 @@
 {{$d := .Data}}
 <p><a href="/sites/{{$d.Site.ID}}">{{$d.Site.Name}}</a> · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}">{{$d.Sentinel.Name}}</a></p>
 <h1>Switch stance</h1>
-<p>A <strong>connect</strong> joins one of {{$d.Site.Name}}'s own Wi-Fi networks on a radio the sentinel has to spare, and runs its probes over that connection, while the sentinel keeps reaching belfry as it does now. Its join's phases and first probes reach its page within seconds. It goes back to passive by itself at the end you choose, or when you stop it.</p>
+<p>A <strong>connect</strong> joins one of {{$d.Site.Name}}'s own Wi-Fi networks on a radio the sentinel has to spare, and runs its probes over that connection, while the sentinel keeps reaching belfry as it does now, unless you choose everything below. Its join's phases and first probes reach its page within seconds. It goes back to passive by itself at the end you choose, or when you stop it.</p>
 {{if $d.HasStance}}{{with $d.Stance}}
 <p class="error">It runs a <strong>{{.Kind}}</strong> stance until {{.Until.Format "2006-01-02 15:04"}} UTC, started by {{.By.Label}}{{if .By.OnBehalfOf}} (Claude, on their behalf){{end}}. A connect replaces it.</p>
 {{end}}{{end}}
@@ -41,6 +41,10 @@
   <label>MAC address
     <select name="mac"><option value="">the sentinel's own</option><option value="random">random</option></select>
   </label>
+  <label>What uses it
+    <select name="path"><option value="test">only the probes (path test)</option><option value="all">everything, belfry included (path all)</option></select>
+  </label>
+  <p class="muted">With everything, the sentinel reaches belfry over the new connection too: what a real client sees. If belfry isn't reached that way within 2 minutes, the sentinel goes back by itself.</p>
   <label>For <input name="minutes" type="number" min="5" max="240" value="30"> minutes</label>
   <label>Why <input name="reason" maxlength="500" placeholder="for the audit"></label>
   <div class="actions"><button>Connect</button></div>

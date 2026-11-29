@@ -159,8 +159,8 @@ func (b *Business) connectParams(ctx context.Context, s Sentinel, p wire.Connect
 	switch {
 	case p.Via != "wifi":
 		return p, false, fmt.Errorf("%w: a connect is on Wi-Fi for now (via: wifi); a VLAN on a trunk port comes with declared VLANs", ErrInvalid)
-	case p.Path != "test":
-		return p, false, fmt.Errorf("%w: only path: test is built so far, where the sentinel keeps reaching belfry as it does now", ErrInvalid)
+	case p.Path != "test" && p.Path != "all":
+		return p, false, fmt.Errorf("%w: path is test, where only the checks use the new connection, or all, where everything does, belfry included", ErrInvalid)
 	case p.Network == "":
 		return p, false, fmt.Errorf("%w: name the network, one of the site's declared networks", ErrInvalid)
 	case !oneOf(p.Band, "", "2.4", "5", "6"):

@@ -116,6 +116,7 @@ func (a app) connect(w http.ResponseWriter, r request) {
 	p := wire.ConnectParams{
 		Network: r.PostFormValue("network"), Iface: r.PostFormValue("iface"), Band: r.PostFormValue("band"),
 		Security: r.PostFormValue("security"), PMF: r.PostFormValue("pmf"), MAC: r.PostFormValue("mac"),
+		Path: r.PostFormValue("path"),
 	}
 	for b := range strings.FieldsFuncSeq(r.PostFormValue("bssids"), func(c rune) bool { return c == ',' || c == ' ' || c == '\n' || c == '\r' }) {
 		p.BSSIDs = append(p.BSSIDs, b)
