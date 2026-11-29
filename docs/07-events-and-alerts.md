@@ -41,7 +41,7 @@ belfry remembers what it last said of each sentinel, so each is said once.
 | **sentinel** | `sentinel.silent` (2 min), `sentinel.offline` (5 min), `sentinel.back`, `sentinel.fallback` (reporting over the internet, not the tailnet), `sentinel.tailnet_back`, `sentinel.needs_update` | belfry |
 | **sentinel** (its own) | `sentinel.updated`, `sentinel.update_rolled_back`, each with `{"from", "to"}` versions ([11](11-install-update-and-releases.md)) | sentinel, once, at the start after the update |
 | **stance** | `stance.started`, `stance.ended`, `stance.reverted` (by timer, loss of belfry, or `unreachable` when a connect with `path: all` couldn't reach belfry), `stance.refused`. Built: each body has the stance's `id` and `stance`; `stance.started` adds `until`; `stance.ended` adds `why`, `finished` or `stopped` (and `error` when it couldn't go on); `stance.reverted` adds `why`, `timer`, `offline`, `unreachable` or `restarted` (the sentinel restarted while it ran); `stance.refused` adds `why`, in words | sentinel |
-| **test** | `test.finished` with its summary | sentinel |
+| **test** | `test.finished` with its summary. Built for a join loop: `{run, stopped, settings: [{name, joins, ok, failed_in, median_ms}]}`; belfry records it on the run, which is then finished | sentinel |
 
 Events are stored for two years ([06](06-sites-and-declared-state.md)).
 They are what Claude reads first ([08](08-claude-and-mcp.md)).

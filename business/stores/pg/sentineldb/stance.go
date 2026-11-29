@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
+	"github.com/jroedel/belfry/business/wire"
 )
 
 const stanceColumns = `id, sentinel_id, site_id, kind, params, sealed, until, audit_id, by_kind, by_id, by_label, on_behalf_of,
@@ -74,11 +75,12 @@ func (s *Store) LiveStances(ctx context.Context, siteID uuid.UUID) ([]sentinelbu
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (sentinelbus.Stance, error) { return scanStance(r) })
 }
 
-func (s *Store) CountStancesBy(ctx context.Context, sentinelID uuid.UUID, by auditbus.ActorKind, since time.Time) (int, error) {
+func (s *Store) CountStancesBy(ctx context.Context, sentinelID uuid.UUID, by auditbus.ActorKind, kind wire.Stance, since time.Time) (int, error) {
 	var n int
 	err := s.db.QueryRow(ctx, `
-		SELECT count(*) FROM stance WHERE sentinel_id = $1 AND by_kind = $2 AND created_at >= $3`,
-		sentinelID, by.String(), since).Scan(&n)
+		SELECT count(*) FROM stance
+		WHERE sentinel_id = $1 AND by_kind = $2 AND created_at >= $3 AND ($4 = '' OR kind = $4)`,
+		sentinelID, by.String(), since, kind.String()).Scan(&n)
 	return n, err
 }
 

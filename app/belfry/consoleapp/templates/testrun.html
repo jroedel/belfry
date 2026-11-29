@@ -1,0 +1,45 @@
+{{define "content"}}
+{{$d := .Data}}
+<p><a href="/sites/{{$d.Site.ID}}">{{$d.Site.Name}}</a> · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}">{{$d.Sentinel.Name}}</a></p>
+<h1>{{$d.Run.Kind}} on {{$d.Params.Network}}</h1>
+<p>{{$d.Run.State}} · started {{$d.Run.StartedAt.Format "2006-01-02 15:04:05"}} UTC by {{$d.Run.Stance.By.Label}}{{if $d.Run.Stance.By.OnBehalfOf}} (Claude, on their behalf){{end}}{{with $d.Run.Stance.Reason}}: “{{.}}”{{end}}
+  {{if not $d.Run.FinishedAt.IsZero}}· finished {{$d.Run.FinishedAt.Format "15:04:05"}} UTC{{else if not $d.Run.Stance.Live}}· its stance ended ({{$d.Run.Stance.EndReason}}) before the sentinel summed it up{{end}}</p>
+<p class="muted">{{$d.Params.Joins}} joins with each setting, {{$d.Params.Gap}} seconds apart{{with $d.Params.Iface}}, on {{.}}{{end}}. Everything below is what the sentinel measured.</p>
+
+{{with $d.Summary}}
+<h2>Summary</h2>
+<table>
+  <thead><tr><th>Setting</th><th>Got through</th><th>Failed</th><th>Median join</th>{{range $d.Phases}}<th>{{.}}</th>{{end}}</tr></thead>
+  <tbody>
+  {{range .}}{{$s := .}}
+  <tr>
+    <td>{{.Name}}</td>
+    <td>{{.OK}} of {{.Joins}}</td>
+    <td>{{.Failures}}</td>
+    <td>{{with index .MedianMS "total"}}{{.}} ms{{end}}</td>
+    {{range $d.Phases}}<td>{{with index $s.MedianMS .}}{{.}} ms{{end}}</td>{{end}}
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}
+
+<h2>Joins</h2>
+{{with $d.Joins}}
+<table>
+  <thead><tr><th>Setting</th><th>#</th><th>Access point</th><th>Band</th>{{range $d.Phases}}<th>{{.}}</th>{{end}}<th>Total</th><th></th></tr></thead>
+  <tbody>
+  {{range .}}{{$j := .}}
+  <tr>
+    <td>{{.Setting}}</td><td>{{.N}}</td><td>{{.BSSID}}</td><td>{{.Band}}</td>
+    {{range $d.Phases}}<td>{{with index $j.Phases .}}{{.}}{{end}}</td>{{end}}
+    <td>{{.TotalMS}} ms</td>
+    <td>{{if .Failed}}<span class="error">failed in {{.Failed}}: {{.Reason}}</span>{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<p class="muted">No joins yet. They arrive as they happen; reload the page.</p>
+{{end}}
+{{end}}

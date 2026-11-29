@@ -93,14 +93,15 @@ func (b *Business) StartStance(ctx context.Context, now time.Time, actor auditbu
 	if err := b.claudeMay(ctx, actor, siteID); err != nil {
 		return Stance{}, err
 	}
-	return b.startStance(ctx, now, actor, s, siteID, req, b.claudeGuard(actor))
+	return b.startStance(ctx, now, actor, s, siteID, req, b.claudeGuard(actor), nil)
 }
 
 // startStance starts req on s. guard, when set, decides inside the
 // transaction, with the sentinel's row locked, whether actor may replace
 // the stance that runs: two starts at once take turns, so neither sees a
-// stale "passive".
-func (b *Business) startStance(ctx context.Context, now time.Time, actor auditbus.Actor, s Sentinel, siteID uuid.UUID, req NewStance, guard stanceGuard) (Stance, error) {
+// stale "passive". then, when set, adds what goes with the stance in the
+// same transaction, such as its test run.
+func (b *Business) startStance(ctx context.Context, now time.Time, actor auditbus.Actor, s Sentinel, siteID uuid.UUID, req NewStance, guard stanceGuard, then func(ctx context.Context, store Storer, st Stance) error) (Stance, error) {
 	switch {
 	case !req.Kind.Known() || req.Kind == wire.StancePassive:
 		return Stance{}, fmt.Errorf("%w: %q is not an active stance", ErrInvalid, req.Kind.String())
@@ -137,6 +138,11 @@ func (b *Business) startStance(ctx context.Context, now time.Time, actor auditbu
 		}
 		if err := store.InsertStance(ctx, st); err != nil {
 			return err
+		}
+		if then != nil {
+			if err := then(ctx, store, st); err != nil {
+				return err
+			}
 		}
 
 		after := map[string]any{"stance": st.Kind.String(), "until": st.Until, "sentinel": s.Name}

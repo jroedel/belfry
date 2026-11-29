@@ -44,38 +44,49 @@ type networkChoice struct {
 func (n networkChoice) Usable() bool { return n.Open || n.Saved }
 
 func (a app) connectForm(w http.ResponseWriter, r request) {
-	siteID, ok := a.pathID(w, r, "site")
+	v, ok := a.connectChoices(w, r)
 	if !ok {
 		return
+	}
+	a.render(w, r, http.StatusOK, "connect", "Switch "+v.Sentinel.Name+"'s stance", v)
+}
+
+// connectChoices is what a form that joins a network offers: the site's
+// declared networks a sentinel can join, and the sentinel's radios. Only
+// for the site's admins.
+func (a app) connectChoices(w http.ResponseWriter, r request) (connectView, bool) {
+	siteID, ok := a.pathID(w, r, "site")
+	if !ok {
+		return connectView{}, false
 	}
 	sentinelID, ok := a.pathID(w, r, "sentinel")
 	if !ok {
-		return
+		return connectView{}, false
 	}
 	if !r.access.CanAdmin(siteID) {
 		a.answer(w, r, "switching a stance", sitebus.ErrForbidden)
-		return
+		return connectView{}, false
 	}
 
 	site, err := a.Sites.Site(r.ctx(), r.access, siteID)
 	if !a.answer(w, r, "reading a site", err) {
-		return
+		return connectView{}, false
 	}
 	s, err := a.Sentinels.Sentinel(r.ctx(), r.access, siteID, sentinelID)
 	if !a.answer(w, r, "reading a sentinel", err) {
-		return
+		return connectView{}, false
 	}
 	cur, err := a.Declared.Current(r.ctx(), r.access, siteID)
 	if !a.answer(w, r, "reading the declared state", err) {
-		return
+		return connectView{}, false
 	}
 	saved, err := a.Sites.WiFiPasswords(r.ctx(), r.access, siteID)
 	if !a.answer(w, r, "reading Wi-Fi passwords", err) {
-		return
+		return connectView{}, false
 	}
 	st, live, err := a.Sentinels.LiveStance(r.ctx(), r.access, siteID, sentinelID)
 	if !a.answer(w, r, "reading the stance", err) {
-		return
+		return connectView{}, false
 	}
 
 	v := connectView{Site: site, Sentinel: s, Stance: st, HasStance: live}
@@ -94,7 +105,7 @@ func (a app) connectForm(w http.ResponseWriter, r request) {
 			v.Radios = append(v.Radios, c.Iface)
 		}
 	}
-	a.render(w, r, http.StatusOK, "connect", "Switch "+s.Name+"'s stance", v)
+	return v, true
 }
 
 // connect starts the form's connect stance.

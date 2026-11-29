@@ -122,22 +122,9 @@ func (b *Business) Connect(ctx context.Context, now time.Time, actor auditbus.Ac
 		return Stance{}, err
 	}
 
-	var sealed []byte
-	if !open {
-		key, err := b.storer.LiveKey(ctx, s.ID)
-		if err != nil {
-			return Stance{}, fmt.Errorf("reading a sentinel's key: %w", err)
-		}
-		var saved bool
-		sealed, saved, err = b.connect.Seal(ctx, siteID, p.Network, key.SealKey)
-		switch {
-		case errors.Is(err, sitebus.ErrNoWiFiKey):
-			return Stance{}, fmt.Errorf("%w: %w", ErrInvalid, err)
-		case err != nil:
-			return Stance{}, err
-		case !saved:
-			return Stance{}, fmt.Errorf("%w: no password is saved for %q; an admin saves it on the site's Wi-Fi passwords page", ErrInvalid, p.Network)
-		}
+	sealed, err := b.sealFor(ctx, s, p.Network, !open)
+	if err != nil {
+		return Stance{}, err
 	}
 
 	params, err := json.Marshal(p)
@@ -146,7 +133,7 @@ func (b *Business) Connect(ctx context.Context, now time.Time, actor auditbus.Ac
 	}
 	return b.startStance(ctx, now, actor, s, siteID,
 		NewStance{Kind: wire.StanceConnect, Params: params, For: req.For, Sealed: sealed, Reason: req.Reason},
-		b.claudeGuard(actor))
+		b.claudeGuard(actor), nil)
 }
 
 // connectParams checks p against the site's declared state and what the
@@ -250,7 +237,7 @@ func (b *Business) claudeGuard(actor auditbus.Actor) stanceGuard {
 		if cur != nil && cur.By.Kind != auditbus.ActorClaude {
 			return busy(*cur)
 		}
-		n, err := store.CountStancesBy(ctx, s.ID, auditbus.ActorClaude, now.Add(-claudeWindow))
+		n, err := store.CountStancesBy(ctx, s.ID, auditbus.ActorClaude, wire.Stance{}, now.Add(-claudeWindow))
 		switch {
 		case err != nil:
 			return err

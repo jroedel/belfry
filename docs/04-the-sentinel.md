@@ -295,6 +295,33 @@ needs a password and carries none.
   moving the radio that carries the sentinel's own connection waits for
   the Windows sentinel ([13](13-windows-sentinels.md)).
 
+### Join loop
+
+"Does it join faster with fast roaming off?" asked twenty times rather
+than once. **As built (Linux, Wi-Fi):** the sentinel joins one of the
+site's networks on a radio it has to spare, through the same
+wpa_supplicant, DHCP and first ping as a connect, follows the join to its
+first traffic, then gives the lease back and leaves, so every join starts
+from nothing. Its parameters, as `stance.set` carries them
+([05](05-sentinel-protocol.md)): `network`, `iface`, `bssids`, one or two
+`settings` (each with a `name`, and `band`, `security`, `fast_roaming`,
+`pmf`, `mac` as for a connect), `joins` with each setting (1 to 20),
+`gap_s` between joins (5 to 300), and `run`, the test run its results
+belong to.
+
+- Each join is a `test` item of the run, of type `join`: its setting and
+  number, the access point and band, each phase's milliseconds (`auth`,
+  `assoc`, `handshake`, `dhcp`, `first_traffic`), the total, and, for one
+  that didn't get through, the phase it `failed` in and why. A join that
+  hasn't reached its first traffic within 20 seconds fails in the phase
+  it had reached.
+- When the joins are done, a `test.finished` event sums them up per
+  setting (joins, how many got through, where the others failed, and the
+  median of each phase over those that got through), and the stance ends
+  as `finished`. Stopped early, by its end or a person, it still sums up
+  what it did, with `stopped: true`.
+- The joins don't raise `join.*` events: the run holds them.
+
 ### Segmentation on a trunk port
 
 A sentinel plugged into a trunk port (its native VLAN plus tagged VLANs) can
