@@ -129,6 +129,27 @@ cmd_send_secret() {
 	fail "GitHub does not list $KEY_VAR in the release environment"
 }
 
+# environment checks that only main may use the release environment, and
+# so the key. Without a branch rule, a workflow pushed on any branch of the
+# repository (not a fork's) can ask for the environment and sign with it.
+# A guard in release.yml can't do this job: a run on another branch uses
+# that branch's copy of the file, which can leave the guard out.
+cmd_environment() {
+	local custom names
+	custom="$(gh api 'repos/{owner}/{repo}/environments/release' --jq '.deployment_branch_policy.custom_branch_policies // false')" ||
+		fail "GitHub didn't answer about the release environment; nothing was checked"
+	names=""
+	if [ "$custom" = true ]; then
+		names="$(gh api 'repos/{owner}/{repo}/environments/release/deployment-branch-policies' --jq '[.branch_policies[].name] | join(" ")')" ||
+			fail "GitHub didn't answer about the release environment's branches; nothing was checked"
+	fi
+	if [ "$custom" = true ] && [ "$names" = main ]; then
+		say "only main may use the release environment"
+		return 0
+	fi
+	fail "the release environment is open to $([ -n "$names" ] && echo "the branches: $names" || echo "every branch"), so a workflow pushed there could sign with the key. In GitHub: Settings > Environments > release > Deployment branches and tags > Selected branches and tags > add main, and only main"
+}
+
 cmd_sign() {
 	local file="${1:-}"
 	[ -f "$file" ] || fail "usage: scripts/releasekey sign FILE"
@@ -168,12 +189,13 @@ keygen) cmd_keygen ;;
 public) cmd_public ;;
 send-secret) cmd_send_secret ;;
 check) cmd_check ;;
+environment) cmd_environment ;;
 sign) cmd_sign "${2:-}" ;;
 verify) cmd_verify "${2:-}" ;;
 fingerprint) cmd_fingerprint ;;
 key) cmd_key ;;
 *)
-	echo "usage: scripts/releasekey {keygen|public|send-secret|check|sign FILE|verify FILE|fingerprint|key}" >&2
+	echo "usage: scripts/releasekey {keygen|public|send-secret|check|environment|sign FILE|verify FILE|fingerprint|key}" >&2
 	exit 2
 	;;
 esac

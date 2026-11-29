@@ -312,7 +312,7 @@ release-send-secret: ## The release key's private half to the GitHub secret, in 
 	@scripts/releasekey send-secret
 
 .PHONY: release-status
-release-status: ## Ready to release? secrets.env matches allowed_signers, and allowed_signers is on main
+release-status: ## Ready to release? The key matches allowed_signers on main, the secret is there, and only main may use it
 	@scripts/releasekey check
 	@echo "fingerprint $$(scripts/releasekey fingerprint)"
 	@git fetch -q origin main && git cat-file -e origin/main:allowed_signers 2>/dev/null \
@@ -322,6 +322,7 @@ release-status: ## Ready to release? secrets.env matches allowed_signers, and al
 	@gh secret list --env release --json name --jq '.[].name' | grep -qx RELEASE_SIGNING_KEY_B64 \
 		&& echo "the release environment has RELEASE_SIGNING_KEY_B64" \
 		|| { echo "the release environment has no RELEASE_SIGNING_KEY_B64: make release-send-secret" >&2; exit 1; }
+	@scripts/releasekey environment
 # A local Postgres for development and tests, in Docker, on a port of its own
 # so it never meets a Postgres already on this machine. The tests reach it
 # through TEST_DATABASE_URL (foundation/pgdb/pgtest), and the example config

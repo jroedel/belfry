@@ -332,11 +332,20 @@ never an agent**, when the first sentinel release is near:
 make release-keygen        # private half into secrets.env, public into allowed_signers
 make release-send-secret   # the private half to the release environment's secret
 # commit allowed_signers by pull request, then:
-make release-status        # secrets.env, allowed_signers on main, and the secret: one verdict
+make release-status        # secrets.env, allowed_signers on main, the secret, main only: one verdict
 ```
 
-Then update the vault note. In GitHub, the `release` environment should
-allow deployments from `main` only.
+**Then limit the `release` environment to `main`**, in GitHub: Settings >
+Environments > release > Deployment branches and tags > Selected branches
+and tags > add `main`, and nothing else. Until then, a workflow pushed on
+any branch of this repository (not a fork's) can ask for the environment
+and sign with the key. A branch guard in `release.yml` can't do this job,
+because a run on another branch uses that branch's copy of the file.
+`make release-status` fails, and says where to click, until the rule is
+there. Required reviewers on the environment (whoever releases) make each
+release wait for a click, which suits "a release is a person's decision".
+
+Then update the vault note.
 
 ## Secrets
 
