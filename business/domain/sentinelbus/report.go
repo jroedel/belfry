@@ -66,6 +66,11 @@ type Event struct {
 	Target     string
 	Type       string
 	Body       jsontext.Value
+
+	// Episode groups it with the events that continue or end it
+	// (health.go); "" for one that stands alone, and in a sentinel's
+	// report, which doesn't read it.
+	Episode string
 }
 
 // LogLine is one line from a sentinel's own logs.

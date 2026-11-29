@@ -111,7 +111,7 @@ func (s *Store) InsertKey(ctx context.Context, k sentinelbus.Key) error {
 }
 
 const sentinelColumns = `id, site_id, name, profile, enrolled_at, retired_at, version, os, arch, hostname,
-	last_seq, last_seen_at, clock_offset_ms, settings_version, uninstall_requested_at, update_check_requested_at`
+	last_seq, last_seen_at, clock_offset_ms, settings_version, uninstall_requested_at, update_check_requested_at, health`
 
 func scanSentinel(row pgx.Row) (sentinelbus.Sentinel, error) {
 	var (
@@ -122,7 +122,7 @@ func scanSentinel(row pgx.Row) (sentinelbus.Sentinel, error) {
 		updateCheck     *time.Time
 	)
 	err := row.Scan(&sn.ID, &sn.SiteID, &sn.Name, &profile, &sn.EnrolledAt, &retired, &sn.Version, &sn.OS,
-		&sn.Arch, &sn.Hostname, &sn.LastSeq, &seenAt, &sn.ClockOffsetMS, &sn.SettingsVersion, &uninstall, &updateCheck)
+		&sn.Arch, &sn.Hostname, &sn.LastSeq, &seenAt, &sn.ClockOffsetMS, &sn.SettingsVersion, &uninstall, &updateCheck, &sn.Health)
 	if err != nil {
 		return sn, notFound(err)
 	}
@@ -211,6 +211,40 @@ func (s *Store) RequestUninstall(ctx context.Context, id uuid.UUID, now time.Tim
 	return err == nil && tag.RowsAffected() == 1, err
 }
 
+func (s *Store) Watched(ctx context.Context) ([]sentinelbus.Sentinel, error) {
+	rows, err := s.db.Query(ctx,
+		"SELECT "+sentinelColumns+" FROM sentinel WHERE retired_at IS NULL AND last_seen_at IS NOT NULL")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []sentinelbus.Sentinel
+	for rows.Next() {
+		sn, err := scanSentinel(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sn)
+	}
+	return out, rows.Err()
+}
+
+// InsertEvent keeps an event belfry raised. Its sequence number is 0: the
+// sentinel's own numbers are its outbox's, and this came from no outbox.
+func (s *Store) InsertEvent(ctx context.Context, sn sentinelbus.Sentinel, at time.Time, typ string, body []byte) error {
+	_, err := s.db.Exec(ctx, `
+		INSERT INTO event (sentinel_id, site_id, at, seq, iface, target, type, body, episode)
+		VALUES ($1, $2, $3, 0, '', '', $4, $5, $6)`,
+		sn.ID, sn.SiteID, at, typ, jsonb(body), sentinelbus.Episode(typ, "", "", body))
+	return err
+}
+
+func (s *Store) SetHealth(ctx context.Context, id uuid.UUID, health string) error {
+	_, err := s.db.Exec(ctx, "UPDATE sentinel SET health = $2 WHERE id = $1", id, health)
+	return err
+}
+
 func (s *Store) SetUpdateCheck(ctx context.Context, id uuid.UUID, at time.Time) error {
 	var v any
 	if !at.IsZero() {
@@ -283,9 +317,10 @@ func (s *Store) insertItem(ctx context.Context, sn sentinelbus.Sentinel, kind wi
 			sn.ID, sn.SiteID, it.At, it.Seq, it.Iface, it.Target, it.Metric, it.Stance, it.N, it.Min, it.Max, it.Mean, it.Last)
 	case wire.KindEvent:
 		_, err = s.db.Exec(ctx, `
-			INSERT INTO event (sentinel_id, site_id, at, seq, iface, target, type, body)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			sn.ID, sn.SiteID, it.At, it.Seq, it.Iface, it.Target, it.Type, jsonb(it.Body))
+			INSERT INTO event (sentinel_id, site_id, at, seq, iface, target, type, body, episode)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			sn.ID, sn.SiteID, it.At, it.Seq, it.Iface, it.Target, it.Type, jsonb(it.Body),
+			sentinelbus.Episode(it.Type, it.Iface, it.Target, it.Body))
 	case wire.KindLog:
 		_, err = s.db.Exec(ctx, `
 			INSERT INTO log_line (sentinel_id, site_id, at, seq, source, line)

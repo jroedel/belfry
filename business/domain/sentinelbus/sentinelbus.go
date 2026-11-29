@@ -9,10 +9,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -89,6 +91,10 @@ type Sentinel struct {
 	// itself; zero when nobody has. It is retired once it answers.
 	UninstallRequestedAt time.Time
 
+	// Health is what belfry last said of its reporting: reporting, silent
+	// or offline (health.go).
+	Health string
+
 	// UpdateCheckRequestedAt is when a person asked the sentinel to look
 	// for an update now; zero when nobody has, or it has answered.
 	UpdateCheckRequestedAt time.Time
@@ -159,6 +165,15 @@ type Storer interface {
 
 	// LatestKey is the sentinel's newest key, revoked or not.
 	LatestKey(ctx context.Context, sentinelID uuid.UUID) (Key, error)
+
+	// Watched is every sentinel in use that has reported at least once.
+	Watched(ctx context.Context) ([]Sentinel, error)
+
+	// InsertEvent keeps an event belfry raised about the sentinel, at at.
+	InsertEvent(ctx context.Context, s Sentinel, at time.Time, typ string, body []byte) error
+
+	// SetHealth keeps what belfry last said of the sentinel's reporting.
+	SetHealth(ctx context.Context, id uuid.UUID, health string) error
 
 	// SetUpdateCheck marks the sentinel as asked to look for an update now,
 	// or, with the zero time, as having answered.
@@ -626,6 +641,19 @@ func (b *Business) ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 
 		highest := cur.LastSeq
 		supported := batch.Protocol == wire.Protocol || batch.Protocol == wire.Protocol-1
+
+		// Heard again after belfry said it was silent or offline.
+		if cur.Health != "" && Status(cur.Health) != StatusReporting {
+			body, _ := json.Marshal(map[string]string{
+				"was": cur.Health, "quiet_s": strconv.Itoa(int(now.Sub(cur.LastSeenAt).Seconds())),
+			})
+			if err := store.InsertEvent(ctx, cur, now, "sentinel.back", body); err != nil {
+				return err
+			}
+			if err := store.SetHealth(ctx, cur.ID, string(StatusReporting)); err != nil {
+				return err
+			}
+		}
 
 		// An unsupported protocol still counts as a heartbeat, with its
 		// version, so belfry can say "needs update" rather than "offline"

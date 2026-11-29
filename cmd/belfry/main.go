@@ -121,6 +121,7 @@ func run() error {
 		return err
 	}
 	go keepPartitions(ctx, log, sentinels)
+	go sweep(ctx, log, sentinels)
 
 	handler, err := routes(deps{
 		log:       log,
@@ -154,6 +155,24 @@ func keepPartitions(ctx context.Context, log *slog.Logger, sentinels *sentinelbu
 		case now := <-tick.C:
 			if err := sentinels.KeepPartitions(ctx, now); err != nil && ctx.Err() == nil {
 				log.Error("making next month's partitions", "err", err)
+			}
+		}
+	}
+}
+
+// sweep raises sentinel.silent and sentinel.offline every minute until ctx
+// ends (docs/07). A failure is logged and tried again next minute.
+func sweep(ctx context.Context, log *slog.Logger, sentinels *sentinelbus.Business) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-tick.C:
+			if _, err := sentinels.Sweep(ctx, now); err != nil && ctx.Err() == nil {
+				log.Error("saying which sentinels went quiet", "err", err)
 			}
 		}
 	}
