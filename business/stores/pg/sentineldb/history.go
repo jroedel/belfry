@@ -106,7 +106,7 @@ func (s *Store) EventHistory(ctx context.Context, siteID uuid.UUID, q sentinelbu
 		w.add("type = ?", q.Type)
 	}
 
-	rows, err := s.db.Query(ctx, "SELECT sentinel_id, at, iface, target, type, body FROM event WHERE "+w.sql()+w.limit(q.Limit), w.args...)
+	rows, err := s.db.Query(ctx, "SELECT sentinel_id, at, iface, target, type, body, episode FROM event WHERE "+w.sql()+w.limit(q.Limit), w.args...)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +115,7 @@ func (s *Store) EventHistory(ctx context.Context, siteID uuid.UUID, q sentinelbu
 			e    sentinelbus.Event
 			body []byte
 		)
-		err := row.Scan(&e.SentinelID, &e.At, &e.Iface, &e.Target, &e.Type, &body)
+		err := row.Scan(&e.SentinelID, &e.At, &e.Iface, &e.Target, &e.Type, &body, &e.Episode)
 		e.At, e.Body = e.At.UTC(), body
 		return e, err
 	})

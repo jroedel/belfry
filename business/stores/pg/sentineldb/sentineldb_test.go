@@ -684,3 +684,55 @@ func TestAnUpdateCheckIsSentUntilAnswered(t *testing.T) {
 		t.Error("the update.check was sent after its answer")
 	}
 }
+
+// belfry says when a sentinel goes quiet and when it is back, once each,
+// and groups events into episodes.
+func TestQuietAndBack(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	b := f.enrol(t, "a-office")
+
+	report := func(at time.Time, items ...wire.Item) {
+		t.Helper()
+		cur, _ := f.sentinels.Sentinel(ctx, f.access, f.site.ID, b.sentinel.ID)
+		for i := range items {
+			items[i].Seq = cur.LastSeq + int64(i) + 1
+		}
+		if _, err := f.sentinels.Ingest(ctx, at, cur, batch(cur, items...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	types := func() []string {
+		t.Helper()
+		rows, err := f.sentinels.Events(ctx, f.now.Add(time.Hour), f.access, f.site.ID, sentinelbus.History{Since: f.now.Add(-time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, e := range rows.Rows {
+			out = append(out, e.Type+"/"+e.Episode)
+		}
+		slices.Reverse(out)
+		return out
+	}
+
+	report(f.now, wire.Item{Kind: "event", At: f.now, Iface: "eth0", Target: "192.0.2.53", Type: "probe.failing", Body: jsontext.Value(`{"probe":"dns"}`)})
+
+	for _, step := range []struct {
+		after time.Duration
+		want  int
+	}{{time.Minute, 0}, {3 * time.Minute, 1}, {4 * time.Minute, 0}, {6 * time.Minute, 1}, {10 * time.Minute, 0}} {
+		if n, err := f.sentinels.Sweep(ctx, f.now.Add(step.after)); err != nil || n != step.want {
+			t.Errorf("sweep %v after = %d, %v; want %d", step.after, n, err, step.want)
+		}
+	}
+	report(f.now.Add(11 * time.Minute))
+	if n, _ := f.sentinels.Sweep(ctx, f.now.Add(11*time.Minute)); n != 0 {
+		t.Errorf("a sweep after it was back raised %d", n)
+	}
+
+	want := []string{"probe.failing/probe:eth0:dns:192.0.2.53", "sentinel.silent/sentinel", "sentinel.offline/sentinel", "sentinel.back/sentinel"}
+	if got := types(); !slices.Equal(got, want) {
+		t.Errorf("events = %v; want %v", got, want)
+	}
+}

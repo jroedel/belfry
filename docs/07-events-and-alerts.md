@@ -8,6 +8,22 @@ type, a time, a site, usually a sentinel and an interface, a JSON body, and,
 where it applies, an **episode**: a key that groups an event with the events
 that continue or end it ("DoT failing" … "DoT recovered").
 
+**Episodes** are keyed, when belfry stores the event, by what the event is
+about:
+- `probe:<interface>:<probe>:<target>` for a probe's failing and recovered;
+- `link:<interface>` for `link.*` and `join.*`;
+- `sentinel` for silent, offline and back;
+- `clock` for the clock.
+
+Everything else stands alone. MCP's `events` shows each event's episode.
+
+**Silent, offline and back.** Every minute belfry looks at when it last
+heard each sentinel in use. Two minutes of quiet is `sentinel.silent`, five
+is `sentinel.offline` (a sweep that missed the silent one says offline
+alone), each with `last_seen` and `quiet_s` in its body. The first batch
+afterwards is `sentinel.back`, with what it `was` and how long it was quiet.
+belfry remembers what it last said of each sentinel, so each is said once.
+
 | Family | Types (examples) | From |
 |---|---|---|
 | **join** | `join.attempt`, `join.phase` (auth, assoc, handshake, dhcp, first_traffic, with timing and status), `join.failed`, `join.disconnected` (reason, after how long, phase, locally generated or not), `join.roamed`, `join.band_changed` | sentinel (R1, R4) |

@@ -184,6 +184,7 @@ type Event struct {
 	Type     string        `json:"type"`
 	Iface    string        `json:"iface,omitempty"`
 	Target   string        `json:"target,omitempty"`
+	Episode  string        `json:"episode,omitempty" jsonschema:"groups an event with the ones that continue or end it, such as a probe's failing and recovered"`
 	Observed EventObserved `json:"observed"`
 }
 
@@ -194,7 +195,7 @@ type EventObserved struct {
 func event(e sentinelbus.Event) Event {
 	return Event{
 		Sentinel: e.SentinelID.String(), At: stamp(e.At), Type: e.Type, Iface: e.Iface, Target: e.Target,
-		Observed: EventObserved{Body: decoded(e.Body)},
+		Episode: e.Episode, Observed: EventObserved{Body: decoded(e.Body)},
 	}
 }
 
