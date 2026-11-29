@@ -167,7 +167,11 @@ the sentinel whose report showed it. It clears:
 - for a probe, **when the series hasn't been reported for half an hour**.
 
 With no evidence either way, such as no scans in the window or a sentinel
-offline, drift stays as it was. Opening and clearing each raise a
+offline, drift stays as it was. What a sentinel reports while it is
+carried about on a walkabout ([04](04-the-sentinel.md), "Walkabout") is no
+evidence either: its links, scans and probes from the walkabout's start
+to its end are left out, here and when a draft is adopted from a week of
+reports. Opening and clearing each raise a
 `drift.*` event ([07](07-events-and-alerts.md)).
 
 A network that is neither declared nor a neighbour's, heard at −70 dBm

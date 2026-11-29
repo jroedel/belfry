@@ -69,6 +69,13 @@ func (a app) testRun(w http.ResponseWriter, r request) {
 	if !a.answer(w, r, "reading a test run", err) {
 		return
 	}
+	if run.Kind == wire.StanceWalkabout {
+		v, ok := a.walkData(w, r, siteID, run, samples)
+		if ok {
+			a.render(w, r, http.StatusOK, "walkabout", "Walkabout with "+v.Sentinel.Name, v)
+		}
+		return
+	}
 	s, err := a.Sentinels.Sentinel(r.ctx(), r.access, siteID, run.SentinelID)
 	if !a.answer(w, r, "reading a sentinel", err) {
 		return

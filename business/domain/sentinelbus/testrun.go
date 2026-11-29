@@ -39,6 +39,10 @@ type TestRun struct {
 	FinishedAt time.Time
 	Summary    jsontext.Value
 
+	// TagSent is a walkabout's last place.tag its sentinel answered
+	// (walkabout.go).
+	TagSent string
+
 	// Stance is the stance that ran it, for who started it, why, and how
 	// it ended; read with the run.
 	Stance Stance
@@ -57,7 +61,8 @@ func (r TestRun) State() string {
 	return "ended"
 }
 
-// TestSample is one test item: a join of a join loop.
+// TestSample is one test item: a join of a join loop, or a walkabout's
+// sample or scan.
 type TestSample struct {
 	RunID uuid.UUID
 	At    time.Time
@@ -88,8 +93,8 @@ const (
 	claudeLoops = 3
 
 	// maxSamples is the most samples a run's read returns: a join loop
-	// has at most 40.
-	maxSamples = 1000
+	// has at most 40, and an hour's walkabout 3,600 and 120 scans.
+	maxSamples = 4000
 )
 
 // JoinLoopRequest is a join loop to start: a network of the site's, as for

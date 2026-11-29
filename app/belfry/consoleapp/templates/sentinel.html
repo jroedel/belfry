@@ -9,6 +9,7 @@
   {{if $d.Sentinel.ClockOffsetMS}}· <span class="error">its clock is {{$d.Sentinel.ClockOffsetMS}} ms off belfry's</span>{{end}}
   {{if not $d.Sentinel.RetiredAt.IsZero}}· <span class="error">retired {{$d.Sentinel.RetiredAt.Format "2006-01-02"}}</span>{{end}}</p>
 {{if $d.HasStance}}{{with $d.Stance}}
+{{with $d.Walk}}<p class="notice">A walkabout is running: <a href="/sites/{{$d.Site.ID}}/runs/{{.}}">open its page</a> on the phone you carry it with.</p>{{end}}
 <p><strong>{{.Kind}}</strong> until {{.Until.Format "2006-01-02 15:04"}} UTC
   · started by {{.By.Label}}{{if .By.OnBehalfOf}} (Claude, on their behalf){{end}}{{with .Reason}}: “{{.}}”{{end}}
   · {{if not .StopRequestedAt.IsZero}}stopping{{else if .AcceptedAt.IsZero}}waiting for the sentinel to start it{{else}}running{{end}}</p>
@@ -22,7 +23,7 @@
 <p>Passive{{with $d.Sentinel.ReportedStance}} · <span class="error">but its last batch reported {{.Stance}} until {{.Until.Format "15:04"}} UTC</span>{{end}}</p>
 {{end}}
 {{if and $d.Admin $d.Sentinel.RetiredAt.IsZero}}
-<p><a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/connect">Switch stance…</a> · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/join-loop">Run a join loop…</a></p>
+<p><a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/connect">Switch stance…</a> · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/join-loop">Run a join loop…</a> · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/walkabout">Walk about…</a></p>
 <form class="inline" method="post" action="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/update-check">
   <button class="link">Check for updates now</button>
   {{if not $d.Sentinel.UpdateCheckRequestedAt.IsZero}}<span class="muted">asked at {{$d.Sentinel.UpdateCheckRequestedAt.Format "15:04"}} UTC; it looks the next time it asks belfry for commands</span>{{end}}

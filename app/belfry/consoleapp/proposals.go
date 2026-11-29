@@ -1,6 +1,7 @@
 package consoleapp
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -109,6 +110,10 @@ func describe(p proposalbus.Proposal) string {
 			b, _ := json.Marshal(sp.Rules)
 			add("alert rules", string(b))
 		}
+	case proposalbus.KindPlaces:
+		var pp proposalbus.PlacesParams
+		json.Unmarshal(p.Params, &pp)
+		add("adds places", strings.Join(pp.Names, ", "))
 	case proposalbus.KindStop:
 		var sp proposalbus.StopParams
 		json.Unmarshal(p.Params, &sp)
@@ -129,6 +134,10 @@ func describe(p proposalbus.Proposal) string {
 			add("PMF", c.PMF)
 			add("MAC", c.MAC)
 			add("path", c.Path)
+		}
+		if w := sp.Walkabout; w != nil {
+			add("radio", cmp.Or(w.Iface, "the one carrying its link"))
+			add("you", "carry the sentinel about, tapping each place on the walkabout page that opens")
 		}
 		if jl := sp.JoinLoop; jl != nil {
 			add("network", jl.Network)
@@ -170,10 +179,19 @@ func (a app) approveProposal(w http.ResponseWriter, r request) {
 	if !a.answer(w, r, "approving a proposal", err) {
 		return
 	}
+	// An approved walkabout opens on its page: the approver carries the
+	// sentinel, and taps from there.
+	var sp proposalbus.StanceParams
+	if p.Kind == proposalbus.KindStance && json.Unmarshal(p.Params, &sp) == nil && sp.Walkabout != nil {
+		if runs, err := a.Sentinels.TestRuns(r.ctx(), r.access, siteID, p.SentinelID, 1); err == nil && len(runs) == 1 {
+			see(w, r, "/sites/"+siteID.String()+"/runs/"+runs[0].ID.String())
+			return
+		}
+	}
 	switch p.Kind {
 	case proposalbus.KindDeclared:
 		see(w, r, "/sites/"+siteID.String()+"/declared")
-	case proposalbus.KindSettings:
+	case proposalbus.KindSettings, proposalbus.KindPlaces:
 		see(w, r, "/sites/"+siteID.String())
 	default:
 		see(w, r, "/sites/"+siteID.String()+"/sentinels/"+p.SentinelID.String())

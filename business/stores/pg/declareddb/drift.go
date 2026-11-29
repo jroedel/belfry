@@ -40,7 +40,7 @@ func (s *Store) SiteSentinels(ctx context.Context, siteID uuid.UUID) ([]declared
 func (s *Store) LatestLinks(ctx context.Context, siteID uuid.UUID) ([]declaredbus.LinkRow, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT DISTINCT ON (sentinel_id, iface) sentinel_id, iface, at, state
-		FROM link WHERE site_id = $1
+		FROM link WHERE site_id = $1`+notWalking("link")+`
 		ORDER BY sentinel_id, iface, at DESC, seq DESC`, siteID)
 	if err != nil {
 		return nil, err
@@ -59,7 +59,7 @@ func (s *Store) LatestLinks(ctx context.Context, siteID uuid.UUID) ([]declaredbu
 func (s *Store) ProbeObservations(ctx context.Context, siteID uuid.UUID, since time.Time) ([]declaredbus.ObservationRow, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT sentinel_id, iface, metric, target, at, mean FROM observation
-		WHERE site_id = $1 AND at >= $2 AND metric LIKE 'probe.%'
+		WHERE site_id = $1 AND at >= $2 AND metric LIKE 'probe.%'`+notWalking("observation")+`
 		ORDER BY at`, siteID, since)
 	if err != nil {
 		return nil, err
@@ -70,6 +70,16 @@ func (s *Store) ProbeObservations(ctx context.Context, siteID uuid.UUID, since t
 		r.At = r.At.UTC()
 		return r, err
 	})
+}
+
+// notWalking leaves out what tbl's sentinel reported while it was
+// carried about on a walkabout (docs/04): its links, scans and probes then
+// describe the rooms it was carried through, not the place it is
+// declared at, so neither drift nor a draft of the declared state reads
+// them.
+func notWalking(tbl string) string {
+	return ` AND NOT EXISTS (SELECT 1 FROM stance w WHERE w.sentinel_id = ` + tbl + `.sentinel_id
+		AND w.kind = 'walkabout' AND ` + tbl + `.at >= w.created_at AND ` + tbl + `.at <= coalesce(w.ended_at, w.until))`
 }
 
 // driftColumns are a drift's, with its sentinel's name, for a query on

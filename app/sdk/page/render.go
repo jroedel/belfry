@@ -82,9 +82,33 @@ func (r *Renderer) Render(w http.ResponseWriter, req *http.Request, status int, 
 	buf.WriteTo(w)
 }
 
-// Static serves the console's stylesheet.
+// Fragment writes one template of the page called name, without the
+// layout: the live part of a page that live.js fetches again every few
+// seconds. The block is rendered with data alone, as the page renders it.
+func (r *Renderer) Fragment(w http.ResponseWriter, req *http.Request, name, block string, data any) {
+	t, ok := r.pages[name]
+	if !ok {
+		r.log.Error("no such page", "page", name)
+		http.Error(w, "Something went wrong on our end.", http.StatusInternalServerError)
+		return
+	}
+	var buf bytes.Buffer
+	if err := t.ExecuteTemplate(&buf, block, data); err != nil {
+		r.log.Error("rendering", "id", web.RequestIDFrom(req.Context()), "page", name, "block", block, "err", err)
+		http.Error(w, "Something went wrong on our end.", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	buf.WriteTo(w)
+}
+
+// Static serves the console's stylesheet, and the one script that keeps
+// a page's live parts current.
 func Static(mux *http.ServeMux) {
 	mux.HandleFunc("GET /console.css", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, layout, "layout/console.css")
+	})
+	mux.HandleFunc("GET /live.js", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, layout, "layout/live.js")
 	})
 }

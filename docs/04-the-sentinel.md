@@ -322,6 +322,35 @@ belong to.
   what it did, with `stopped: true`.
 - The joins don't raise `join.*` events: the run holds them.
 
+### Walkabout
+
+A person carries the sentinel from room to room, on a power bank, and taps
+the room they are in on their phone ([09](09-the-admin-console.md), "On a
+phone"). Coverage is a map, and only walking makes one (R19). **As
+built (Linux, Wi-Fi):** the walkabout only reads. The sampled radio stays
+attached as it was, so the sentinel's own link to belfry and its passive
+checks go on while it is carried. Its parameters ([05](05-sentinel-protocol.md)):
+`iface`, the radio to sample, and `run`, the test run. Without `iface` it
+samples the radio that carries the default route, or else one attached to
+a network, or else the first. It lasts 10 to 60 minutes, 30 unless given.
+
+- **Once a second**, a `test` item of type `sample`: whether the radio is
+  attached, and if so the network, access point, band, channel, signal,
+  transmit and receive rates, and the transmit retries since the sample
+  before. A radio it can't read is skipped, and the gaps show where.
+- **Every 30 seconds**, a `test` item of type `scan`: what that radio heard,
+  as a scan item has it. A scan runs beside the samples, one at a time.
+- Each sample and scan carries the **place tag** the sentinel was last sent
+  as `place.tag`: the tag's id, not its name, so a sample is stamped in
+  the room it was taken, whatever the clocks or a slow batch do. An undone
+  tag is sent again as the one before it.
+- At its end it sums up with `test.finished`: samples, scans, and how many
+  seconds the radio couldn't be read.
+- What it reports while walking, its links, scans and probes, describes
+  the rooms it passed through, not the place it is declared at: drift and
+  a draft of the declared state leave out everything a sentinel reported
+  while a walkabout ran ([06](06-sites-and-declared-state.md), "Drift").
+
 ### Segmentation on a trunk port
 
 A sentinel plugged into a trunk port (its native VLAN plus tagged VLANs) can

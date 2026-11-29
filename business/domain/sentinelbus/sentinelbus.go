@@ -221,6 +221,13 @@ type Storer interface {
 	TestRuns(ctx context.Context, siteID, sentinelID uuid.UUID, limit int) ([]TestRun, error)
 	TestSamples(ctx context.Context, runID uuid.UUID, since time.Time, limit int) ([]TestSample, error)
 	FinishTestRun(ctx context.Context, sentinelID, runID uuid.UUID, at time.Time, summary jsontext.Value) (bool, error)
+	// A walkabout's place tags (walkabout.go), oldest first.
+	// UndoPlaceTag undoes one tapped after since, and says whether it did;
+	// SetTagSent records the last place.tag the sentinel answered.
+	InsertPlaceTag(ctx context.Context, t PlaceTag) error
+	UndoPlaceTag(ctx context.Context, runID, tagID uuid.UUID, at, since time.Time) (bool, error)
+	PlaceTags(ctx context.Context, runID uuid.UUID) ([]PlaceTag, error)
+	SetTagSent(ctx context.Context, sentinelID, runID uuid.UUID, command string) error
 	// ScansSince is each radio's newest scan stamped at or after since.
 	ScansSince(ctx context.Context, sentinelID uuid.UUID, since time.Time) ([]Scan, error)
 	// InsertItem stores one item inside the caller's transaction, or

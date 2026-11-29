@@ -160,7 +160,12 @@ not destructive, since everything they start ends by itself.
   `get_test_run` gives one with its samples, oldest first. A run is
   `running`, `finished` (with its summary), or `ended` when its stance
   ended before the sentinel could sum it up. Its parameters, summary and
-  samples are under `observed`.
+  samples are under `observed`. A walkabout's answer gives `by_place`
+  instead of its samples (up to 3,600 an hour): for each place in the
+  order visited, its samples, how many found a network, the signal's
+  minimum, median and maximum, the median rate, retries, access points
+  and bands, with `tags`, each with who tapped it and when it was undone;
+  `samples: true` adds the samples and scans themselves.
 - `check_now` and `scan_now` send `check.now` and `scan.now`
   ([05](05-sentinel-protocol.md)) and wait up to 30 seconds for every
   round: one on the sentinel's own link, and one more over a connect
@@ -218,7 +223,7 @@ to the site's admins made in the person's name.
 | `propose_stop` | Ending an active stance that a person or an approval started |
 | `propose_declared_change` | An edit to a site's declared state, as a diff |
 | `propose_settings` | A change to a site's probe targets or alert rules (thresholds are declared state: `propose_declared_change`) |
-| `propose_place` | Adding place names for a walkabout |
+| `propose_places` | Adding place names for a walkabout |
 
 Each proposal carries Claude's **reasoning**, which the admin reads before
 deciding and the audit keeps, and its **expected effect** ("the LED will be
@@ -235,9 +240,10 @@ retirement, roles and access. Those are always a person's
 the two propose tools are marked not read-only, like the acting ones; a
 viewer's key is refused.
 
-- `propose_stance` takes `stance` (`connect` or `join_loop`; the others
-  arrive with the stances), its parameters under `connect` or
-  `join_loop` (a connect's or a join loop's, as for the direct tools),
+- `propose_stance` takes `stance` (`connect`, `join_loop` or
+  `walkabout`; the others arrive with the stances), its parameters under
+  `connect` or `join_loop` (a connect's or a join loop's, as for the
+  direct tools) or, for a walkabout, `iface`,
   `minutes`, `reasoning` and `effect`. A network the declared state
   doesn't name is allowed, with its `security` said; the proposal is
   marked `undeclared`, and `needs_password` when the site has no
@@ -252,6 +258,13 @@ viewer's key is refused.
   approver, who ticks that the site's admins are authorised to test the
   networks it declares; another version approved first overtakes it. Any
   draft an admin is working on is left alone.
+- A **walkabout** can only be proposed: someone has to carry the
+  sentinel, and the admin who approves is the one who does. It lasts 10
+  to 60 minutes (30 unless given), needs no password, and approving it
+  opens its page on the approver's phone ([09](09-the-admin-console.md)).
+- `propose_places` takes `places`, names to add to the site's places (the
+  walkabout's buttons, which `site_status` lists); names it has already,
+  in any case, are left out, and a proposal adding none is refused.
 - `propose_settings` takes the site's `probe_targets` or its
   `alert_rules`, whole, one of the two at a time, checked as the console
   checks them. A change an admin makes to the same settings first

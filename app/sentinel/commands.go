@@ -195,6 +195,16 @@ func (r *Runner) do(ctx context.Context, c wire.Command, changed chan<- struct{}
 		bell.Ring()
 		return ack, true
 
+	case c.Kind == wire.CommandPlaceTag:
+		var t wire.PlaceTag
+		if err := json.Unmarshal(c.Body, &t); err != nil {
+			return refuse(ack, "this place tag is not what this sentinel version (%s) expects: %v", r.Version, err), true
+		}
+		if why := r.placeTag(t); why != "" {
+			return refuse(ack, "%s", why), true
+		}
+		return ack, true
+
 	case c.Kind == wire.CommandStanceStop:
 		var stop wire.StanceStop
 		if err := json.Unmarshal(c.Body, &stop); err != nil {

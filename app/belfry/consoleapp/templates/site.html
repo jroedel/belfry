@@ -85,6 +85,24 @@
 </form>
 {{end}}
 
+<h3 id="places">Places</h3>
+<p class="muted">The rooms and spots a person taps during a walkabout to say where the sentinel is.</p>
+{{if .Data.Places}}
+<ul class="tags">
+  {{range .Data.Places}}
+  <li>{{.}}{{if $.Data.Admin}} <form class="inline" method="post" action="/sites/{{$.Data.Site.ID}}/places/remove"><input type="hidden" name="name" value="{{.}}"><button class="link danger">Remove</button></form>{{end}}</li>
+  {{end}}
+</ul>
+{{else}}
+<p class="muted">None yet.</p>
+{{end}}
+{{if .Data.Admin}}
+<form class="inline" method="post" action="/sites/{{.Data.Site.ID}}/places">
+  <input name="names" maxlength="400" required placeholder="kitchen, hall upstairs">
+  <button>Add</button>
+</form>
+{{end}}
+
 <h3>Claude</h3>
 {{if .Data.ClaudeMaySwitch}}
 <p>Claude, working for one of this site's admins, may move a sentinel onto one of the site's declared networks for a while, and have it check or scan now, without asking first. Each move is audited in that admin's name, never lasts more than 4 hours, never replaces a stance a person started, and happens at most 20 times a sentinel an hour.</p>

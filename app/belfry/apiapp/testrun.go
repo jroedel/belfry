@@ -42,6 +42,8 @@ type testRunsInput struct {
 type testRunInput struct {
 	Site string `json:"site" jsonschema:"the site's id"`
 	Run  string `json:"run" jsonschema:"the test run's id, from join_loop or test_runs"`
+	// A walkabout's samples are many, and by_place sums them up.
+	Samples bool `json:"samples,omitempty" jsonschema:"for a walkabout, also every sample (one a second) and scan; by_place and tags sum them up without"`
 }
 
 // TestRunView is a test run: what it tests, where it is up to, and its
@@ -74,7 +76,8 @@ func (a app) testRun(r sentinelbus.TestRun) TestRunView {
 	}
 }
 
-// Sample is one of a run's samples: one join of a join loop.
+// Sample is one of a run's samples: one join of a join loop, or a
+// walkabout's sample or scan.
 type Sample struct {
 	At       string         `json:"at"`
 	Iface    string         `json:"iface,omitempty"`
@@ -83,7 +86,7 @@ type Sample struct {
 }
 
 type SampleObserved struct {
-	Body any `json:"body" jsonschema:"for a join: its setting, number, access point, band, each phase's milliseconds, the total, and the phase it failed in, with why"`
+	Body any `json:"body" jsonschema:"for a join: its setting, number, access point, band, each phase's milliseconds, the total, and the phase it failed in, with why; for a walkabout's sample: its tag, whether attached, network, access point, band, channel, signal, rates and retries; for its scan: its tag and the access points heard"`
 }
 
 type joinLoopOutput struct {
@@ -148,12 +151,44 @@ var testRuns = tool[testRunsInput, testRunsOutput]{
 
 type testRunOutput struct {
 	Run     TestRunView `json:"run"`
-	Samples []Sample    `json:"samples" jsonschema:"oldest first"`
+	Samples []Sample    `json:"samples" jsonschema:"oldest first; a walkabout's only when asked for"`
+
+	// A walkabout's places and tags.
+	ByPlace []PlaceView `json:"by_place,omitempty" jsonschema:"a walkabout's samples by the place a person tagged, in the order visited"`
+	Tags    []TagView   `json:"tags,omitempty" jsonschema:"a walkabout's place tags, oldest first; an undone one counts for the place before it"`
+}
+
+// PlaceView is a walkabout's samples in one place. The place's name is the
+// one an admin tapped; what the sentinel measured there is observed.
+type PlaceView struct {
+	Place    string        `json:"place" jsonschema:"empty for the samples before the first tag"`
+	From     string        `json:"from"`
+	To       string        `json:"to"`
+	Observed PlaceObserved `json:"observed"`
+}
+
+type PlaceObserved struct {
+	Samples      int      `json:"samples"`
+	Associated   int      `json:"associated" jsonschema:"samples attached to a network; the rest found nothing"`
+	MinDBm       int      `json:"min_dbm,omitzero"`
+	MedianDBm    int      `json:"median_dbm,omitzero"`
+	MaxDBm       int      `json:"max_dbm,omitzero"`
+	MedianTxMbps float64  `json:"median_tx_mbps,omitzero"`
+	Retries      int      `json:"retries"`
+	BSSIDs       []string `json:"bssids,omitempty"`
+	Bands        []string `json:"bands,omitempty"`
+}
+
+type TagView struct {
+	Place  string `json:"place"`
+	At     string `json:"at"`
+	By     string `json:"by"`
+	Undone string `json:"undone_at,omitempty"`
 }
 
 var getTestRun = tool[testRunInput, testRunOutput]{
 	name:        "get_test_run",
-	description: "One test run and its samples, oldest first: for a join loop, every join with its setting, access point, band, each phase's milliseconds, and where it failed.",
+	description: "One test run and its samples, oldest first: for a join loop, every join with its setting, access point, band, each phase's milliseconds, and where it failed; for a walkabout, its signal, access points and bands by the place a person tagged, and the samples themselves only when asked for.",
 	call: func(ctx context.Context, a app, c caller, in testRunInput) (testRunOutput, error) {
 		siteID, err := parseID("site", in.Site)
 		if err != nil {
@@ -168,6 +203,24 @@ var getTestRun = tool[testRunInput, testRunOutput]{
 			return testRunOutput{}, err
 		}
 		out := testRunOutput{Run: a.testRun(r), Samples: make([]Sample, 0, len(samples))}
+		if r.Kind == wire.StanceWalkabout {
+			tags, err := a.Sentinels.PlaceTags(ctx, c.access, siteID, r.ID)
+			if err != nil {
+				return testRunOutput{}, err
+			}
+			for _, p := range sentinelbus.WalkByPlace(tags, samples) {
+				out.ByPlace = append(out.ByPlace, PlaceView{Place: p.Place, From: stamp(p.First), To: stamp(p.Last), Observed: PlaceObserved{
+					Samples: p.Samples, Associated: p.Associated, MinDBm: p.MinDBm, MedianDBm: p.MedianDBm, MaxDBm: p.MaxDBm,
+					MedianTxMbps: p.MedianTxMbps, Retries: p.Retries, BSSIDs: p.BSSIDs, Bands: p.Bands,
+				}})
+			}
+			for _, t := range tags {
+				out.Tags = append(out.Tags, TagView{Place: t.Place, At: stamp(t.At), By: t.By.Label, Undone: stamp(t.UndoneAt)})
+			}
+			if !in.Samples {
+				return out, nil
+			}
+		}
 		for _, s := range samples {
 			out.Samples = append(out.Samples, Sample{At: stamp(s.At), Iface: s.Iface, Type: s.Type, Observed: SampleObserved{Body: decoded(s.Body)}})
 		}
