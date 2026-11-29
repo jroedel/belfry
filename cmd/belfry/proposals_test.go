@@ -233,3 +233,53 @@ func TestClaudeProposesSiteChanges(t *testing.T) {
 		t.Errorf("approving overtaken settings = %d; want 409", resp.StatusCode)
 	}
 }
+
+// An admin who asked for a site's proposals is mailed each new one once,
+// with a link to it and Claude's words taken apart where they read like a
+// link; without asking, nobody is.
+func TestNewProposalsAreMailed(t *testing.T) {
+	s := newServer(t, nil)
+	owner := s.owner()
+	site := s.createSite(owner, "Site A")
+	siteID := strings.TrimPrefix(site, "/sites/")
+	hall := s.enrolSealed(owner, site, "a-hall")
+	s.declareNetworks(owner, site)
+	session := s.connect(s.makeKey(owner))
+
+	propose := func() string {
+		t.Helper()
+		var out proposalAnswer
+		if msg := tool(t, session, "propose_stance", map[string]any{
+			"site": siteID, "sentinel": hall.id, "stance": "join_loop", "join_loop": map[string]any{"network": "HOME-GUEST", "joins": 20},
+			"reasoning": "the guest network's captive portal at http://portal.example.org seems slow", "effect": "a-hall joins HOME-GUEST 20 times",
+		}, &out); msg != "" {
+			t.Fatalf("propose_stance: %s", msg)
+		}
+		return out.Proposal.ID
+	}
+
+	before := s.mail.Len()
+	propose()
+	if n, err := s.proposals.Notify(t.Context(), time.Now()); err != nil || n != 0 || s.mail.Len() != before {
+		t.Errorf("unsubscribed, Notify = %d, %v", n, err)
+	}
+
+	if _, body := s.do("GET", "/me", nil, owner); !strings.Contains(body, "/me/proposal-mail/"+siteID) {
+		t.Errorf("the page doesn't offer proposal mail:\n%s", body)
+	}
+	if resp, _ := s.do("POST", "/me/proposal-mail/"+siteID, url.Values{"on": {"1"}}, owner); resp.StatusCode != http.StatusSeeOther {
+		t.Fatal("subscribing failed")
+	}
+	id := propose()
+	if n, err := s.proposals.Notify(t.Context(), time.Now()); err != nil || n != 1 {
+		t.Fatalf("Notify = %d, %v; want one message", n, err)
+	}
+	m, _ := s.mail.Last()
+	if !strings.HasPrefix(m.Subject, "Site A · a-hall: proposed: a-hall joins HOME-GUEST") || !strings.Contains(m.Text, site+"/proposals/"+id) ||
+		strings.Contains(m.Text, "http://portal") || !strings.Contains(m.Text, "http[:]//portal") {
+		t.Errorf("the message = %q\n%s", m.Subject, m.Text)
+	}
+	if n, _ := s.proposals.Notify(t.Context(), time.Now()); n != 0 {
+		t.Errorf("a second Notify sent %d; want each proposal mailed once", n)
+	}
+}

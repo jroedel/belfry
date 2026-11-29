@@ -82,6 +82,7 @@ func newServerWith(t *testing.T, ready func(context.Context) error, f oauth.Fetc
 	declared := declaredbus.New(log, declareddb.New(pool), audit, pgdb.Transactor(pool))
 	connect(log, sites, sentinels, alerts, declared)
 	proposals := proposalbus.New(log, proposaldb.New(pool), audit, pgdb.Transactor(pool), sentinels, sites, declared, alerts)
+	proposals.UseMail(rec, testBase, sites.Access)
 	if err := sentinels.KeepPartitions(t.Context(), time.Now()); err != nil {
 		t.Fatal(err)
 	}

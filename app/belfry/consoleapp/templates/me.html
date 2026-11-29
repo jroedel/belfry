@@ -23,6 +23,25 @@
 <p class="muted">You don't see any sites yet.</p>
 {{end}}
 
+{{with .Data.Proposals}}
+<h2>Proposal mail</h2>
+<p>When Claude proposes something at a site you administer, belfry can mail you once, with its reasoning and a link to approve or decline it. Off unless you ask.</p>
+<table>
+  <thead><tr><th>Site</th><th>Mail</th><th></th></tr></thead>
+  <tbody>
+  {{range .}}
+  <tr>
+    <td>{{.Site.Name}}</td>
+    <td>{{if .On}}on{{else}}<span class="muted">off</span>{{end}}</td>
+    <td><form class="inline" method="post" action="/me/proposal-mail/{{.Site.ID}}">
+      {{if .On}}<button class="link" name="on" value="0">Stop mail</button>{{else}}<button class="link" name="on" value="1">Mail me</button>{{end}}
+    </form></td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}
+
 <h3>Quiet hours</h3>
 <p>During your quiet hours, read in each site's own time zone, mail waits until they end, except an urgent alert: a sentinel offline with no other sentinel at its site reporting. An alert that opens and clears within them arrives as one message.</p>
 <form class="inline" method="post" action="/me/quiet">

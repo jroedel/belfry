@@ -24,6 +24,10 @@ type meView struct {
 	Alerts               []subscriptionRow
 	QuietStart, QuietEnd string
 
+	// Proposals is each site the person administers, and whether they
+	// are mailed its new proposals.
+	Proposals []proposalMailRow
+
 	// NewKey is the key just made, shown this once; NewName is its name.
 	NewKey, NewName string
 
@@ -58,6 +62,17 @@ func (a app) showMe(w http.ResponseWriter, r request, newKey, newName string) {
 		rows = append(rows, subscriptionRow{Site: s, Subscription: subs[s.ID]})
 	}
 
+	pm, err := a.Proposals.MailSubscriptions(r.ctx(), r.person.ID, r.access, ids)
+	if !a.answer(w, r, "reading proposal mail", err) {
+		return
+	}
+	var proposals []proposalMailRow
+	for _, s := range sites {
+		if on, ok := pm[s.ID]; ok {
+			proposals = append(proposals, proposalMailRow{Site: s, On: on})
+		}
+	}
+
 	quiet, err := a.Alerts.QuietHours(r.ctx(), r.person.ID)
 	if !a.answer(w, r, "reading quiet hours", err) {
 		return
@@ -74,7 +89,7 @@ func (a app) showMe(w http.ResponseWriter, r request, newKey, newName string) {
 
 	a.render(w, r, http.StatusOK, "me", "You", meView{
 		Keys: keys, NewKey: newKey, NewName: newName, MCP: mcp,
-		Alerts: rows, QuietStart: qStart, QuietEnd: qEnd,
+		Alerts: rows, QuietStart: qStart, QuietEnd: qEnd, Proposals: proposals,
 	})
 }
 
@@ -102,6 +117,25 @@ func (a app) revokeKey(w http.ResponseWriter, r request) {
 type subscriptionRow struct {
 	Site sitebus.Site
 	alertbus.Subscription
+}
+
+type proposalMailRow struct {
+	Site sitebus.Site
+	On   bool
+}
+
+// proposalMail turns a site's proposal mail on (on=1) or off for the
+// person.
+func (a app) proposalMail(w http.ResponseWriter, r request) {
+	id, ok := a.pathID(w, r, "site")
+	if !ok {
+		return
+	}
+	on := r.PostFormValue("on") == "1"
+	if !a.answer(w, r, "changing proposal mail", a.Proposals.SetMailSubscription(r.ctx(), a.Now(), r.person.ID, r.access, id, on)) {
+		return
+	}
+	see(w, r, "/me")
 }
 
 // subscribe turns a site's alert mail on (on=1) or off for the person.

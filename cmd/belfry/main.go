@@ -131,6 +131,7 @@ func run() error {
 	declared := declaredbus.New(log, declareddb.New(pool), audit, pgdb.Transactor(pool))
 	connect(log, sites, sentinels, alerts, declared)
 	proposals := proposalbus.New(log, proposaldb.New(pool), audit, pgdb.Transactor(pool), sentinels, sites, declared, alerts)
+	proposals.UseMail(sender, cfg.Server.BaseURL, sites.Access)
 
 	// The partitions sentinels' reports go in are made before serving, so
 	// the first batch never waits on DDL, and then every hour, so a new
@@ -210,6 +211,9 @@ func sweep(ctx context.Context, log *slog.Logger, sentinels *sentinelbus.Busines
 			}
 			if _, err := proposals.Expire(ctx, now); err != nil && ctx.Err() == nil {
 				log.Error("expiring proposals", "err", err)
+			}
+			if _, err := proposals.Notify(ctx, now); err != nil && ctx.Err() == nil {
+				log.Error("mailing proposals", "err", err)
 			}
 		}
 	}
