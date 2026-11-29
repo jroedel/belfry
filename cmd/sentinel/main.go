@@ -7,7 +7,7 @@
 //	sentinel version
 //	sentinel enrol --no-install [--hub HOST] [--state DIR] CODE
 //	sentinel run   [--state DIR] [--fixture FILE] [--every DURATION]
-//	sentinel helper
+//	sentinel helper [rollback]
 //
 // The first line is the whole installation (docs/11, "Installing a
 // sentinel"): run once as root, enrol enrols the sentinel, installs it as a
@@ -22,6 +22,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -41,6 +42,8 @@ import (
 	"github.com/jroedel/belfry/app/sentinel/service"
 	"github.com/jroedel/belfry/business/stores/lite/outbox"
 	"github.com/jroedel/belfry/foundation/logger"
+	"github.com/jroedel/belfry/foundation/selfupdate"
+	"github.com/jroedel/belfry/foundation/sshsig"
 )
 
 // Stamped in by the release build (Makefile, SENTINEL_LDFLAGS).
@@ -82,7 +85,7 @@ const usage = `usage:
   sentinel version
   sentinel enrol --no-install [--hub HOST] [--state DIR] CODE
   sentinel run   [--state DIR] [--fixture FILE] [--every DURATION]
-  sentinel helper                           the root helper, run by systemd`
+  sentinel helper [rollback]                the root helper, run by systemd`
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
@@ -310,16 +313,29 @@ func goodbye(ctx context.Context, state string, stdout io.Writer) {
 // helper is the root helper: systemd starts it when the service asks for
 // something, and it prints what it did to the journal.
 func helper(args []string, stdout io.Writer) error {
-	if len(args) != 0 {
-		return usageError{"helper takes no arguments"}
+	rollback := len(args) == 1 && args[0] == "rollback"
+	if len(args) != 0 && !rollback {
+		return usageError{"helper takes nothing, or rollback"}
 	}
 	host, err := installer("the helper")
 	if err != nil {
 		return err
 	}
+	host.Version = version
+	host.Key, _ = releaseKeyOf()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+
+	// rollback is the timer an update armed: keep the new version, or put
+	// this one back (app/sentinel/service, update.go).
+	if rollback {
+		out, err := host.Settle(ctx)
+		if out.Result != "" {
+			fmt.Fprintf(stdout, "the update from %s to %s: %s\n", out.From, out.To, out.Result)
+		}
+		return err
+	}
 
 	done, unknown, err := host.Handle(ctx)
 	for _, name := range unknown {
@@ -329,6 +345,43 @@ func helper(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "asked to %s\n", r)
 	}
 	return err
+}
+
+// releaseKeyOf is the release key compiled in, or an error for a build
+// without one.
+func releaseKeyOf() (ed25519.PublicKey, error) {
+	if releaseKey == "" {
+		return nil, selfupdate.ErrNoKey
+	}
+	return sshsig.ParsePublicKey(releaseKey)
+}
+
+// selfUpdates is what lets the running sentinel update itself, or why it
+// doesn't: only the installed service of a release build with a key does.
+// A development build, or a sentinel run by hand, stays what it is.
+func selfUpdates() (*sentinel.Updates, string) {
+	if !selfupdate.IsRelease(version) {
+		return nil, "it is a development build"
+	}
+	if prog, err := self(); err != nil || prog != service.Bin {
+		return nil, "it isn't the installed service at " + service.Bin
+	}
+	key, err := releaseKeyOf()
+	if err != nil {
+		return nil, "it was built without a release key"
+	}
+	c, err := selfupdate.New(selfupdate.Config{
+		Current: version, Key: key, Namespace: service.Namespace,
+		Repository: service.Repository, Asset: service.Asset(),
+		Refused: selfupdate.ReadRefused(service.RefusedFile),
+	})
+	if err != nil {
+		return nil, err.Error()
+	}
+	return &sentinel.Updates{
+		Checker: c,
+		Last:    func() (service.Outcome, bool) { return service.LastOutcome("") },
+	}, ""
 }
 
 func runSentinel(args []string, stderr io.Writer) error {
@@ -403,6 +456,11 @@ func runSentinel(args []string, stderr io.Writer) error {
 	}
 	if prober != nil {
 		prober.Settings = r.Settings
+	}
+	if u, why := selfUpdates(); u != nil {
+		r.Updates = u
+	} else {
+		log.Info("this sentinel doesn't update itself", "why", why)
 	}
 	return r.Run(ctx)
 }

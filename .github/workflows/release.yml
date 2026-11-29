@@ -164,9 +164,18 @@ jobs:
             grep -q "$key" "$f" || { echo "::error::$f doesn't carry the release key"; exit 1; }
           done
 
-      # Gates still to come, from reconcile-checks, with foundation/selfupdate:
-      # self-update end to end against a fake GitHub with a throwaway key,
-      # and the previous published release updating itself to this one.
+      # Gate: self-update works end to end against a fake GitHub with a
+      # throwaway key: finding, staging and verifying a release, the root
+      # helper checking it again, installing it, and rolling it back when
+      # it never reports (docs/11). Part of the unit tests above too; named
+      # here so a release that breaks it says so in its own words.
+      # (reconcile-checks)
+      - name: gate - self-update, against a fake GitHub
+        run: go test -race -count=1 ./foundation/sshsig ./foundation/selfupdate ./app/sentinel/service ./app/sentinel
+
+      # Gate still to come: the previous published release updating itself
+      # to this one, which needs systemd, and so a machine rather than a
+      # runner.
 
       - name: the release notes
         run: |

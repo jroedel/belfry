@@ -359,6 +359,43 @@ func (c *Checker) fetch(ctx context.Context, url, accept string, limit int64) ([
 	return body, nil
 }
 
+// Collect copies a staged release's files (asset, SumsFile and SigFile)
+// from a folder someone else may write into to, which only the caller can,
+// so that what is checked there can't change before it is installed. It
+// copies regular files only, never following a symbolic link, none larger
+// than a release has.
+func Collect(from, to, asset string) error {
+	if err := os.RemoveAll(to); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(to, 0o700); err != nil {
+		return err
+	}
+	for name, limit := range map[string]int64{asset: MaxBinary, SumsFile: maxMetadata, SigFile: maxMetadata} {
+		if err := copyRegular(filepath.Join(from, name), filepath.Join(to, name), limit); err != nil {
+			return fmt.Errorf("%w: %w", ErrUnverified, err)
+		}
+	}
+	return nil
+}
+
+func copyRegular(from, to string, limit int64) error {
+	src, err := openRegular(from, limit)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(dst, io.LimitReader(src, limit))
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
 // readRegular reads a regular file of at most limit bytes, never following
 // a symbolic link.
 func readRegular(path string, limit int64) ([]byte, error) {

@@ -68,6 +68,13 @@ type Runner struct {
 	// stop ends Run with a Stopped as its cause.
 	stop context.CancelCauseFunc
 
+	// Updates is self-update; nil for a sentinel that doesn't update
+	// itself (update.go).
+	Updates *Updates
+
+	updateNow chan struct{}
+	healthy   atomic.Bool
+
 	// uninstalling is set once belfry has asked for an uninstall, so a
 	// retirement answered before the acknowledgement got through still
 	// ends in one.
@@ -164,7 +171,12 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 
 	changed := make(chan struct{}, 1)
+	r.updateNow = make(chan struct{}, 1)
 	wg.Go(func() { r.obey(ctx, changed) })
+	if r.Updates != nil {
+		r.reportUpdate(ctx)
+		wg.Go(func() { r.updateLoop(ctx) })
+	}
 
 	r.send(ctx)
 
@@ -234,6 +246,7 @@ func (r *Runner) send(ctx context.Context) {
 			r.Log.Error("the outbox could not be trimmed", "err", err)
 			return
 		}
+		r.markHealthy()
 
 		if len(items) < batchItems {
 			return
