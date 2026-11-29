@@ -117,10 +117,11 @@ func TestClaudeReadsASiteThroughMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	var names []string
+	acting := map[string]bool{"connect_sentinel": true, "check_now": true, "scan_now": true, "stop_stance": true}
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
-		if tl.Annotations == nil || !tl.Annotations.ReadOnlyHint {
-			t.Errorf("%s is not marked read-only", tl.Name)
+		if tl.Annotations == nil || tl.Annotations.ReadOnlyHint == acting[tl.Name] {
+			t.Errorf("%s is marked read-only: %v; want %v", tl.Name, tl.Annotations != nil && tl.Annotations.ReadOnlyHint, !acting[tl.Name])
 		}
 	}
 	for _, want := range []string{"list_sites", "site_status", "list_sentinels", "get_sentinel", "link_history", "observations", "events", "log_lines", "scans", "alerts", "audit"} {

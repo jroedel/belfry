@@ -81,15 +81,26 @@ type NewStance struct {
 }
 
 // StartStance asks a sentinel to run a stance for req.For, replacing any it
-// is running, as actor. Only the site's admins and owners may; the rules
-// on what Claude may start directly are its tools' (docs/08), checked
-// before this. The switch is audited as stance.switch, and the sentinel
-// hears of it within its long poll.
+// is running, as actor. Only the site's admins and owners may; a connect
+// goes through Connect, which checks its network first. The switch is
+// audited as stance.switch, and the sentinel hears of it within its long
+// poll.
 func (b *Business) StartStance(ctx context.Context, now time.Time, actor auditbus.Actor, a sitebus.Access, siteID, sentinelID uuid.UUID, req NewStance) (Stance, error) {
 	s, err := b.adminSentinel(ctx, a, siteID, sentinelID)
 	if err != nil {
 		return Stance{}, err
 	}
+	if err := b.claudeMay(ctx, actor, siteID); err != nil {
+		return Stance{}, err
+	}
+	return b.startStance(ctx, now, actor, s, siteID, req, b.claudeGuard(actor))
+}
+
+// startStance starts req on s. guard, when set, decides inside the
+// transaction, with the sentinel's row locked, whether actor may replace
+// the stance that runs: two starts at once take turns, so neither sees a
+// stale "passive".
+func (b *Business) startStance(ctx context.Context, now time.Time, actor auditbus.Actor, s Sentinel, siteID uuid.UUID, req NewStance, guard stanceGuard) (Stance, error) {
 	switch {
 	case !req.Kind.Known() || req.Kind == wire.StancePassive:
 		return Stance{}, fmt.Errorf("%w: %q is not an active stance", ErrInvalid, req.Kind.String())
@@ -105,14 +116,21 @@ func (b *Business) StartStance(ctx context.Context, now time.Time, actor auditbu
 		Reason: clip(req.Reason, 500), CreatedAt: now,
 	}
 
-	err = b.inTx(ctx, func(tx pgdb.DB) error {
+	err := b.inTx(ctx, func(tx pgdb.DB) error {
 		store := b.storer.WithTx(tx)
-		cur, err := store.LiveStance(ctx, s.ID)
-		switch {
-		case errors.Is(err, ErrNotFound):
-		case err != nil:
+		if _, err := store.LockSentinel(ctx, s.ID); err != nil {
 			return err
-		default:
+		}
+		cur, err := liveStance(ctx, store, s.ID)
+		if err != nil {
+			return err
+		}
+		if guard != nil {
+			if err := guard(ctx, store, now, s, cur); err != nil {
+				return err
+			}
+		}
+		if cur != nil {
 			if _, err := store.EndStance(ctx, cur.ID, now, "replaced"); err != nil {
 				return err
 			}
@@ -134,28 +152,50 @@ func (b *Business) StartStance(ctx context.Context, now time.Time, actor auditbu
 		return Stance{}, fmt.Errorf("starting a stance: %w", err)
 	}
 
-	b.log.Info("a stance was started", "sentinel", s.ID.String(), "stance", st.Kind.String(), "until", st.Until)
+	b.log.Info("a stance was started", "sentinel", s.ID.String(), "stance", st.Kind.String(), "until", st.Until, "by", actor.Kind.String())
 	b.WakeSite(siteID)
 	return st, nil
 }
 
+// liveStance is the sentinel's live stance, nil while it is passive.
+func liveStance(ctx context.Context, store Storer, sentinelID uuid.UUID) (*Stance, error) {
+	cur, err := store.LiveStance(ctx, sentinelID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	return &cur, nil
+}
+
 // StopStance asks a sentinel to end its live stance now, as actor. Only the
-// site's admins and owners may. The sentinel ends it within its long poll
-// and says so; the stop is audited now, as stance.stop.
+// site's admins and owners may, and Claude only a stance Claude started
+// (docs/08). The sentinel ends it within its long poll and says so; the
+// stop is audited now, as stance.stop.
 func (b *Business) StopStance(ctx context.Context, now time.Time, actor auditbus.Actor, a sitebus.Access, siteID, sentinelID uuid.UUID, reason string) error {
 	s, err := b.adminSentinel(ctx, a, siteID, sentinelID)
 	if err != nil {
 		return err
 	}
+	guard := stopGuard(actor)
 
 	err = b.inTx(ctx, func(tx pgdb.DB) error {
 		store := b.storer.WithTx(tx)
-		cur, err := store.LiveStance(ctx, s.ID)
+		if _, err := store.LockSentinel(ctx, s.ID); err != nil {
+			return err
+		}
+		cur, err := liveStance(ctx, store, s.ID)
 		switch {
-		case errors.Is(err, ErrNotFound):
-			return fmt.Errorf("%w: %s is passive; there is no stance to stop", ErrInvalid, s.Name)
 		case err != nil:
 			return err
+		case cur == nil:
+			return fmt.Errorf("%w: %s is passive; there is no stance to stop", ErrInvalid, s.Name)
+		}
+		if guard != nil {
+			if err := guard(ctx, store, now, s, cur); err != nil {
+				return err
+			}
 		}
 		asked, err := store.RequestStop(ctx, cur.ID, now)
 		if err != nil || !asked {

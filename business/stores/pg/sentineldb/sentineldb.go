@@ -469,3 +469,22 @@ func (s *Store) Report(ctx context.Context, sentinelID uuid.UUID, since time.Tim
 	})
 	return r, err
 }
+
+// ScansSince is each radio's newest scan stamped at or after since.
+func (s *Store) ScansSince(ctx context.Context, sentinelID uuid.UUID, since time.Time) ([]sentinelbus.Scan, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT DISTINCT ON (iface) iface, at, aps FROM scan WHERE sentinel_id = $1 AND at >= $2
+		ORDER BY iface, at DESC, seq DESC`, sentinelID, since)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (sentinelbus.Scan, error) {
+		var (
+			sc  sentinelbus.Scan
+			aps []byte
+		)
+		err := row.Scan(&sc.Iface, &sc.At, &aps)
+		sc.At, sc.APs = sc.At.UTC(), aps
+		return sc, err
+	})
+}

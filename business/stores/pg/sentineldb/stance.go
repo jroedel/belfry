@@ -7,6 +7,7 @@ import (
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/sentinelbus"
 )
 
@@ -71,6 +72,14 @@ func (s *Store) LiveStances(ctx context.Context, siteID uuid.UUID) ([]sentinelbu
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (sentinelbus.Stance, error) { return scanStance(r) })
+}
+
+func (s *Store) CountStancesBy(ctx context.Context, sentinelID uuid.UUID, by auditbus.ActorKind, since time.Time) (int, error) {
+	var n int
+	err := s.db.QueryRow(ctx, `
+		SELECT count(*) FROM stance WHERE sentinel_id = $1 AND by_kind = $2 AND created_at >= $3`,
+		sentinelID, by.String(), since).Scan(&n)
+	return n, err
 }
 
 // AcceptStance records the sentinel's yes, and forgets the sealed password:

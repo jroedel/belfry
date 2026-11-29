@@ -172,6 +172,23 @@ func (b *Business) SiteThresholds(ctx context.Context, siteID uuid.UUID) (Thresh
 	return v.Doc.Thresholds, nil
 }
 
+// SiteNetwork is the network called ssid in the site's current version;
+// ok is false when the version doesn't declare it, or there is none. It is
+// belfry's own read, for the bus that lets a sentinel join only the
+// site's own networks (docs/08), so it takes no person's access.
+func (b *Business) SiteNetwork(ctx context.Context, siteID uuid.UUID, ssid string) (n Network, ok bool, err error) {
+	v, err := b.storer.Current(ctx, siteID)
+	if err != nil {
+		return Network{}, false, fmt.Errorf("reading the declared networks: %w", err)
+	}
+	for _, n := range v.Doc.Networks {
+		if n.SSID == ssid {
+			return n, true, nil
+		}
+	}
+	return Network{}, false, nil
+}
+
 // Version is one of the site's versions, for a person who may see it.
 func (b *Business) Version(ctx context.Context, a sitebus.Access, siteID uuid.UUID, number int) (Version, error) {
 	if !a.CanView(siteID) {

@@ -22,6 +22,7 @@
 <p>Passive{{with $d.Sentinel.ReportedStance}} · <span class="error">but its last batch reported {{.Stance}} until {{.Until.Format "15:04"}} UTC</span>{{end}}</p>
 {{end}}
 {{if and $d.Admin $d.Sentinel.RetiredAt.IsZero}}
+<p><a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/connect">Switch stance…</a></p>
 <form class="inline" method="post" action="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/update-check">
   <button class="link">Check for updates now</button>
   {{if not $d.Sentinel.UpdateCheckRequestedAt.IsZero}}<span class="muted">asked at {{$d.Sentinel.UpdateCheckRequestedAt.Format "15:04"}} UTC; it looks the next time it asks belfry for commands</span>{{end}}

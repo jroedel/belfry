@@ -209,6 +209,11 @@ type Storer interface {
 	AcceptStance(ctx context.Context, id uuid.UUID, at time.Time) error
 	RequestStop(ctx context.Context, id uuid.UUID, at time.Time) (bool, error)
 	EndStance(ctx context.Context, id uuid.UUID, at time.Time, reason string) (bool, error)
+	// CountStancesBy counts the sentinel's stances started by a kind of
+	// actor since a time, ended or not: the switches Claude has made.
+	CountStancesBy(ctx context.Context, sentinelID uuid.UUID, by auditbus.ActorKind, since time.Time) (int, error)
+	// ScansSince is each radio's newest scan stamped at or after since.
+	ScansSince(ctx context.Context, sentinelID uuid.UUID, since time.Time) ([]Scan, error)
 	// InsertItem stores one item inside the caller's transaction, or
 	// returns ErrNoPartition or ErrItemRefused and leaves the transaction
 	// usable.
@@ -239,6 +244,15 @@ type Business struct {
 	inTx   InTx
 	probes ProbeSource
 	wake   waker
+
+	// heard wakes whoever waits for a sentinel's next batch or answer
+	// (connect.go), and asked holds the checks and scans asked for now.
+	heard waker
+	asked askedNow
+
+	// connect is where Connect reads the site's networks, passwords and
+	// setting (connect.go); set once while wiring.
+	connect ConnectSources
 
 	// hold reads a site's hold on sentinel versions, thresholds its
 	// declared thresholds (settings.go), and onRolledBack hears of a
@@ -665,6 +679,7 @@ func (b *Business) Ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 	}
 
 	b.heardRollbacks(ctx, s, batch)
+	b.heard.wake(s.ID)
 
 	if batch.Protocol != wire.Protocol && batch.Protocol != wire.Protocol-1 {
 		return res, ErrProtocol

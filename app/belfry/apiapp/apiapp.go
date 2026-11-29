@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -62,10 +63,13 @@ type app struct {
 }
 
 // caller is who is asking: the person whose key it is, and what they may
-// see.
+// see. actor is how a change it makes is audited: Claude, through the
+// key, on the person's behalf (docs/03). A script with a key is audited
+// the same way, because it sees and does exactly what Claude would.
 type caller struct {
 	person userbus.Person
 	access sitebus.Access
+	actor  auditbus.Actor
 }
 
 // tool is one of the tools, typed: its input, its output, and the call.
@@ -104,21 +108,53 @@ func Routes(mux *http.ServeMux, cfg Config) error {
 	register(mux, server, a, driftTool)
 	register(mux, server, a, auditLog)
 
+	// The tools that act (act.go).
+	registerActing(mux, server, a, connectSentinel)
+	registerActing(mux, server, a, checkNow)
+	registerActing(mux, server, a, scanNow)
+	registerActing(mux, server, a, stopStance)
+
 	// Stateless, with plain JSON answers: every tool is one request and one
 	// answer, and nothing about a conversation is kept between calls, so
 	// there is no session to lose when belfry restarts for a deploy.
-	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, Logger: cfg.Log}))
+	mux.Handle("/mcp", waits(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, Logger: cfg.Log})))
 
 	return nil
 }
 
-// register serves t as an MCP tool and as POST /api/v1/<name>.
+// register serves t, a tool that only reads, as an MCP tool and as POST
+// /api/v1/<name>.
 func register[In, Out any](mux *http.ServeMux, server *mcp.Server, a app, t tool[In, Out]) {
+	serve(mux, server, a, t, &mcp.ToolAnnotations{ReadOnlyHint: true})
+}
+
+// registerActing serves t, a tool that changes what a sentinel does. It
+// is not read-only, so a client asks its person before Claude calls it
+// unless they have allowed it. Not destructive: everything it starts ends
+// by itself. Nor idempotent: calling it twice switches twice.
+func registerActing[In, Out any](mux *http.ServeMux, server *mcp.Server, a app, t tool[In, Out]) {
+	no := false
+	serve(mux, server, a, t, &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &no})
+}
+
+// waits gives a request that may wait for a sentinel the time to answer:
+// the server's write timeout (foundation/web) is shorter than an acting
+// tool's wait. Only /mcp and the API's tools get it, both behind a key,
+// so an unknown client can't hold a connection this long. Every /mcp
+// request gets it, as which tool it calls is in its body.
+func waits(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(connectWait + 20*time.Second))
+		next.ServeHTTP(w, r)
+	})
+}
+
+func serve[In, Out any](mux *http.ServeMux, server *mcp.Server, a app, t tool[In, Out], hints *mcp.ToolAnnotations) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        t.name,
 		Description: t.description,
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+		Annotations: hints,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		var zero Out
 		c, err := a.caller(ctx)
@@ -129,7 +165,7 @@ func register[In, Out any](mux *http.ServeMux, server *mcp.Server, a app, t tool
 		return nil, out, toolError(err)
 	})
 
-	mux.HandleFunc("POST /api/v1/"+t.name, func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("POST /api/v1/"+t.name, waits(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in In
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxInput))
 		if err != nil {
@@ -158,6 +194,15 @@ func register[In, Out any](mux *http.ServeMux, server *mcp.Server, a app, t tool
 		case errors.Is(err, errInvalid), errors.Is(err, sentinelbus.ErrInvalid):
 			problem(w, http.StatusBadRequest, toolError(err).Error())
 			return
+		case errors.Is(err, sitebus.ErrForbidden):
+			problem(w, http.StatusForbidden, toolError(err).Error())
+			return
+		case errors.Is(err, sentinelbus.ErrBusy):
+			problem(w, http.StatusConflict, toolError(err).Error())
+			return
+		case errors.Is(err, sentinelbus.ErrRateLimited):
+			problem(w, http.StatusTooManyRequests, toolError(err).Error())
+			return
 		case err != nil:
 			a.Log.Error("a tool failed", "tool", t.name, "id", web.RequestIDFrom(r.Context()), "err", err)
 			problem(w, http.StatusInternalServerError, "belfry failed to answer. Try again in a minute.")
@@ -165,7 +210,7 @@ func register[In, Out any](mux *http.ServeMux, server *mcp.Server, a app, t tool
 		}
 
 		answer(w, http.StatusOK, out)
-	})
+	})))
 }
 
 // caller is the key's person and their access, read on every call so a
@@ -181,7 +226,11 @@ func (a app) caller(ctx context.Context) (caller, error) {
 	if err != nil {
 		return caller{}, err
 	}
-	return caller{person: p, access: access}, nil
+	actor := auditbus.Actor{Kind: auditbus.ActorClaude, OnBehalfOf: p.ID.String(), Label: p.Label()}
+	if k, ok := mid.KeyFrom(ctx); ok {
+		actor.ID = k.ID.String()
+	}
+	return caller{person: p, access: access, actor: actor}, nil
 }
 
 const notFound = "There is no such site or sentinel, or the person this key belongs to can't see it."
@@ -203,6 +252,17 @@ func toolError(err error) error {
 		return message(notFound)
 	case errors.Is(err, errInvalid), errors.Is(err, sentinelbus.ErrInvalid):
 		return message(invalidMessage(err))
+	case errors.Is(err, sitebus.ErrForbidden):
+		if _, why, found := strings.Cut(err.Error(), sitebus.ErrForbidden.Error()+": "); found {
+			return message(why)
+		}
+		return message("Only the site's admins can do that, and the person this key belongs to isn't one here.")
+	case errors.Is(err, sentinelbus.ErrBusy), errors.Is(err, sentinelbus.ErrRateLimited):
+		if be, ok := errors.AsType[*sentinelbus.BusyError](err); ok {
+			return message(be.Error())
+		}
+		_, why, _ := strings.Cut(err.Error(), sentinelbus.ErrRateLimited.Error()+": ")
+		return message(why)
 	}
 	return err
 }
