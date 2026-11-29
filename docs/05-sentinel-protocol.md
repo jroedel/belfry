@@ -260,6 +260,14 @@ events:
 }
 ```
 
+- **A link's `state`** is the interface as the link reader read it
+  ([04](04-the-sentinel.md)): `up`, `carrier`, `mac`, `addresses` (with
+  prefixes, IPv4 first), `gateway`, `speed_mbps` and `duplex` (wired),
+  `vlan`, `wireless`, and for an associated Wi-Fi interface `ssid`,
+  `bssid`, `band` (`2.4`, `5`, `6`), `channel` and `freq_mhz`. A field
+  with nothing to say is left out. An interface that went away is sent
+  once with an empty state. These are also the identity hints a link
+  gives: its MAC and addresses at any time ([08](08-claude-and-mcp.md)).
 - **`target`** names the server a probe's observation or event is about,
   as the site's settings name it, or `gateway` for the link's own; it is
   absent from items about no one server. Each target is its own series:
