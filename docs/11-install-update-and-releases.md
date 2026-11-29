@@ -241,14 +241,13 @@ did.
   belfry's tables. A fixture file is JSON lines, each an item as the
   protocol carries it ([05](05-sentinel-protocol.md)) without `seq` or
   `at`, and how long to wait after it:
-  `{"after_ms": 1000, "item": {"kind": "event", "iface": "wlan0", "type": "join.ok"}}`.
+  `{"after_ms": 1000, "item": {"kind": "event", "iface": "wlan0", "type": "link.up"}}`.
   Lines starting with `#` are comments. The file replays from the top when
   it ends. `--hub` takes plain `http://` only for this machine; anywhere else
   it is `https`. With `--fixture`, nothing touches the network the machine
   is on. Without it, `sentinel run` runs the passive probes against the
   site's targets ([04](04-the-sentinel.md)), so it is run only on a network
-  its admins are authorized to test; until the readers of link state and
-  scans exist, it logs that only the probes run.
+  its admins are authorized to test.
 - **`sentinel version`** prints one line, which the release workflow's gate
   reads: `sentinel v0.1.0 linux/arm64 release-key SHA256:…`, the last word
   being the compiled-in release key's fingerprint as `ssh-keygen -l` prints
