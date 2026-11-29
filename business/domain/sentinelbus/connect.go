@@ -16,6 +16,7 @@ import (
 	"github.com/jroedel/belfry/business/domain/auditbus"
 	"github.com/jroedel/belfry/business/domain/sitebus"
 	"github.com/jroedel/belfry/business/wire"
+	"github.com/jroedel/belfry/foundation/pgdb"
 )
 
 // Connecting a sentinel to one of its site's networks, and checking and
@@ -95,6 +96,34 @@ type ConnectRequest struct {
 	// For is how long: 30 minutes when zero, 5 minutes to 4 hours.
 	For    time.Duration
 	Reason string
+
+	// Approved is set when a person starts it by approving a proposal.
+	Approved *Approved
+}
+
+// Approved is what approving a proposal adds to a stance a person starts
+// from it (docs/08, "A proposal's life").
+type Approved struct {
+	// Undeclared lets the stance join a network the site's declared state
+	// doesn't name: the approver has stated that the site's admins are
+	// authorised to test it (docs/01, "The policy").
+	Undeclared bool
+
+	// Password is the network's, typed by the approver, for a network
+	// whose password the site hasn't saved. It is sealed to the sentinel
+	// and kept nowhere.
+	Password string
+
+	// Then records the approval in the stance's own transaction.
+	Then func(ctx context.Context, tx pgdb.DB, st Stance) error
+}
+
+// then is the hook that runs an approval's Then, if any.
+func (ap *Approved) then() func(ctx context.Context, tx pgdb.DB, store Storer, st Stance) error {
+	if ap == nil || ap.Then == nil {
+		return nil
+	}
+	return func(ctx context.Context, tx pgdb.DB, _ Storer, st Stance) error { return ap.Then(ctx, tx, st) }
 }
 
 // Connect starts a connect stance on a sentinel, replacing the one it
@@ -117,12 +146,12 @@ func (b *Business) Connect(ctx context.Context, now time.Time, actor auditbus.Ac
 		return Stance{}, fmt.Errorf("%w: say why, in reason; the site's admins read it in the audit", ErrInvalid)
 	}
 
-	p, open, err := b.connectParams(ctx, s, req.Params)
+	p, open, err := b.connectParams(ctx, s, req.Params, req.Approved)
 	if err != nil {
 		return Stance{}, err
 	}
 
-	sealed, err := b.sealFor(ctx, s, p.Network, !open)
+	sealed, err := b.sealFor(ctx, s, p.Network, !open, req.Approved)
 	if err != nil {
 		return Stance{}, err
 	}
@@ -133,13 +162,13 @@ func (b *Business) Connect(ctx context.Context, now time.Time, actor auditbus.Ac
 	}
 	return b.startStance(ctx, now, actor, s, siteID,
 		NewStance{Kind: wire.StanceConnect, Params: params, For: req.For, Sealed: sealed, Reason: req.Reason},
-		b.claudeGuard(actor), nil)
+		b.claudeGuard(actor), req.Approved.then())
 }
 
 // connectParams checks p against the site's declared state and what the
 // sentinel said its interfaces can do, and fills in the defaults. open is
 // whether the network takes no password.
-func (b *Business) connectParams(ctx context.Context, s Sentinel, p wire.ConnectParams) (wire.ConnectParams, bool, error) {
+func (b *Business) connectParams(ctx context.Context, s Sentinel, p wire.ConnectParams, approved *Approved) (wire.ConnectParams, bool, error) {
 	p.Via, p.Path = cmp.Or(p.Via, "wifi"), cmp.Or(p.Path, "test")
 	p.Network = strings.TrimSpace(p.Network)
 
@@ -183,8 +212,10 @@ func (b *Business) connectParams(ctx context.Context, s Sentinel, p wire.Connect
 	switch {
 	case err != nil:
 		return p, false, err
-	case !declared:
+	case !declared && (approved == nil || !approved.Undeclared):
 		return p, false, fmt.Errorf("%w: %q is not one of the networks in the site's declared state; a sentinel joins only those, and joining any other is a person's decision", ErrInvalid, clip(p.Network, 32))
+	case !declared && p.Security == "":
+		return p, false, fmt.Errorf("%w: %q isn't declared, so its security must be said", ErrInvalid, clip(p.Network, 32))
 	case strings.Contains(n.Security, "enterprise"):
 		return p, false, fmt.Errorf("%w: %q is an enterprise network, which a sentinel can't join yet", ErrInvalid, p.Network)
 	case p.Band != "" && len(n.Bands) > 0 && !slices.Contains(n.Bands, p.Band):

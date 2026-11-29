@@ -62,6 +62,15 @@
 </form>
 {{end}}
 
+{{with .Data.Proposals}}
+<h2>Proposals waiting</h2>
+<ul>
+  {{range .}}
+  <li><a href="/sites/{{$.Data.Site.ID}}/proposals/{{.ID}}">{{.Kind}}: {{.Effect}}</a> <span class="muted">· {{.By.Label}}{{if .By.OnBehalfOf}} (Claude){{end}} · until {{.ExpiresAt.Format "2006-01-02 15:04"}} UTC</span></li>
+  {{end}}
+</ul>
+{{end}}
+
 <h3>Updates</h3>
 {{if .Data.Hold}}
 <p>The site's sentinels are held at <strong>{{.Data.Hold}}</strong>: they install no release after it.</p>

@@ -78,6 +78,17 @@ the median of each phase), and every join with its access point, band,
 phases and total. Joins appear as they arrive. The sentinel page lists its
 ten newest runs.
 
+**Proposals**, as built: the site page's *Proposals waiting* lists each
+one waiting for a decision, by its effect, with who proposed it and until
+when it waits. Its page, `/sites/<site>/proposals/<proposal>`, fits a
+phone: the reasoning, the effect, what is proposed written out, and for an
+admin *Approve* (with the duration to change, a note, and, where needed,
+the network's password and the tick that the site's admins are authorised
+to test a network the declared state doesn't name) and *Decline* with a
+note. Approving goes to the sentinel's page, where the stance shows as
+started by the approver. One another admin decided first, or that expired
+or was overtaken, says so instead of applying.
+
 **Wi-Fi passwords**, as built, are their own page,
 `/sites/<site>/passwords`, linked from the site page: the saved networks by
 name, with who set each and when; an admin saves one (network name and
