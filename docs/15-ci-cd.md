@@ -106,8 +106,9 @@ spread over jobs that run side by side (from eumaeus): `test` (the unit
 tests, with the Postgres service), `lint` (tidy, vet, gofmt, staticcheck),
 `build` (every target, and the release binary the deploy ships), `scripts`
 (shell tests, ShellCheck, actionlint, the secrets template) and `windows`.
-A run takes as long as its slowest job, about two minutes, where the same
-steps one after another took four and a half to six.
+A run takes as long as its slowest job, `build`: under three minutes with
+no cache at all (its five cross-builds from scratch), where the same steps
+one after another took four and a half to six.
 
 - **`check` is a gate.** It is the job the ruleset on `main` requires, by
   name, along with `windows`. It runs after the four Linux jobs and passes
