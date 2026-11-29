@@ -37,6 +37,20 @@
 </form>
 {{end}}
 
+<h3>Updates</h3>
+{{if .Data.Hold}}
+<p>The site's sentinels are held at <strong>{{.Data.Hold}}</strong>: they install no release after it.</p>
+{{else}}
+<p class="muted">The site's sentinels install each new release on their own, within about seven hours of it.</p>
+{{end}}
+{{if .Data.Admin}}
+<form class="inline" method="post" action="/sites/{{.Data.Site.ID}}/update-hold">
+  <label>Hold at <input name="version" value="{{.Data.Hold}}" pattern="v[0-9]+\.[0-9]+\.[0-9]+" placeholder="v0.3.1"></label>
+  <button>Hold</button>
+  {{if .Data.Hold}}<button name="lift" value="1">Lift the hold</button>{{end}}
+</form>
+{{end}}
+
 <h2>People</h2>
 <table>
   <thead><tr><th>Person</th><th>Role</th>{{if .Data.Admin}}<th></th>{{end}}</tr></thead>

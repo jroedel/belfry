@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	"uuid"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jroedel/belfry/app/belfry/apiapp"
@@ -111,7 +112,7 @@ func run() error {
 	users := userbus.New(log, userdb.New(pool), audit, pgdb.Transactor(pool))
 	sites := sitebus.New(log, sitedb.New(pool), audit, users, pgdb.Transactor(pool), cfg.Server.BaseURL)
 	sentinels := sentinelbus.New(log, sentineldb.New(pool), audit, pgdb.Transactor(pool), sites.SiteProbes)
-	sites.OnProbesChanged(sentinels.WakeSite)
+	connect(log, sites, sentinels)
 
 	// The partitions sentinels' reports go in are made before serving, so
 	// the first batch never waits on DDL, and then every hour, so a new
@@ -350,4 +351,18 @@ type deps struct {
 	// fetcher fetches OAuth clients' documents; the zero value, which
 	// main uses, reaches public addresses only. Tests let it reach theirs.
 	fetcher oauth.Fetcher
+}
+
+// connect ties the site and sentinel buses together: a change to a site's
+// settings wakes its sentinels, the settings carry the site's update hold,
+// and a sentinel rolling an update back holds its site. The tests' server
+// is wired with it too.
+func connect(log *slog.Logger, sites *sitebus.Business, sentinels *sentinelbus.Business) {
+	sites.OnProbesChanged(sentinels.WakeSite)
+	sentinels.UseUpdateHold(sites.SiteHold)
+	sentinels.OnRolledBack(func(ctx context.Context, siteID uuid.UUID, sentinel, from, to string) {
+		if err := sites.HoldAfterRollback(ctx, siteID, sentinel, from, to); err != nil {
+			log.Error("holding a site's sentinels after a rollback", "site", siteID.String(), "err", err)
+		}
+	})
 }

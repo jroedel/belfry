@@ -159,3 +159,21 @@ func TestTheLastUpdateIsReportedOnce(t *testing.T) {
 		t.Errorf("body %s", items[0].Body)
 	}
 }
+
+// A site holding its sentinels at an earlier version keeps a newer
+// release from being staged; at or above it, it goes ahead.
+func TestTheSitesHoldIsRespected(t *testing.T) {
+	held := updatingRunner(t, "v0.1.0", "v0.2.0")
+	held.ID.Settings.UpdateHold = "v0.1.5"
+	held.checkUpdate(t.Context())
+	if _, err := os.Stat(filepath.Join(held.Dir, "requests", "update")); err == nil {
+		t.Error("a held sentinel asked for an update past its hold")
+	}
+
+	at := updatingRunner(t, "v0.1.0", "v0.2.0")
+	at.ID.Settings.UpdateHold = "v0.2.0"
+	at.checkUpdate(t.Context())
+	if _, err := os.Stat(filepath.Join(at.Dir, "requests", "update")); err != nil {
+		t.Errorf("a hold at the release's own version stopped it: %v", err)
+	}
+}

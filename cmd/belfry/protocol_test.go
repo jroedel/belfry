@@ -244,3 +244,49 @@ func enrolmentCode(page string) string {
 	}
 	return ""
 }
+
+// Updates in the console: an admin holds the site's sentinels at a version,
+// which reaches them in their settings and MCP's site_status, and asks one
+// to check now, which reaches it as update.check.
+func TestUpdatesFromTheConsole(t *testing.T) {
+	s := newServer(t, nil)
+	owner := s.owner()
+	site := s.createSite(owner, "Site A")
+
+	_, page := s.do("POST", site+"/sentinels", url.Values{"name": {"a-office"}, "profile": {"pi5"}}, owner)
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	req, _ := json.Marshal(wire.EnrolRequest{Code: enrolmentCode(page), SignKey: pub, SealKey: make([]byte, 32), Version: "v0.1.0", OS: "linux", Arch: "arm64"})
+	resp, body := s.call("POST", wire.PathEnrol, req, false, "", nil)
+	var enrolled wire.EnrolAnswer
+	if resp.StatusCode != http.StatusCreated || json.Unmarshal(body, &enrolled) != nil {
+		t.Fatalf("enrolling = %d: %s", resp.StatusCode, body)
+	}
+
+	if resp, _ := s.do("POST", site+"/update-hold", url.Values{"version": {"v0.3.1"}}, owner); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("holding = %d", resp.StatusCode)
+	}
+	if _, page := s.do("GET", site, nil, owner); !strings.Contains(page, "held at <strong>v0.3.1</strong>") {
+		t.Errorf("the site page doesn't show the hold:\n%s", page)
+	}
+	if resp, _ := s.do("POST", site+"/update-hold", url.Values{"version": {"latest"}}, owner); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("a hold that isn't a version = %d; want 422", resp.StatusCode)
+	}
+
+	sentinelPage := site + "/sentinels/" + enrolled.Sentinel
+	if resp, _ := s.do("POST", sentinelPage+"/update-check", url.Values{}, owner); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("asking for a check = %d", resp.StatusCode)
+	}
+
+	resp, body = s.call("GET", wire.PathCommands+"?wait=0", nil, false, enrolled.Sentinel, priv)
+	var cmds wire.CommandsAnswer
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &cmds) != nil || len(cmds.Commands) != 2 {
+		t.Fatalf("commands = %d: %s; want the settings and the check", resp.StatusCode, body)
+	}
+	var settings wire.Settings
+	if !cmds.Commands[0].Kind.Equal(wire.CommandSettings) || json.Unmarshal(cmds.Commands[0].Body, &settings) != nil || settings.UpdateHold != "v0.3.1" {
+		t.Errorf("the first command = %+v; want settings holding at v0.3.1", cmds.Commands[0])
+	}
+	if !cmds.Commands[1].Kind.Equal(wire.CommandUpdateCheck) {
+		t.Errorf("the second command = %+v; want update.check", cmds.Commands[1])
+	}
+}

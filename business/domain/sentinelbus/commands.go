@@ -27,28 +27,35 @@ const maxAcks = 100
 
 // Commands is what s should do now (docs/05, "Commands"): a
 // sentinel.uninstall alone when a person has asked for one, since nothing
-// else matters to a sentinel about to go; otherwise at most a
-// settings.update, sent while the site's settings differ from the ones s
-// last acknowledged. Stances will add stored commands.
+// else matters to a sentinel about to go; otherwise a settings.update,
+// sent while the site's settings differ from the ones s last acknowledged,
+// and an update.check while a person's request for one stands. Stances
+// will add stored commands.
 func (b *Business) Commands(ctx context.Context, s Sentinel) ([]wire.Command, error) {
 	if !s.UninstallRequestedAt.IsZero() {
 		return []wire.Command{{ID: uninstallCommand, Kind: wire.CommandUninstall}}, nil
 	}
 
+	var cmds []wire.Command
+
 	settings, err := b.Settings(ctx, s.SiteID)
 	if err != nil {
 		return nil, err
 	}
-	if settings.Version == s.SettingsVersion {
-		return nil, nil
+	if settings.Version != s.SettingsVersion {
+		body, err := json.Marshal(settings)
+		if err != nil {
+			return nil, err
+		}
+		cmds = append(cmds, wire.Command{ID: settingsCommand + settings.Version, Kind: wire.CommandSettings, Body: body})
 	}
 
-	body, err := json.Marshal(settings)
-	if err != nil {
-		return nil, err
+	// After the settings, so a sentinel looking for an update already has
+	// the hold that goes with it.
+	if !s.UpdateCheckRequestedAt.IsZero() {
+		cmds = append(cmds, wire.Command{ID: updateCheckCommand, Kind: wire.CommandUpdateCheck})
 	}
-
-	return []wire.Command{{ID: settingsCommand + settings.Version, Kind: wire.CommandSettings, Body: body}}, nil
+	return cmds, nil
 }
 
 // Ack records s's answers to its commands. An answer to a command belfry
@@ -72,6 +79,15 @@ func (b *Business) Ack(ctx context.Context, now time.Time, s Sentinel, acks []wi
 		if a.ID == uninstallCommand {
 			if err := b.ackUninstall(ctx, now, s, a); err != nil {
 				return err
+			}
+			continue
+		}
+		if a.ID == updateCheckCommand {
+			if a.Outcome == wire.OutcomeRefused {
+				b.log.Warn("a sentinel refused to check for an update", "sentinel", s.ID.String(), "why", clip(a.Reason, 200))
+			}
+			if err := b.storer.SetUpdateCheck(ctx, s.ID, time.Time{}); err != nil {
+				return fmt.Errorf("recording a sentinel's answer: %w", err)
 			}
 			continue
 		}

@@ -20,6 +20,11 @@ func (b *Business) Settings(ctx context.Context, siteID uuid.UUID) (wire.Setting
 	}
 
 	s := wire.Settings{BatchSeconds: batchSeconds, Probes: p}
+	if b.hold != nil {
+		if s.UpdateHold, err = b.hold(ctx, siteID); err != nil {
+			return wire.Settings{}, err
+		}
+	}
 	s.Version, err = settingsVersion(s)
 	return s, err
 }

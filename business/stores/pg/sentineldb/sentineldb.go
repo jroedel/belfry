@@ -111,7 +111,7 @@ func (s *Store) InsertKey(ctx context.Context, k sentinelbus.Key) error {
 }
 
 const sentinelColumns = `id, site_id, name, profile, enrolled_at, retired_at, version, os, arch, hostname,
-	last_seq, last_seen_at, clock_offset_ms, settings_version, uninstall_requested_at`
+	last_seq, last_seen_at, clock_offset_ms, settings_version, uninstall_requested_at, update_check_requested_at`
 
 func scanSentinel(row pgx.Row) (sentinelbus.Sentinel, error) {
 	var (
@@ -119,16 +119,17 @@ func scanSentinel(row pgx.Row) (sentinelbus.Sentinel, error) {
 		profile         string
 		retired, seenAt *time.Time
 		uninstall       *time.Time
+		updateCheck     *time.Time
 	)
 	err := row.Scan(&sn.ID, &sn.SiteID, &sn.Name, &profile, &sn.EnrolledAt, &retired, &sn.Version, &sn.OS,
-		&sn.Arch, &sn.Hostname, &sn.LastSeq, &seenAt, &sn.ClockOffsetMS, &sn.SettingsVersion, &uninstall)
+		&sn.Arch, &sn.Hostname, &sn.LastSeq, &seenAt, &sn.ClockOffsetMS, &sn.SettingsVersion, &uninstall, &updateCheck)
 	if err != nil {
 		return sn, notFound(err)
 	}
 
 	sn.Profile, err = sentinelbus.ParseProfile(profile)
 	sn.EnrolledAt, sn.RetiredAt, sn.LastSeenAt = sn.EnrolledAt.UTC(), orZeroTime(retired), orZeroTime(seenAt)
-	sn.UninstallRequestedAt = orZeroTime(uninstall)
+	sn.UninstallRequestedAt, sn.UpdateCheckRequestedAt = orZeroTime(uninstall), orZeroTime(updateCheck)
 	return sn, err
 }
 
@@ -208,6 +209,15 @@ func (s *Store) RequestUninstall(ctx context.Context, id uuid.UUID, now time.Tim
 		UPDATE sentinel SET uninstall_requested_at = $2
 		WHERE id = $1 AND retired_at IS NULL AND uninstall_requested_at IS NULL`, id, now)
 	return err == nil && tag.RowsAffected() == 1, err
+}
+
+func (s *Store) SetUpdateCheck(ctx context.Context, id uuid.UUID, at time.Time) error {
+	var v any
+	if !at.IsZero() {
+		v = at
+	}
+	_, err := s.db.Exec(ctx, "UPDATE sentinel SET update_check_requested_at = $2 WHERE id = $1 AND retired_at IS NULL", id, v)
+	return err
 }
 
 func (s *Store) Seen(ctx context.Context, sn sentinelbus.Sentinel) error {

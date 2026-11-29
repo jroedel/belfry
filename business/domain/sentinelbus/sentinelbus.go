@@ -88,12 +88,16 @@ type Sentinel struct {
 	// UninstallRequestedAt is when a person asked the sentinel to uninstall
 	// itself; zero when nobody has. It is retired once it answers.
 	UninstallRequestedAt time.Time
-	Version              string
-	OS, Arch             string
-	Hostname             string
-	LastSeq              int64
-	LastSeenAt           time.Time // zero until its first batch
-	ClockOffsetMS        int64
+
+	// UpdateCheckRequestedAt is when a person asked the sentinel to look
+	// for an update now; zero when nobody has, or it has answered.
+	UpdateCheckRequestedAt time.Time
+	Version                string
+	OS, Arch               string
+	Hostname               string
+	LastSeq                int64
+	LastSeenAt             time.Time // zero until its first batch
+	ClockOffsetMS          int64
 
 	// SettingsVersion is the settings it last acknowledged, or was enrolled
 	// with.
@@ -156,6 +160,10 @@ type Storer interface {
 	// LatestKey is the sentinel's newest key, revoked or not.
 	LatestKey(ctx context.Context, sentinelID uuid.UUID) (Key, error)
 
+	// SetUpdateCheck marks the sentinel as asked to look for an update now,
+	// or, with the zero time, as having answered.
+	SetUpdateCheck(ctx context.Context, id uuid.UUID, at time.Time) error
+
 	// LockSentinel reads the sentinel and holds its row until the
 	// transaction ends, so two batches from one sentinel are stored one
 	// after the other.
@@ -194,6 +202,12 @@ type Business struct {
 	inTx   InTx
 	probes ProbeSource
 	wake   waker
+
+	// hold reads a site's hold on sentinel versions, and onRolledBack
+	// hears of a sentinel that rolled an update back (hold.go). Both are
+	// set once, while wiring, before any request.
+	hold         func(ctx context.Context, siteID uuid.UUID) (string, error)
+	onRolledBack []func(ctx context.Context, siteID uuid.UUID, sentinel, from, to string)
 }
 
 // New is a Business.
@@ -586,6 +600,8 @@ func (b *Business) Ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 	if err != nil {
 		return IngestResult{}, fmt.Errorf("storing a batch: %w", err)
 	}
+
+	b.heardRollbacks(ctx, s, batch)
 
 	if batch.Protocol != wire.Protocol && batch.Protocol != wire.Protocol-1 {
 		return res, ErrProtocol
