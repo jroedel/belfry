@@ -42,11 +42,17 @@ func newFakeHost(t *testing.T) *fakeHost {
 			return 990, 990, f.user, nil
 		},
 		Chown: func(p string, uid, gid int) error {
-			if uid != 990 || gid != 990 {
+			rel, _ := filepath.Rel(f.Root, p)
+			rel = "/" + filepath.ToSlash(rel)
+			switch {
+			case uid == 990 && gid == 990:
+				f.chowned = append(f.chowned, rel)
+			case uid == -1 && strings.HasPrefix(rel, "/sys/class/leds/"):
+				// An LED's file: its group only, root's or sentinel's.
+				f.chowned = append(f.chowned, rel+" :"+strconv.Itoa(gid))
+			default:
 				t.Errorf("chown %s to %d:%d", p, uid, gid)
 			}
-			rel, _ := filepath.Rel(f.Root, p)
-			f.chowned = append(f.chowned, "/"+filepath.ToSlash(rel))
 			return nil
 		},
 	}
@@ -404,5 +410,68 @@ func TestInstallSetsUpStanceRadios(t *testing.T) {
 		if _, err := os.Stat(f.file(p)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s is still there: %v", p, err)
 		}
+	}
+}
+
+// On a Pi, install lets the group sentinel set the board's LEDs, now and
+// at every boot, and uninstall gives them back to root.
+func TestInstallLetsTheSentinelSetItsLED(t *testing.T) {
+	f := newFakeHost(t)
+	enrol(t, f)
+	if err := os.MkdirAll(f.file("/etc/udev/rules.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ACT", "PWR", "mmc0::"} {
+		dir := f.file("/sys/class/leds/" + name)
+		os.MkdirAll(dir, 0o755)
+		for _, file := range []string{"brightness", "trigger"} {
+			os.WriteFile(filepath.Join(dir, file), nil, 0o644)
+		}
+	}
+
+	if _, err := f.Install(t.Context(), program(t, "v1")); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := os.ReadFile(f.file(service.LEDRules))
+	if err != nil || !strings.Contains(string(rules), `KERNEL=="ACT|PWR|led0|led1|sentinel:*"`) || !strings.Contains(string(rules), "chgrp sentinel") {
+		t.Errorf("the udev rule:\n%s (%v)", rules, err)
+	}
+	if !slices.Contains(f.rec.Calls(), "udevadm control --reload") {
+		t.Errorf("udev wasn't reloaded: %v", f.rec.Calls())
+	}
+	want := []string{"/sys/class/leds/ACT/brightness :990", "/sys/class/leds/ACT/trigger :990", "/sys/class/leds/PWR/brightness :990", "/sys/class/leds/PWR/trigger :990"}
+	for _, w := range want {
+		if !slices.Contains(f.chowned, w) {
+			t.Errorf("%s not given to the group; chowned %v", w, f.chowned)
+		}
+	}
+	if slices.ContainsFunc(f.chowned, func(p string) bool { return strings.Contains(p, "mmc0") }) {
+		t.Error("an LED the sentinel doesn't use was given to it")
+	}
+	if info, _ := os.Stat(f.file("/sys/class/leds/ACT/brightness")); info.Mode().Perm() != 0o664 {
+		t.Errorf("brightness mode %v", info.Mode())
+	}
+
+	// Again: the rule is as it was, so udev isn't reloaded.
+	before := len(f.rec.Calls())
+	if _, err := f.Install(t.Context(), program(t, "v1")); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(f.rec.Calls()[before:], "udevadm control --reload") {
+		t.Error("udev reloaded for a rule that didn't change")
+	}
+
+	f.chowned = nil
+	if _, err := f.Uninstall(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(f.file(service.LEDRules)); err == nil {
+		t.Error("the udev rule is still there")
+	}
+	if !slices.Contains(f.chowned, "/sys/class/leds/PWR/trigger :0") {
+		t.Errorf("the LEDs weren't given back to root: %v", f.chowned)
+	}
+	if info, _ := os.Stat(f.file("/sys/class/leds/ACT/brightness")); info.Mode().Perm() != 0o644 {
+		t.Errorf("brightness mode %v after uninstall", info.Mode())
 	}
 }

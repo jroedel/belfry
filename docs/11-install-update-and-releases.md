@@ -107,6 +107,14 @@ Pi OS Lite (64-bit), or any systemd Linux (Windows:
      leaves those radios alone, and reloads it. A connect stance joins
      networks through that wpa_supplicant ([04](04-the-sentinel.md),
      "Connect"). The radio the box reaches belfry over is never one;
+   - where udev runs, writes `/etc/udev/rules.d/90-sentinel-led.rules`,
+     which at every boot lets the group `sentinel` write the `brightness`
+     and `trigger` of the LEDs the sentinel shows its state on (a Pi's
+     own `ACT` and `PWR`, or `led0` and `led1`, and an RGB LED named
+     `sentinel:red`, `sentinel:green` and `sentinel:blue`), reloads udev,
+     and does the same at once for those already there
+     ([04](04-the-sentinel.md), "The LED"). `sentinel uninstall` removes
+     the rule and gives the files back to root;
    - enables them and starts the service.
 
    It prints where everything is. Without `sudo` it refuses before it
@@ -119,9 +127,9 @@ shows it heard from within a minute. After a reboot, it reports again on
 its own.
 
 **After an update that brings something to install** (stance radios came
-with connect), run `sudo /opt/sentinel/sentinel install` once: self-update
-replaces the program, but never changes the system around it. It says
-which radios it set up.
+with connect, the LED's udev rule with the LED), run `sudo
+/opt/sentinel/sentinel install` once: self-update replaces the program,
+but never changes the system around it. It says which radios it set up.
 
 **To replace the binary** before self-update exists, put the new one on the
 box and run `sudo ./sentinel install`. It swaps the program in place,
@@ -150,8 +158,7 @@ new code, as the first time; it comes back as a new sentinel
 Still to come, with the milestones that need them: Tailscale and joining
 the tailnet at enrolment, `sentinel uplink wifi` for a box that reaches the
 internet over Wi-Fi ([05](05-sentinel-protocol.md), "The sentinel's own
-connection"), the `sentinel-ssh` user ([10](10-remote-access.md)), telling
-NetworkManager to leave the sentinel's interfaces alone, and the LED.
+connection"), and the `sentinel-ssh` user ([10](10-remote-access.md)).
 
 ## Sentinels update themselves
 

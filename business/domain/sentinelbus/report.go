@@ -43,6 +43,32 @@ func (s Sentinel) Status(now time.Time) Status {
 	return StatusReporting
 }
 
+// HasLED reports whether the sentinel's hardware shows its state on an
+// LED: Linux boxes do where they have one (docs/04, "The LED"); Windows
+// ones never (docs/13).
+func (s Sentinel) HasLED() bool {
+	return s.Profile != ProfileWindowsDedicated && s.Profile != ProfileWindowsShared && s.OS != "windows"
+}
+
+// LED is what the sentinel's LED shows at now, as belfry can tell from its
+// last batch, in words for a person; "" when it has none, or hasn't
+// reported yet. The sentinel lights it from the same things (its stance,
+// and whether belfry answers), so they agree but for the minute between
+// batches.
+func (s Sentinel) LED(now time.Time) string {
+	switch {
+	case !s.HasLED() || s.LastSeenAt.IsZero():
+		return ""
+	case s.Status(now) == StatusOffline:
+		return "red, if it is running: belfry hasn't heard from it for 5 minutes, so it can't reach belfry either"
+	case s.ReportedStance == nil:
+		return "steady green: passive, and reaching belfry"
+	case s.ReportedStance.Until.Sub(now) <= time.Minute:
+		return "amber, blinking fast: its " + s.ReportedStance.Stance.String() + " stance ends within a minute"
+	}
+	return "amber, blinking slowly: running a " + s.ReportedStance.Stance.String() + " stance"
+}
+
 // Link is what one interface was last attached to.
 type Link struct {
 	SentinelID uuid.UUID

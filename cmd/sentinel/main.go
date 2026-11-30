@@ -47,6 +47,7 @@ import (
 	"github.com/jroedel/belfry/business/stores/lite/outbox"
 	"github.com/jroedel/belfry/business/wire"
 	"github.com/jroedel/belfry/foundation/ifaces"
+	"github.com/jroedel/belfry/foundation/led"
 	"github.com/jroedel/belfry/foundation/logger"
 	"github.com/jroedel/belfry/foundation/netinfo"
 	"github.com/jroedel/belfry/foundation/portlisten"
@@ -197,6 +198,13 @@ func enrol(args []string, stdout io.Writer) error {
 	prog, err := self()
 	if err != nil {
 		return err
+	}
+
+	// Blue while it enrols, and still blue if it fails: not enrolled
+	// (docs/04, "The LED"). Only an RGB LED can; a Pi's own have no blue,
+	// and are left as they are. Once enrolled, the service takes the LED.
+	if l, ok := led.Find(led.Dir, sentinel.LEDPrefix); ok && l.CanShow(led.Blue) && l.Take() == nil {
+		_ = l.Show(led.Blue)
 	}
 
 	// Enrolled first, so a mistyped or spent code leaves nothing installed.
@@ -501,6 +509,13 @@ func runSentinel(args []string, stderr io.Writer) error {
 		link.Settings = r.Settings
 		link.Capabilities = r.SetCapabilities
 		link.VLANs = runtime.GOOS == "linux"
+	}
+	// The LED, on a box that has one (docs/04). A fixture leaves the
+	// development machine's own alone.
+	if link != nil && runtime.GOOS == "linux" {
+		if l, ok := led.Find(led.Dir, sentinel.LEDPrefix); ok {
+			r.LED = l
+		}
 	}
 	// The stances it can run. A fixture runs none; neither does a system
 	// whose radios this build can't drive yet (docs/13).
