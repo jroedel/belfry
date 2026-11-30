@@ -134,6 +134,13 @@ The phone is the walkabout's remote and the approver's pocket:
   access points and bands. Samples stamped with an undone tag count for
   the place before it. **Viewers watch a walkabout but can't tap**: a tap
   changes what an admin's test records.
+- **Segmentation**, as built: *Test segmentation…* on the sentinel's
+  page lists the VLANs the declared state names on its trunks, with what
+  each must and must not reach, and starts a run (a trunk, if it has
+  more than one; how long; why). The run's page shows each VLAN as it
+  arrives: its address, gateway, DNS and DHCP server, or why it didn't
+  come up; and a table of its tries, each *as declared* or *not as
+  declared*, or why it wasn't tried. What differs is on the drift page.
 - **Places**, as built, are on the site's page: a list in the order they
   were added, which is the order of the walkabout's buttons. An admin adds
   several at once, separated by commas, or removes one; a name is up to 40

@@ -38,11 +38,11 @@ type proposedJoinLoop struct {
 type proposeStanceInput struct {
 	Site      string            `json:"site" jsonschema:"the site's id"`
 	Sentinel  string            `json:"sentinel" jsonschema:"the sentinel's id"`
-	Stance    string            `json:"stance" jsonschema:"connect, join_loop or walkabout; segmentation comes when sentinels can run it"`
+	Stance    string            `json:"stance" jsonschema:"connect, join_loop, walkabout or segmentation"`
 	Connect   *proposedConnect  `json:"connect,omitempty" jsonschema:"a connect's parameters, for stance connect"`
 	JoinLoop  *proposedJoinLoop `json:"join_loop,omitempty" jsonschema:"a join loop's parameters, for stance join_loop"`
-	Iface     string            `json:"iface,omitempty" jsonschema:"for a walkabout, the Wi-Fi radio to sample; empty samples the one carrying the sentinel's link"`
-	Minutes   int               `json:"minutes,omitempty" jsonschema:"how long: 5 to 240 for a connect (30 unless given); up to 60 for a join loop (as long as its joins need unless given); 10 to 60 for a walkabout (30 unless given)"`
+	Iface     string            `json:"iface,omitempty" jsonschema:"for a walkabout, the Wi-Fi radio to sample (empty: the one carrying the sentinel's link); for segmentation, the trunk to test (empty: the one the declared state has VLANs on)"`
+	Minutes   int               `json:"minutes,omitempty" jsonschema:"how long: 5 to 240 for a connect (30 unless given); up to 60 for a join loop (as long as its joins need unless given); 10 to 60 for a walkabout (30 unless given); 5 to 20 for segmentation (as long as its VLANs need unless given)"`
 	Reasoning string            `json:"reasoning" jsonschema:"why, for the admins, who read it before deciding: what you saw and what you expect to learn"`
 	Effect    string            `json:"effect" jsonschema:"what will happen if it is approved, such as: a-hall joins GUEST for 30 minutes; its Wi-Fi reporting pauses meanwhile"`
 }
@@ -123,7 +123,7 @@ const proposalNext = "Nothing changes until one of the site's admins approves it
 
 var proposeStance = tool[proposeStanceInput, proposalOutput]{
 	name: "propose_stance",
-	description: "Proposes switching a sentinel to a stance, for the site's admins to approve or decline in the console: a walkabout, where the approver carries the sentinel about and tags places on their phone (propose_places first if the site has none that fit); a connect or join loop on a network the site's declared state doesn't name, or larger or longer than you may start directly, or over a stance a person started. " +
+	description: "Proposes switching a sentinel to a stance, for the site's admins to approve or decline in the console: a walkabout, where the approver carries the sentinel about and tags places on their phone (propose_places first if the site has none that fit); a segmentation run, which tries from inside each VLAN the declared state names on a trunk what must and must not be reachable (declare them first with propose_declared_change); a connect or join loop on a network the site's declared state doesn't name, or larger or longer than you may start directly, or over a stance a person started. " +
 		"Give your reasoning and the expected effect; the admins read both. A network that isn't declared needs its security said, and its password is typed by the approver, never by you. Only for a site's admins' keys.",
 	call: func(ctx context.Context, a app, c caller, in proposeStanceInput) (proposalOutput, error) {
 		siteID, sentinelID, err := ids(in.Site, in.Sentinel)
@@ -132,11 +132,14 @@ var proposeStance = tool[proposeStanceInput, proposalOutput]{
 		}
 		kind, err := wire.ParseStance(in.Stance)
 		if err != nil {
-			return proposalOutput{}, invalid("stance is connect, join_loop or walkabout")
+			return proposalOutput{}, invalid("stance is connect, join_loop, walkabout or segmentation")
 		}
 		sp := proposalbus.StanceParams{Stance: kind, Minutes: in.Minutes}
-		if kind == wire.StanceWalkabout {
+		switch kind {
+		case wire.StanceWalkabout:
 			sp.Walkabout = &proposalbus.Walkabout{Iface: in.Iface}
+		case wire.StanceSegmentation:
+			sp.Segmentation = &proposalbus.Segmentation{Iface: in.Iface}
 		}
 		if cn := in.Connect; cn != nil {
 			sp.Connect = &wire.ConnectParams{

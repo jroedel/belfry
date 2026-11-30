@@ -66,8 +66,8 @@ func TestClaudeProposesAndAnAdminDecides(t *testing.T) {
 	if _, msg := propose(map[string]any{"stance": "connect", "connect": map[string]any{"network": "NEIGHBOUR"}, "reasoning": "r", "effect": "e"}); !strings.Contains(msg, "say its security") {
 		t.Errorf("an undeclared network without its security: %q", msg)
 	}
-	if _, msg := propose(map[string]any{"stance": "segmentation", "reasoning": "r", "effect": "e"}); !strings.Contains(msg, "can't be proposed yet") {
-		t.Errorf("segmentation: %q", msg)
+	if _, msg := propose(map[string]any{"stance": "passive", "reasoning": "r", "effect": "e"}); !strings.Contains(msg, "can't be proposed") {
+		t.Errorf("passive: %q", msg)
 	}
 
 	out, msg := propose(map[string]any{

@@ -37,7 +37,7 @@ belfry remembers what it last said of each sentinel, so each is said once.
 | **scan** | `scan.mixed_security`, `scan.overlap`, `scan.new_network` (a declared network not heard is `drift.network`) | belfry, from the sentinel's scans (R7) |
 | **log** | `log.firmware_error`, `log.driver_reset` (lines that matched a pattern marked as an event) | sentinel (R9) |
 | **clock** | `clock.offset_high` | sentinel (R11) |
-| **drift** | `drift.link`, `drift.network`, `drift.port`, `drift.vlan`, `drift.reachability`, `drift.probe` | belfry ([06](06-sites-and-declared-state.md)). Built: `drift.link`, `drift.network` and `drift.probe`, each raised when a drift opens and again when it clears, with body `{item, field, declared, observed, state: "open" or "cleared", reason, version}` |
+| **drift** | `drift.link`, `drift.network`, `drift.port`, `drift.vlan`, `drift.reachability`, `drift.probe` | belfry ([06](06-sites-and-declared-state.md)). Built: `drift.link`, `drift.network`, `drift.probe`, `drift.vlan` and `drift.reachability`, each raised when a drift opens and again when it clears, with body `{item, field, declared, observed, state: "open" or "cleared", reason, version}`; a segmentation run's add `run`, the test run that found it |
 | **sentinel** | `sentinel.silent` (2 min), `sentinel.offline` (5 min), `sentinel.back`, `sentinel.fallback` (reporting over the internet, not the tailnet), `sentinel.tailnet_back`, `sentinel.needs_update` | belfry |
 | **sentinel** (its own) | `sentinel.updated`, `sentinel.update_rolled_back`, each with `{"from", "to"}` versions ([11](11-install-update-and-releases.md)) | sentinel, once, at the start after the update |
 | **stance** | `stance.started`, `stance.ended`, `stance.reverted` (by timer, loss of belfry, or `unreachable` when a connect with `path: all` couldn't reach belfry), `stance.refused`. Built: each body has the stance's `id` and `stance`; `stance.started` adds `until`; `stance.ended` adds `why`, `finished` or `stopped` (and `error` when it couldn't go on); `stance.reverted` adds `why`, `timer`, `offline`, `unreachable` or `restarted` (the sentinel restarted while it ran); `stance.refused` adds `why`, in words | sentinel |
@@ -80,8 +80,20 @@ and **stance didn't revert**. The join rule fires on joins a sentinel
 reports, which today happen during a connect stance: a network that keeps
 refusing it raises the alert. The drift rules fire only at a
 site with an approved declared state
-([06](06-sites-and-declared-state.md)). Segmentation and port topology
-arrive with the stances that raise their events.
+([06](06-sites-and-declared-state.md)). Port topology arrives with port
+listen.
+
+- **Segmentation broken**, as built: a `drift.reachability` opened by a
+  segmentation run raises it at once, without the drift rule's wait, and
+  it is **urgent**, so it is mailed in quiet hours too: a firewall rule
+  that doesn't hold is the one finding that can't wait for the morning.
+  Its summary names the VLAN and the target: "segmentation broken: eth0
+  vlan 30 → printer.example.org:631 must not reach is reachable
+  (192.0.2.10:631), declared not reachable". It clears when a later run
+  finds that target as declared, or when the declared state no longer
+  names it. A `drift.vlan` (a VLAN that didn't come up, or came up on
+  another subnet or gateway) is ordinary drift. Rule `segmentation`, on by
+  default.
 
 - **Stance didn't revert.** A reporting sentinel whose last batch still
   names an active stance 2 minutes after that stance's `until` opens an

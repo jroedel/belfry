@@ -73,9 +73,11 @@ func (d Drift) Episode() string {
 }
 
 // EventType is the drift event type of a part (docs/07): drift.link,
-// drift.network, drift.probe.
+// drift.network, drift.probe, drift.vlan, drift.reachability.
 func EventType(p Part) string {
 	switch p {
+	case PartVLANs:
+		return "drift.vlan"
 	case PartLinks:
 		return "drift.link"
 	case PartNetworks:
@@ -308,6 +310,13 @@ func (b *Business) checkSite(ctx context.Context, now time.Time, v Version) (ope
 				continue
 			case !active[d.SentinelID]:
 				reason = "the sentinel was retired"
+			case d.Part == PartVLANs || d.Part == PartReachability:
+				// Judged by segmentation runs (segmentation.go): here only
+				// when the declared state no longer says it.
+				if v.Number > 0 && segDeclared(v.Doc, d) {
+					continue
+				}
+				reason = "the declared state changed (version " + strconv.Itoa(v.Number) + ")"
 			case v.Number > 0 && d.Part == PartThresholds && !f.series[d.Key]:
 				// A probe series is declared by being reported; one gone
 				// quiet for half an hour is a target removed, or a link

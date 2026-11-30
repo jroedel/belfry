@@ -358,6 +358,69 @@ type WalkScan struct {
 	APs jsontext.Value `json:"aps"`
 }
 
+// SegmentationParams are a segmentation run's parameters (docs/04,
+// "Segmentation on a trunk port"): the trunk interface, the VLANs the
+// site declares on it with what each must and must not reach, and the
+// test run its results belong to.
+type SegmentationParams struct {
+	Iface string    `json:"iface"`
+	VLANs []SegVLAN `json:"vlans"`
+	Run   string    `json:"run"`
+}
+
+// SegVLAN is one VLAN to bring up and try from. Gateway is its declared
+// gateway, which a target naming this VLAN tries; empty, the run uses the
+// one its DHCP server handed out, once it has been on it.
+type SegVLAN struct {
+	ID      int         `json:"id"`
+	Name    string      `json:"name,omitzero"`
+	Gateway string      `json:"gateway,omitzero"`
+	Must    []SegTarget `json:"must,omitzero"`
+	MustNot []SegTarget `json:"must_not,omitzero"`
+}
+
+// SegTarget is one thing to try: Host (an address or a name), the gateway
+// of VLAN, or the internet; a TCP connect to Port, or an ICMP echo without
+// one. Label is how the declared state writes it, which the results name
+// it by.
+type SegTarget struct {
+	Host     string `json:"host,omitzero"`
+	VLAN     int    `json:"vlan,omitzero"`
+	Internet bool   `json:"internet,omitzero"`
+	Port     int    `json:"port,omitzero"`
+	Label    string `json:"label"`
+}
+
+// SegVLANResult is a test item's body in segmentation: one VLAN, brought
+// up on Iface (the subinterface), with the address, gateway, DNS servers
+// and DHCP server it got, and each try from it. Failed is the step it
+// stopped at, "vlan" or "dhcp", with Reason; its tries were then not made.
+type SegVLANResult struct {
+	VLAN       int      `json:"vlan"`
+	Iface      string   `json:"iface"`
+	Addr       string   `json:"addr,omitzero"`
+	Gateway    string   `json:"gateway,omitzero"`
+	DNS        []string `json:"dns,omitzero"`
+	DHCPServer string   `json:"dhcp_server,omitzero"`
+	Failed     string   `json:"failed,omitzero"`
+	Reason     string   `json:"reason,omitzero"`
+	Tries      []SegTry `json:"tries,omitzero"`
+}
+
+// SegTry is one try from a VLAN. Want is "must" or "must_not"; Got is
+// reachable, unreachable or filtered, and empty for a try that couldn't
+// be made, with Why. Pass is whether Got is what was wanted: a must
+// passes only reachable, a must_not unreachable or filtered.
+type SegTry struct {
+	Target string `json:"target"`
+	Want   string `json:"want"`
+	Got    string `json:"got,omitzero"`
+	Addr   string `json:"addr,omitzero"`
+	MS     int    `json:"ms,omitzero"`
+	Pass   bool   `json:"pass"`
+	Why    string `json:"why,omitzero"`
+}
+
 // StanceStop is stance.stop's body.
 type StanceStop struct {
 	ID string `json:"id"`

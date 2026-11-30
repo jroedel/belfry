@@ -369,6 +369,41 @@ check segmentation from the inside, which nothing else can:
 A result that contradicts the matrix is drift and an event
 ([06](06-sites-and-declared-state.md), [07](07-events-and-alerts.md)).
 
+**As built (Linux).** A site admin starts a run from the sentinel's page,
+or approves Claude's proposal. It tries the VLANs the current declared
+state names on one of the sentinel's trunk interfaces, as `stance.set`
+carries them ([05](05-sentinel-protocol.md)), and lasts 5 to 20 minutes:
+as long as its VLANs need unless given.
+
+- **A VLAN** is made as a subinterface through netlink (`eth0.20`; a name
+  too long for Linux becomes `vlan20.<parent>`). It gets an address by
+  DHCP within 20 seconds, and the address and a default route go on at a
+  metric no other route loses to, so only the run's own sockets, bound to
+  that subinterface, use them. Then everything is taken down again,
+  before the next VLAN. A subinterface of that name that already exists is
+  left alone, and the VLAN is reported as not brought up.
+- **A try** is a TCP connect for a target with a port, and one ICMP echo
+  otherwise, with 5 seconds to answer. A host name is looked up through
+  the VLAN's own DNS server. `vlan N` is VLAN N's declared gateway, or the
+  one the run got on VLAN N if it has been there already; so declare the
+  gateways, or a VLAN tried early can't try the ones after it. **The
+  internet** is belfry itself, port 443: a sentinel contacts no one in a
+  run that it doesn't already. An ICMP "destination unreachable" is told
+  apart from silence because the sentinel pings over a raw socket
+  (`CAP_NET_RAW`).
+- **Results**: each VLAN is a `test` item of type `vlan`: the
+  subinterface, its address, gateway, DNS servers and DHCP server, or the
+  step it stopped at (`vlan`, `dhcp`) and why; and each try with its
+  target, what was wanted (`must`, `must_not`), what it got, the address
+  and port tried, the milliseconds, and whether it passed, or why it
+  couldn't be made. A `test.finished` event sums it up: VLANs, how many
+  didn't come up, and tries passed, failed and not made.
+- The sentinel's own link, on the trunk's native VLAN, is never touched.
+
+Linux makes VLAN subinterfaces with the `8021q` kernel module, which it
+loads by itself when the first one is made. A run whose VLANs all fail at
+`vlan` with "not supported" needs it loaded: `sudo modprobe 8021q`.
+
 ### Monitor
 
 Monitor mode listens to everything on a channel, which includes neighbours.

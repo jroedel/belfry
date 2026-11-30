@@ -1,0 +1,37 @@
+{{define "content"}}
+{{$d := .Data}}
+<p><a href="/sites/{{$d.Site.ID}}">{{$d.Site.Name}}</a> · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}">{{$d.Sentinel.Name}}</a> · <a href="/sites/{{$d.Site.ID}}/drift">Drift</a></p>
+<h1>Segmentation on {{$d.Params.Iface}}</h1>
+<p>{{$d.Run.State}} · started {{$d.Run.StartedAt.Format "2006-01-02 15:04:05"}} UTC by {{$d.Run.Stance.By.Label}}{{with $d.Run.Stance.Reason}}: “{{.}}”{{end}}
+  {{if not $d.Run.FinishedAt.IsZero}}· finished {{$d.Run.FinishedAt.Format "15:04:05"}} UTC{{else if not $d.Run.Stance.Live}}· its stance ended ({{$d.Run.Stance.EndReason}}) before the sentinel summed it up{{end}}</p>
+{{with $d.Summary}}<p><strong>{{index . "passed"}}</strong> tries as declared, <strong class="{{if index . "failed"}}error{{end}}">{{index . "failed"}}</strong> not, {{index . "skipped"}} not made{{with index . "down"}}; {{.}} VLANs didn't come up{{end}}.</p>{{end}}
+<p class="muted">{{len $d.Params.VLANs}} VLANs to try. Everything below is what the sentinel found; what differs from the declared state is on the drift page.</p>
+
+{{range $d.Results}}
+<h2>VLAN {{.VLAN}} <span class="muted">on {{.Iface}}</span></h2>
+{{if .Failed}}
+<p class="error">{{if eq .Failed "vlan"}}Couldn't be brought up{{else}}Got no address{{end}}: {{.Reason}}</p>
+{{else}}
+<p>{{.Addr}}{{with .Gateway}} · gateway {{.}}{{end}}{{with .DNS}} · DNS {{range $i, $s := .}}{{if $i}}, {{end}}{{$s}}{{end}}{{end}}{{with .DHCPServer}} · from {{.}}{{end}}</p>
+{{with .Tries}}
+<table>
+  <thead><tr><th>Target</th><th>Should be</th><th>Was</th><th></th></tr></thead>
+  <tbody>
+  {{range .}}
+  <tr>
+    <td>{{.Target}}{{with .Addr}} <span class="muted">{{.}}</span>{{end}}</td>
+    <td>{{if eq .Want "must"}}reachable{{else}}not reachable{{end}}</td>
+    <td>{{if .Got}}{{.Got}}{{with .MS}} <span class="muted">{{.}} ms</span>{{end}}{{else}}<span class="muted">not tried: {{.Why}}</span>{{end}}</td>
+    <td>{{if .Got}}{{if .Pass}}<span class="status cleared">as declared</span>{{else}}<span class="status open">not as declared</span>{{end}}{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<p class="muted">Nothing declared to try from it.</p>
+{{end}}
+{{end}}
+{{else}}
+<p class="muted">No VLANs tried yet. They arrive one by one; reload the page.</p>
+{{end}}
+{{end}}

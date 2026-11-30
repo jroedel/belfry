@@ -319,8 +319,11 @@ func (e *evaluation) drift(ctx context.Context) error {
 	for _, ev := range latest {
 		rule := RuleDrift
 		field := bodyField(ev.Body, "field")
-		if ev.Type == "drift.link" && (field == "speed" || field == "duplex") {
+		switch {
+		case ev.Type == "drift.link" && (field == "speed" || field == "duplex"):
 			rule = RuleWiredDegraded
+		case ev.Type == "drift.reachability":
+			rule = RuleSegmentation
 		}
 		if bodyField(ev.Body, "state") != "open" {
 			e.clear(ctx, rule, ev.SentinelID, ev.Episode)
@@ -329,7 +332,7 @@ func (e *evaluation) drift(ctx context.Context) error {
 
 		r := e.rulesOf(ev.SiteID)
 		switch {
-		case rule == RuleWiredDegraded && !r.Wired:
+		case rule == RuleWiredDegraded && !r.Wired, rule == RuleSegmentation && !r.Segmentation:
 			continue
 		case rule == RuleDrift && (!r.Drift || e.now.Sub(ev.At) < time.Duration(r.DriftMinutes)*time.Minute):
 			continue
@@ -337,6 +340,7 @@ func (e *evaluation) drift(ctx context.Context) error {
 		e.raise(ctx, Alert{
 			SiteID: ev.SiteID, SentinelID: ev.SentinelID, SentinelName: ev.SentinelName, Rule: rule,
 			Episode: ev.Episode, Summary: driftSummary(rule, ev), LastEventAt: ev.At,
+			Urgent: rule == RuleSegmentation,
 		})
 	}
 	return nil
@@ -346,8 +350,11 @@ func (e *evaluation) drift(ctx context.Context) error {
 // The item and what was observed came from a sentinel.
 func driftSummary(r Rule, ev Event) string {
 	what := "drift: "
-	if r == RuleWiredDegraded {
+	switch r {
+	case RuleWiredDegraded:
 		what = "wired link degraded: "
+	case RuleSegmentation:
+		what = "segmentation broken: "
 	}
 	return what + bodyField(ev.Body, "item") + " " + bodyField(ev.Body, "field") + " is " +
 		bodyField(ev.Body, "observed") + ", declared " + bodyField(ev.Body, "declared")

@@ -119,6 +119,14 @@ type StanceParams struct {
 	Connect   *wire.ConnectParams `json:"connect,omitzero"`
 	JoinLoop  *JoinLoop           `json:"join_loop,omitzero"`
 	Walkabout *Walkabout          `json:"walkabout,omitzero"`
+
+	Segmentation *Segmentation `json:"segmentation,omitzero"`
+}
+
+// Segmentation is a proposed segmentation run: the trunk to test, empty
+// for the one the declared state has VLANs on.
+type Segmentation struct {
+	Iface string `json:"iface,omitzero"`
 }
 
 // Walkabout is a proposed walkabout: the radio to sample, empty for the
@@ -225,10 +233,25 @@ func (b *Business) ProposeStance(ctx context.Context, now time.Time, actor audit
 	}
 	sp := req.Params
 	switch {
+	case sp.Stance == wire.StanceSegmentation:
+		// It tries what the declared state says, on networks the
+		// approved version declares: nothing to type, nothing undeclared.
+		sp.Connect, sp.JoinLoop, sp.Walkabout = nil, nil, nil
+		sp.Segmentation = cmp.Or(sp.Segmentation, &Segmentation{})
+		if sp.Minutes < 0 || (sp.Minutes > 0 && (sp.Minutes < 5 || sp.Minutes > 20)) {
+			return Proposal{}, fmt.Errorf("%w: a segmentation run lasts 5 to 20 minutes; 0 lets it take what its VLANs need", ErrInvalid)
+		}
+		params, err := json.Marshal(sp)
+		if err != nil {
+			return Proposal{}, err
+		}
+		effect := cmp.Or(strings.TrimSpace(req.Effect), fmt.Sprintf(
+			"%s brings each VLAN the declared state names on its trunk up in turn, and tries what must and must not be reachable from it; its own link is left alone.", s.Name))
+		return b.propose(ctx, now, actor, s, KindStance, params, req.Reasoning, effect, Proposal{})
 	case sp.Stance == wire.StanceWalkabout:
 		// Someone carries the sentinel, so only a person can start it,
 		// by approving; it joins no network, so needs no password.
-		sp.Connect, sp.JoinLoop = nil, nil
+		sp.Connect, sp.JoinLoop, sp.Segmentation = nil, nil, nil
 		sp.Walkabout = cmp.Or(sp.Walkabout, &Walkabout{})
 		sp.Minutes = cmp.Or(sp.Minutes, 30)
 		if sp.Minutes < 10 || sp.Minutes > 60 {
@@ -254,8 +277,10 @@ func (b *Business) ProposeStance(ctx context.Context, now time.Time, actor audit
 		}
 	case sp.Stance == wire.StanceConnect || sp.Stance == wire.StanceJoinLoop:
 		return Proposal{}, fmt.Errorf("%w: say the %s's parameters", ErrInvalid, sp.Stance.String())
+	case sp.Stance == wire.StancePassive:
+		return Proposal{}, fmt.Errorf("%w: passive can't be proposed; to end a stance, propose_stop", ErrInvalid)
 	default:
-		return Proposal{}, fmt.Errorf("%w: a %s stance can't be proposed yet: sentinels can't run it so far; connect, join loops and walkabouts can", ErrInvalid, cmp.Or(sp.Stance.String(), "missing"))
+		return Proposal{}, fmt.Errorf("%w: a %s stance can't be proposed yet: sentinels can't run it so far; connect, join loops, walkabouts and segmentation can", ErrInvalid, cmp.Or(sp.Stance.String(), "missing"))
 	}
 
 	network, security := sp.network()
@@ -426,6 +451,10 @@ func (b *Business) Approve(ctx context.Context, now time.Time, approver userbus.
 			},
 		}
 		switch {
+		case sp.Segmentation != nil:
+			_, _, err = b.sentinels.StartSegmentation(ctx, now, actor, a, siteID, p.SentinelID, sentinelbus.SegmentationRequest{
+				Iface: sp.Segmentation.Iface, For: time.Duration(minutes) * time.Minute, Reason: reason, Approved: approved,
+			})
 		case sp.Walkabout != nil:
 			_, _, err = b.sentinels.StartWalkabout(ctx, now, actor, a, siteID, p.SentinelID, sentinelbus.WalkaboutRequest{
 				Iface: sp.Walkabout.Iface, For: time.Duration(minutes) * time.Minute, Reason: reason, Approved: approved,

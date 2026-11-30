@@ -53,6 +53,11 @@ type Rules struct {
 	// Stance didn't revert: an active stance still reported 2 minutes
 	// after its end; clears when the sentinel reports it no more.
 	StanceStuck bool `json:"stance_stuck"`
+
+	// Segmentation broken: a drift.reachability opened by a segmentation
+	// run, at once and urgent, since it is a firewall rule that doesn't
+	// hold; clears when a run finds it as declared.
+	Segmentation bool `json:"segmentation"`
 }
 
 // DefaultRules are docs/07's: every rule on, with its numbers.
@@ -63,8 +68,9 @@ func DefaultRules() Rules {
 		Rollback: true,
 		Join:     true, JoinCount: 3, JoinWithinMinutes: 10, JoinClearMinutes: 30,
 		Drift: true, DriftMinutes: 30,
-		Wired:       true,
-		StanceStuck: true,
+		Wired:        true,
+		StanceStuck:  true,
+		Segmentation: true,
 	}
 }
 

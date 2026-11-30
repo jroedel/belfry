@@ -25,6 +25,9 @@ var (
 	// RuleStanceStuck: a sentinel still reports an active stance after
 	// its end.
 	RuleStanceStuck = newRule("stance_didnt_revert")
+	// RuleSegmentation: a segmentation run found something reachable
+	// that must not be, or the reverse. Urgent.
+	RuleSegmentation = newRule("segmentation_broken")
 )
 
 func newRule(value string) Rule {

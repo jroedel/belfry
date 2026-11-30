@@ -85,6 +85,10 @@ type ConnectSources struct {
 	Network         func(ctx context.Context, siteID uuid.UUID, ssid string) (DeclaredNetwork, bool, error)
 	Seal            func(ctx context.Context, siteID uuid.UUID, ssid string, sealKey []byte) ([]byte, bool, error)
 	ClaudeMaySwitch func(ctx context.Context, siteID uuid.UUID) (bool, error)
+
+	// VLANs is the VLANs the current declared state names on a sentinel's
+	// trunk ports, by trunk interface, for segmentation.
+	VLANs func(ctx context.Context, siteID, sentinelID uuid.UUID) (map[string][]wire.SegVLAN, error)
 }
 
 // UseConnect sets where Connect reads from; once, while wiring.
