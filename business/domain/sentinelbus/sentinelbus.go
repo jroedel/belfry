@@ -52,7 +52,7 @@ const (
 )
 
 // Tables is every table partitioned by month that KeepPartitions keeps.
-var Tables = []string{"observation", "event", "log_line", "link", "scan", "test_sample"}
+var Tables = []string{"observation", "event", "log_line", "link", "scan", "test_sample", "port_heard"}
 
 // Errors a caller can tell apart.
 var (
@@ -845,7 +845,7 @@ func acceptable(now time.Time, item wire.Item) (wire.Kind, string) {
 			return wire.Kind{}, "an event with no type"
 		}
 		doc = item.Body
-	case wire.KindLink:
+	case wire.KindLink, wire.KindPort:
 		doc = item.State
 	case wire.KindScan:
 		doc = item.APs
@@ -878,7 +878,7 @@ func filled(item wire.Item) wire.Item {
 	switch {
 	case item.Kind == wire.KindScan.String() && len(item.APs) == 0:
 		item.APs = jsontext.Value(`[]`)
-	case item.Kind == wire.KindLink.String() && len(item.State) == 0:
+	case (item.Kind == wire.KindLink.String() || item.Kind == wire.KindPort.String()) && len(item.State) == 0:
 		item.State = jsontext.Value(`{}`)
 	}
 	return item

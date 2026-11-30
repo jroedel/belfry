@@ -28,6 +28,9 @@ var (
 	// RuleSegmentation: a segmentation run found something reachable
 	// that must not be, or the reverse. Urgent.
 	RuleSegmentation = newRule("segmentation_broken")
+	// RulePortTopology: BPDUs arrived on a port where none are
+	// declared, or a second DHCP server answered on one.
+	RulePortTopology = newRule("port_topology")
 )
 
 func newRule(value string) Rule {

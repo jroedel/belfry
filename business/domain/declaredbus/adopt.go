@@ -152,12 +152,16 @@ func (b *Business) Adopt(ctx context.Context, now time.Time, actor userbus.Perso
 		if err != nil {
 			return err
 		}
+		ports, err := store.Ports(ctx, siteID, since)
+		if err != nil {
+			return err
+		}
 		sentinels, err := store.Sentinels(ctx, siteID)
 		if err != nil {
 			return err
 		}
 
-		doc, notes := draftFrom(cur.Doc, links, scans, now)
+		doc, notes := draftFrom(cur.Doc, links, scans, ports, now)
 		clean, err := Check(doc, sentinels)
 		if err != nil {
 			return fmt.Errorf("adoption drafted a document it can't declare: %w", err)
@@ -173,7 +177,7 @@ func (b *Business) Adopt(ctx context.Context, now time.Time, actor userbus.Perso
 
 // draftFrom is cur plus what the reports add, and the notes about it:
 // findings, and how often each drafted item was seen.
-func draftFrom(cur Doc, links []LinkRow, scans []ScanRow, now time.Time) (Doc, []Finding) {
+func draftFrom(cur Doc, links []LinkRow, scans []ScanRow, ports []PortRow, now time.Time) (Doc, []Finding) {
 	doc := cur
 	doc.Links = slices.Clone(cur.Links)
 	doc.Networks = slices.Clone(cur.Networks)
@@ -190,6 +194,13 @@ func draftFrom(cur Doc, links []LinkRow, scans []ScanRow, now time.Time) (Doc, [
 	for _, v := range adoptVLANs(adopted, &notes) {
 		if !slices.ContainsFunc(doc.VLANs, func(o VLAN) bool { return o.Sentinel == v.Sentinel && o.Iface == v.Iface && o.ID == v.ID }) {
 			doc.VLANs = append(doc.VLANs, v)
+		}
+	}
+
+	doc.Ports = slices.Clone(cur.Ports)
+	for _, p := range adoptPorts(ports, &notes) {
+		if !slices.ContainsFunc(doc.Ports, func(o Port) bool { return o.Sentinel == p.Sentinel && o.Iface == p.Iface }) {
+			doc.Ports = append(doc.Ports, p)
 		}
 	}
 

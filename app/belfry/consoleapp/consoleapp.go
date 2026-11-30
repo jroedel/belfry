@@ -12,6 +12,7 @@ package consoleapp
 import (
 	"context"
 	"embed"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -678,6 +679,7 @@ type sentinelView struct {
 	Walk string
 
 	Links   []linkRow
+	Ports   []portRow
 	Scan    sentinelbus.Scan
 	APs     table
 	Metrics []sentinelbus.Metric
@@ -688,6 +690,13 @@ type sentinelView struct {
 type linkRow struct {
 	sentinelbus.Link
 	Fields []field
+}
+
+// portRow is a wired interface's newest minute of port listen, read from
+// what the sentinel sent. Its text is observed, and shown escaped.
+type portRow struct {
+	sentinelbus.Port
+	Heard wire.PortHeard
 }
 
 type eventRow struct {
@@ -741,6 +750,13 @@ func (a app) sentinel(w http.ResponseWriter, r request) {
 	}
 	for _, l := range rep.Links {
 		v.Links = append(v.Links, linkRow{Link: l, Fields: fields(l.State)})
+	}
+	for _, p := range rep.Ports {
+		row := portRow{Port: p}
+		if json.Unmarshal(p.Heard, &row.Heard) != nil {
+			continue
+		}
+		v.Ports = append(v.Ports, row)
 	}
 	for _, e := range rep.Events {
 		v.Events = append(v.Events, eventRow{Event: e, Body: compact(e.Body)})

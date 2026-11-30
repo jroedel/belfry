@@ -119,6 +119,8 @@ type Storer interface {
 	Links(ctx context.Context, siteID uuid.UUID, since time.Time) ([]LinkRow, error)
 	// Scans is the site's scans since since.
 	Scans(ctx context.Context, siteID uuid.UUID, since time.Time) ([]ScanRow, error)
+	// Ports is the site's port listen minutes since since, in time order.
+	Ports(ctx context.Context, siteID uuid.UUID, since time.Time) ([]PortRow, error)
 
 	DriftStorer
 }

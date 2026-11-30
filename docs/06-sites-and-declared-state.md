@@ -40,9 +40,9 @@ console shows it as a form and as a diff between versions.
 
 Milestone 6 builds the parts sentinels can check passively: **Sentinels**,
 **Links**, **Networks heard**, **Neighbours** and the **Probes** thresholds.
-Milestone 7 adds **VLANs** and **Reachability**, which segmentation checks.
-Port and Known devices arrive with the stances that check them (port
-listen, monitor mode).
+Milestone 7 adds **VLANs** and **Reachability**, which segmentation checks,
+and the **Port**, which port listen checks. Known devices arrive with
+monitor mode.
 
 | Part | Each item | Fields, and what an empty one means |
 |---|---|---|
@@ -52,10 +52,11 @@ listen, monitor mode).
 | Neighbours | a network name | a name can't be both the site's and a neighbour's |
 | Thresholds | one set per site | `weak_dbm` (−75), `gateway_ms` (20), `gateway_loss_pct` (5), `dns_ms` (150), `dot_ms` (300), `http_ms` (1000). Empty uses belfry's default, in brackets |
 | VLANs | one per sentinel, trunk interface and VLAN id (1 to 4094) | `name`, up to 32 characters, for people; `subnet` and `gateway`, what its DHCP server should hand out (the gateway must be in the subnet). An empty field declares nothing |
+| Port | one per sentinel and wired interface | `bpdus`, `expected` or `none`; `neighbour`, the LLDP neighbour's system name (or its chassis id when it sends no name), and `neighbour_port`, the port id it announces, which needs a neighbour; `dhcp`, the one DHCP server's identifier (an IPv4 address). A port that declares nothing is dropped. An empty field declares nothing |
 | Reachability | on each VLAN: `must` and `must_not`, up to 32 targets each | a target is a host (an address or a DNS name) with an optional TCP port, another VLAN on the same trunk (its gateway), or the internet, written `192.0.2.53:53`, `printer.example.org:631`, `vlan 10`, `internet`. With a port it is a TCP connect, without one an ICMP echo; the internet takes no port. Nothing can be both. A VLAN with neither list is only brought up and checked for its address |
 
-A document holds at most 64 links, 64 networks, 256 neighbours and 64
-VLANs. The DHCP
+A document holds at most 64 links, 64 networks, 256 neighbours, 64
+VLANs and 64 ports. The DHCP
 and DNS servers of a link wait for the link reader to read them
 ([04](04-the-sentinel.md)).
 
@@ -126,10 +127,16 @@ sooner, with a warning and a "draft anyway" tick.
   Linux names one) means its trunk carries that VLAN: it is drafted on
   `eth0` with the subnet and gateway the link had. Reachability can't be
   seen passively; it is the admin's to declare, or Claude's to propose.
+- **Ports:** for each wired interface port listen heard, BPDUs `expected`
+  when they arrived in at least half its minutes, `none` when not one
+  arrived in an hour or more; the LLDP neighbour heard in at least half;
+  the DHCP server when only one answered. More than one is a finding
+  naming each and how many minutes it was heard in, and none is drafted:
+  which one should answer is the admin's to say.
 
 With a current version, adoption keeps every declared item as it is and
-adds only what is new: an interface, network, neighbour or VLAN not yet
-declared. A difference in something already declared is drift, not
+adds only what is new: an interface, network, neighbour, VLAN or port not
+yet declared. A difference in something already declared is drift, not
 adoption. Adoption never replaces a draft that is waiting: approve or
 discard it first.
 
@@ -165,6 +172,7 @@ site at once.
 | Links | each declared interface's newest link row | it is down; or, while up: its VLAN differs; its network differs; its band isn't one declared; none of its addresses is in the declared subnet; its gateway differs; a wired link is slower than declared; its duplex differs |
 | Networks | every sentinel's scans of the last 15 minutes (three rounds) | a declared network isn't heard by any sentinel; or one of its access points is heard with another security, fast roaming or PMF, or on an undeclared band or channel |
 | Thresholds | each probe series' minute summaries | its last 5 minutes are all over the threshold (gateway, DNS, DoT and HTTP round trips; gateway loss) |
+| Port (`drift.port`) | each declared port's last 15 minutes of port listen | BPDUs declared `none` and some heard; or declared `expected` and none heard in 3 or more minutes; a neighbour declared and another heard, or none in 3 or more minutes (matched by name or chassis id, and by port when one is declared, ignoring case); a DHCP server declared and another heard. A window with no DHCP replies is no evidence, as they are rare on a port |
 
 At most one drift is open per site, item and field. Each is named with
 the sentinel whose report showed it. It clears:
@@ -177,7 +185,7 @@ the sentinel whose report showed it. It clears:
 With no evidence either way, such as no scans in the window or a sentinel
 offline, drift stays as it was. What a sentinel reports while it is
 carried about on a walkabout ([04](04-the-sentinel.md), "Walkabout") is no
-evidence either: its links, scans and probes from the walkabout's start
+evidence either: its links, scans, probes and port listen from the walkabout's start
 to its end are left out, here and when a draft is adopted from a week of
 reports. Opening and clearing each raise a
 `drift.*` event ([07](07-events-and-alerts.md)).

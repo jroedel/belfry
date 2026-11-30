@@ -222,3 +222,20 @@ func (s *Store) Scans(ctx context.Context, siteID uuid.UUID, since time.Time) ([
 		return r, err
 	})
 }
+
+func (s *Store) Ports(ctx context.Context, siteID uuid.UUID, since time.Time) ([]declaredbus.PortRow, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT sentinel_id, iface, at, heard FROM port_heard WHERE site_id = $1 AND at >= $2`+notWalking("port_heard")+` ORDER BY at, seq`, siteID, since)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (declaredbus.PortRow, error) {
+		var (
+			r     declaredbus.PortRow
+			heard []byte
+		)
+		err := row.Scan(&r.Sentinel, &r.Iface, &r.At, &heard)
+		r.At, r.Heard = r.At.UTC(), heard
+		return r, err
+	})
+}

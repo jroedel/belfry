@@ -51,6 +51,15 @@ type Link struct {
 	State      jsontext.Value
 }
 
+// Port is one minute of what a wired interface heard on its port
+// (wire.PortHeard, as sent).
+type Port struct {
+	SentinelID uuid.UUID
+	Iface      string
+	At         time.Time
+	Heard      jsontext.Value
+}
+
 // Scan is one scan's access points.
 type Scan struct {
 	Iface string
@@ -100,7 +109,9 @@ type Metric struct {
 // Everything in it is observed data: text the sentinel sent, which a page
 // shows escaped and MCP will mark as observed (docs/12).
 type Report struct {
-	Links   []Link
+	Links []Link
+	// Ports is each wired interface's newest minute of port listen.
+	Ports   []Port
 	Scan    Scan // zero when there is none
 	Metrics []Metric
 	Events  []Event

@@ -32,12 +32,12 @@ belfry remembers what it last said of each sentinel, so each is said once.
 | **link** | `link.up`, `link.down`, `link.speed_changed`, `link.vlan_changed`, `link.dhcp_changed`, `link.weak` (signal below threshold for a while) | sentinel (R4–R6) |
 | **probe** | `probe.failing`, `probe.recovered` for gateway, dns, dot, http; `probe.captive_portal` | sentinel (R3) |
 | **check** | `check.ran`: a round of the probes wanted at once is over, on the interface it names. Its body's `why` is `asked` (a `check.now`) or `first` (a connect stance's first round, as soon as it joined) | sentinel |
-| **port** | `port.bpdu_seen`, `port.topology_change`, `port.lldp_changed`, `port.second_dhcp` | sentinel (R8) |
+| **port** | `port.bpdu_seen`, `port.topology_change`, `port.lldp_changed`, `port.second_dhcp`. Built, each when something starts rather than on every frame ([04](04-the-sentinel.md), "What port listen sends"): `port.bpdu_seen` and `port.topology_change` `{root, bridge, proto, from}`; `port.lldp_changed` `{chassis, port, name, port_desc, was_chassis, was_port, was_name}`; `port.second_dhcp` `{server, mac, first, offered}` | sentinel (R8) |
 | **scan** (its own) | `scan.ran`: a scan asked for by `scan.now` is over, with how many `radios` it sent a scan of (0 where nothing can be scanned) | sentinel |
 | **scan** | `scan.mixed_security`, `scan.overlap`, `scan.new_network` (a declared network not heard is `drift.network`) | belfry, from the sentinel's scans (R7) |
 | **log** | `log.firmware_error`, `log.driver_reset` (lines that matched a pattern marked as an event) | sentinel (R9) |
 | **clock** | `clock.offset_high` | sentinel (R11) |
-| **drift** | `drift.link`, `drift.network`, `drift.port`, `drift.vlan`, `drift.reachability`, `drift.probe` | belfry ([06](06-sites-and-declared-state.md)). Built: `drift.link`, `drift.network`, `drift.probe`, `drift.vlan` and `drift.reachability`, each raised when a drift opens and again when it clears, with body `{item, field, declared, observed, state: "open" or "cleared", reason, version}`; a segmentation run's add `run`, the test run that found it |
+| **drift** | `drift.link`, `drift.network`, `drift.port`, `drift.vlan`, `drift.reachability`, `drift.probe` | belfry ([06](06-sites-and-declared-state.md)). Built: all six, each raised when a drift opens and again when it clears, with body `{item, field, declared, observed, state: "open" or "cleared", reason, version}`; a segmentation run's add `run`, the test run that found it |
 | **sentinel** | `sentinel.silent` (2 min), `sentinel.offline` (5 min), `sentinel.back`, `sentinel.fallback` (reporting over the internet, not the tailnet), `sentinel.tailnet_back`, `sentinel.needs_update` | belfry |
 | **sentinel** (its own) | `sentinel.updated`, `sentinel.update_rolled_back`, each with `{"from", "to"}` versions ([11](11-install-update-and-releases.md)) | sentinel, once, at the start after the update |
 | **stance** | `stance.started`, `stance.ended`, `stance.reverted` (by timer, loss of belfry, or `unreachable` when a connect with `path: all` couldn't reach belfry), `stance.refused`. Built: each body has the stance's `id` and `stance`; `stance.started` adds `until`; `stance.ended` adds `why`, `finished` or `stopped` (and `error` when it couldn't go on); `stance.reverted` adds `why`, `timer`, `offline`, `unreachable` or `restarted` (the sentinel restarted while it ran); `stance.refused` adds `why`, in words | sentinel |
@@ -74,14 +74,27 @@ defaults, and are edited by the site's admins:
 
 ### What belfry does now
 
-Seven rules work today: **sentinel offline**, **probe failing**, **update
-rolled back**, **join failure loop**, **drift**, **wired link degraded**
-and **stance didn't revert**. The join rule fires on joins a sentinel
-reports, which today happen during a connect stance: a network that keeps
-refusing it raises the alert. The drift rules fire only at a
-site with an approved declared state
-([06](06-sites-and-declared-state.md)). Port topology arrives with port
-listen.
+Every rule in the table works: **sentinel offline**, **probe failing**,
+**update rolled back**, **join failure loop**, **drift**, **wired link
+degraded**, **segmentation broken**, **port topology** and **stance didn't
+revert**. The join rule fires on joins a sentinel reports, which today
+happen during a connect stance: a network that keeps refusing it raises
+the alert. The drift rules fire only at a site with an approved declared
+state ([06](06-sites-and-declared-state.md)).
+
+- **Port topology**, as built: each `port.bpdu_seen` of the last day on an
+  interface whose BPDUs the current declared state doesn't say are
+  `expected` (including at a site that declares nothing yet), and each
+  `port.second_dhcp`. Its summary says what was heard: "BPDUs arriving on
+  eth0, where none are declared: root bridge 1000.02005e005301", or "a
+  second DHCP server on eth0: 192.0.2.9 answered, after 192.0.2.1". It
+  clears when an admin acknowledges it, and is raised **once for each
+  interface and root bridge, or interface and DHCP server**: a sentinel
+  says `port.bpdu_seen` again after it restarts, and an admin who
+  acknowledged it has seen it. A new root bridge, or another server, is
+  news. BPDUs that go on arriving where `none` is declared are also
+  `drift.port`, which the drift rule reports while it lasts. Rule `port`,
+  on by default.
 
 - **Segmentation broken**, as built: a `drift.reachability` opened by a
   segmentation run raises it at once, without the drift rule's wait, and

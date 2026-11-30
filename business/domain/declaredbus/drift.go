@@ -33,6 +33,9 @@ const (
 	// newNetworkSignal is how well an undeclared network must be heard to
 	// be news (scan.new_network), and newNetworkEvery how often one name
 	// may be news.
+	// portWindow is how much port listen drift reads: as much as scans.
+	portWindow = scanWindow
+
 	newNetworkSignal = -70
 	newNetworkEvery  = 24 * time.Hour
 )
@@ -73,7 +76,7 @@ func (d Drift) Episode() string {
 }
 
 // EventType is the drift event type of a part (docs/07): drift.link,
-// drift.network, drift.probe, drift.vlan, drift.reachability.
+// drift.network, drift.probe, drift.vlan, drift.reachability, drift.port.
 func EventType(p Part) string {
 	switch p {
 	case PartVLANs:
@@ -261,7 +264,12 @@ func (b *Business) checkSite(ctx context.Context, now time.Time, v Version) (ope
 		if err != nil {
 			return 0, 0, err
 		}
+		ports, err := b.storer.Ports(ctx, v.SiteID, now.Add(-portWindow))
+		if err != nil {
+			return 0, 0, err
+		}
 		checkLinks(&f, v.Doc, links, active)
+		driftPorts(&f, v.Doc, ports, active)
 		checkNetworks(&f, v.Doc, scans)
 		checkProbes(&f, v.Doc.Thresholds.Effective(), obs, now)
 	}

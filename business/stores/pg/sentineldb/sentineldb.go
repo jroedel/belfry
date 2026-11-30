@@ -383,6 +383,11 @@ func (s *Store) insertItem(ctx context.Context, sn sentinelbus.Sentinel, kind wi
 			INSERT INTO scan (sentinel_id, site_id, at, seq, iface, aps)
 			VALUES ($1, $2, $3, $4, $5, $6)`,
 			sn.ID, sn.SiteID, it.At, it.Seq, it.Iface, jsonb(it.APs))
+	case wire.KindPort:
+		_, err = s.db.Exec(ctx, `
+			INSERT INTO port_heard (sentinel_id, site_id, at, seq, iface, heard)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
+			sn.ID, sn.SiteID, it.At, it.Seq, it.Iface, jsonb(it.State))
 	default:
 		return errors.New("no table for item kind " + kind.String())
 	}
@@ -399,7 +404,7 @@ func (s *Store) EnsureMonth(ctx context.Context, t time.Time) error {
 	return nil
 }
 
-// Report reads in five queries, each bounded by since so it touches only the
+// Report reads in six queries, each bounded by since so it touches only the
 // partitions that can hold the answer.
 func (s *Store) Report(ctx context.Context, sentinelID uuid.UUID, since time.Time, limit int) (sentinelbus.Report, error) {
 	var r sentinelbus.Report
@@ -419,6 +424,26 @@ func (s *Store) Report(ctx context.Context, sentinelID uuid.UUID, since time.Tim
 		err := row.Scan(&l.Iface, &l.At, &state)
 		l.At, l.State = l.At.UTC(), state
 		return l, err
+	})
+	if err != nil {
+		return r, err
+	}
+
+	ports, err := s.db.Query(ctx, `
+		SELECT DISTINCT ON (iface) iface, at, heard FROM port_heard
+		WHERE sentinel_id = $1 AND at > $2
+		ORDER BY iface, at DESC, seq DESC`, sentinelID, since)
+	if err != nil {
+		return r, err
+	}
+	r.Ports, err = pgx.CollectRows(ports, func(row pgx.CollectableRow) (sentinelbus.Port, error) {
+		var (
+			p     sentinelbus.Port
+			heard []byte
+		)
+		err := row.Scan(&p.Iface, &p.At, &heard)
+		p.At, p.Heard = p.At.UTC(), heard
+		return p, err
 	})
 	if err != nil {
 		return r, err

@@ -25,6 +25,10 @@ type Doc struct {
 	// VLANs are the VLANs on sentinels' trunk ports, each with what must
 	// and must not be reachable from it (vlans.go).
 	VLANs []VLAN `json:"vlans,omitzero"`
+
+	// Ports are what wired sentinel interfaces should hear on their ports
+	// (ports.go).
+	Ports []Port `json:"ports,omitzero"`
 }
 
 // Placement is where a sentinel is: "network cupboard, trunk port",
@@ -260,6 +264,12 @@ func Check(d Doc, sentinels []uuid.UUID) (Doc, error) {
 		return Doc{}, err
 	}
 	out.VLANs = vlans
+
+	ports, err := checkPorts(d.Ports, ours)
+	if err != nil {
+		return Doc{}, err
+	}
+	out.Ports = ports
 
 	slices.SortFunc(out.Sentinels, func(a, b Placement) int { return a.Sentinel.Compare(b.Sentinel) })
 	slices.SortFunc(out.Links, func(a, b Link) int {

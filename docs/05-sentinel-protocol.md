@@ -257,7 +257,8 @@ events:
     {"seq": 18233, "kind": "log", "at": "2026-01-05T10:01:12.401Z",
      "source": "wpa_supplicant", "line": "wlan0: CTRL-EVENT-DISCONNECTED bssid=… reason=3"},
     {"seq": 18234, "kind": "link", "at": "…", "iface": "wlan0", "state": {…}},
-    {"seq": 18235, "kind": "scan", "at": "…", "iface": "wlan0", "aps": [ … ]}
+    {"seq": 18235, "kind": "scan", "at": "…", "iface": "wlan0", "aps": [ … ]},
+    {"seq": 18236, "kind": "port", "at": "…", "iface": "eth0", "state": {"bpdus": 30, "root": "1000.02005e005301", …}}
   ]
 }
 ```
@@ -294,6 +295,20 @@ events:
   journal: an empty list would claim the air is empty. v0.1.0 left out an
   empty `aps` and an empty `state`; belfry takes either missing document
   as `[]` or `{}`.
+- **A port's `state`** is a minute of port listen on one wired interface
+  ([04](04-the-sentinel.md), "What port listen sends"): `bpdus` and `tcs`
+  (how many BPDUs, and how many said the topology changed); `root`,
+  `bridge` and `proto`, the last BPDU's root bridge and sending bridge as
+  Linux writes a bridge id (`1000.02005e005301`, the priority in hex, a
+  dot, the MAC) and its protocol; `lldp`, the neighbour whose announcement
+  holds now (`chassis`, `port`, `name`, `port_desc`, as it sent them);
+  `dhcp`, each server whose reply reached the port (`server`, its
+  identifier; `mac`; `n`; the last reply's `offered` address and
+  `router`); `ras`, each IPv6 router heard (`router`, `mac`, `n`,
+  `lifetime`, `prefixes`). A field with nothing to say is left out; a
+  minute that heard nothing is `{}`, and still sent. belfry keeps it in
+  the month's partition, as it keeps links and scans; a belfry older than
+  this drops the kind as one it doesn't know.
 - **A network's name** (`ssid`, in a link's state and in a scan) is sent
   as text: NUL bytes are left out and bytes that aren't UTF-8 become
   U+FFFD, since an SSID is any 32 bytes and neither JSON nor Postgres

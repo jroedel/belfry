@@ -47,6 +47,7 @@ func Diff(a, b Doc) []Change {
 
 	out = append(out, diffItems(PartVLANs, a.VLANs, b.VLANs, vlanKey, vlanFields)...)
 	out = append(out, diffChanged(PartReachability, a.VLANs, b.VLANs, vlanKey, reachFields)...)
+	out = append(out, diffItems(PartPort, a.Ports, b.Ports, portKey, portFields)...)
 
 	ta, tb := thresholdFields(a.Thresholds), thresholdFields(b.Thresholds)
 	for i, f := range ta {
