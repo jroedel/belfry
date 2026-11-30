@@ -135,9 +135,13 @@ func (w *WalkaboutStance) Run(ctx context.Context, set wire.StanceSet, emit func
 	)
 	defer func() {
 		scanning.Wait()
-		emit(item("test.finished", map[string]any{
+		// An event, as a join loop's summary is: belfry finishes the run
+		// on the event, not on a test item.
+		end := item("test.finished", map[string]any{
 			"run": p.Run, "iface": iface, "samples": samples, "scans": scans, "unread": unread,
-		}))
+		})
+		end.Kind = wire.KindEvent.String()
+		emit(end)
 	}()
 
 	tick := time.NewTicker(cmp.Or(w.second, time.Second))
