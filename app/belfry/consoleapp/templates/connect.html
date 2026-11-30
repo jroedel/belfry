@@ -7,13 +7,14 @@
 <p class="error">It runs a <strong>{{.Kind}}</strong> stance until {{.Until.Format "2006-01-02 15:04"}} UTC, started by {{.By.Label}}{{if .By.OnBehalfOf}} (Claude, on their behalf){{end}}. A connect replaces it.</p>
 {{end}}{{end}}
 
-{{if not $d.Networks}}
+{{if and (not $d.Networks) (not $d.VLANs)}}
 <p class="muted">The site's declared state names no network a sentinel can join. A connect joins only those: <a href="/sites/{{$d.Site.ID}}/declared">declare the site's networks</a> first.</p>
 {{else}}
 <form class="stack" method="post" action="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}/connect">
   <label>Network
     <select name="network" required>
       {{range $d.Networks}}<option value="{{.SSID}}"{{if not .Usable}} disabled{{end}}>{{.SSID}} ({{.Security}}{{if not .Usable}}, no password saved{{end}})</option>{{end}}
+      {{range $d.VLANs}}<option value="vlan:{{.Iface}}:{{.ID}}">VLAN {{.ID}}{{with .Name}} ({{.}}){{end}} on {{.Iface}}, wired</option>{{end}}
     </select>
   </label>
   <p class="muted">A network whose password isn't saved can't be joined: <a href="/sites/{{$d.Site.ID}}/passwords">save it first</a>.</p>

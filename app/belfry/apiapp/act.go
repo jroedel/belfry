@@ -28,8 +28,9 @@ const (
 type connectInput struct {
 	Site     string   `json:"site" jsonschema:"the site's id"`
 	Sentinel string   `json:"sentinel" jsonschema:"the sentinel's id"`
-	Network  string   `json:"network" jsonschema:"a network name from the site's declared state (declared_state); no other is joined"`
-	Iface    string   `json:"iface,omitempty" jsonschema:"the Wi-Fi interface to use, from get_sentinel's capabilities; empty picks one that doesn't carry the sentinel's own connection"`
+	Network  string   `json:"network,omitempty" jsonschema:"a network name from the site's declared state (declared_state); no other is joined. Not for a VLAN"`
+	VLAN     int      `json:"vlan,omitempty" jsonschema:"instead of a network: a VLAN the declared state names on the sentinel's trunk port, by id; the sentinel connects to it wired, on a subinterface, and the Wi-Fi fields don't apply"`
+	Iface    string   `json:"iface,omitempty" jsonschema:"the Wi-Fi interface to use, from get_sentinel's capabilities; empty picks one that doesn't carry the sentinel's own connection. For a VLAN, the trunk, empty for the one it is declared on"`
 	Band     string   `json:"band,omitempty" jsonschema:"2.4, 5 or 6 to join on that band only"`
 	BSSIDs   []string `json:"bssids,omitempty" jsonschema:"join only these access points, such as 00:00:5e:00:53:01"`
 	Security string   `json:"security,omitempty" jsonschema:"open, owe, wpa2-psk, wpa3-sae or wpa3-transition; empty joins as the network offers"`
@@ -99,7 +100,7 @@ type ProgressObserved struct {
 
 var connectSentinel = tool[connectInput, connectOutput]{
 	name: "connect_sentinel",
-	description: "Connects a sentinel to one of its site's declared Wi-Fi networks for a while, as a connect stance, replacing the stance it runs if Claude started that one. " +
+	description: "Connects a sentinel to one of its site's declared Wi-Fi networks, or a VLAN declared on its trunk port (vlan), for a while, as a connect stance, replacing the stance it runs if Claude started that one. " +
 		"Only the site's admins' keys may, while the site allows it; the password is the one the site saved, never given here. " +
 		"Waits up to 50 seconds for the join's phases and the first round of probes over the new connection, and returns what arrived. " +
 		"The sentinel goes back to passive by itself after minutes; stop_stance ends it sooner. Requires a reason.",
@@ -112,11 +113,8 @@ var connectSentinel = tool[connectInput, connectOutput]{
 			return connectOutput{}, invalid("minutes is 5 to 240")
 		}
 		st, err := a.Sentinels.Connect(ctx, a.Now(), c.actor, c.access, siteID, sentinelID, sentinelbus.ConnectRequest{
-			Params: wire.ConnectParams{
-				Network: in.Network, Iface: in.Iface, Band: in.Band, BSSIDs: in.BSSIDs,
-				Security: in.Security, FT: in.FT, PMF: in.PMF, MAC: in.MAC, Path: in.Path,
-			},
-			For: time.Duration(in.Minutes) * time.Minute, Reason: in.Reason,
+			Params: connectParamsOf(in),
+			For:    time.Duration(in.Minutes) * time.Minute, Reason: in.Reason,
 		})
 		if err != nil {
 			return connectOutput{}, err
@@ -255,4 +253,16 @@ var stopStance = tool[stopInput, stopOutput]{
 		}
 		return out, nil
 	},
+}
+
+// connectParamsOf is the tool's input as a connect's parameters: via vlan
+// when it names a VLAN.
+func connectParamsOf(in connectInput) wire.ConnectParams {
+	if in.VLAN != 0 {
+		return wire.ConnectParams{Via: "vlan", Iface: in.Iface, VLAN: in.VLAN, Path: in.Path}
+	}
+	return wire.ConnectParams{
+		Network: in.Network, Iface: in.Iface, Band: in.Band, BSSIDs: in.BSSIDs,
+		Security: in.Security, FT: in.FT, PMF: in.PMF, MAC: in.MAC, Path: in.Path,
+	}
 }

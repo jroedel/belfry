@@ -15,7 +15,8 @@ import (
 // until an admin approves in the console.
 
 type proposedConnect struct {
-	Network  string   `json:"network" jsonschema:"the network's name; it may be one the site's declared state doesn't name, which is what proposals are for"`
+	Network  string   `json:"network,omitempty" jsonschema:"the network's name; it may be one the site's declared state doesn't name, which is what proposals are for"`
+	VLAN     int      `json:"vlan,omitempty" jsonschema:"instead of a network: a VLAN declared on the sentinel's trunk port, by id"`
 	Iface    string   `json:"iface,omitempty"`
 	Band     string   `json:"band,omitempty" jsonschema:"2.4, 5 or 6"`
 	BSSIDs   []string `json:"bssids,omitempty"`
@@ -145,6 +146,9 @@ var proposeStance = tool[proposeStanceInput, proposalOutput]{
 			sp.Connect = &wire.ConnectParams{
 				Via: "wifi", Network: cn.Network, Iface: cn.Iface, Band: cn.Band, BSSIDs: cn.BSSIDs,
 				Security: cn.Security, FT: cn.FT, PMF: cn.PMF, MAC: cn.MAC, Path: cn.Path,
+			}
+			if cn.VLAN != 0 {
+				sp.Connect = &wire.ConnectParams{Via: "vlan", Iface: cn.Iface, VLAN: cn.VLAN, Path: cn.Path}
 			}
 		}
 		if jl := in.JoinLoop; jl != nil {

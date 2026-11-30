@@ -237,12 +237,17 @@ type StanceSet struct {
 
 // ConnectParams are a connect stance's parameters (docs/04, "Connect").
 type ConnectParams struct {
-	// Via is "wifi"; a wired connect to a VLAN comes with declared VLANs.
+	// Via is "wifi", or "vlan" for a VLAN on a trunk port.
 	Via string `json:"via"`
 
 	// Iface is the radio to use; empty picks a wireless interface that
-	// doesn't carry the sentinel's own route to belfry.
+	// doesn't carry the sentinel's own route to belfry. Via vlan, it is
+	// the trunk.
 	Iface string `json:"iface,omitzero"`
+
+	// VLAN is the VLAN to connect to, via vlan: one the site declares on
+	// the trunk. The Wi-Fi fields below are then empty.
+	VLAN int `json:"vlan,omitzero"`
 
 	// Network is the network's name, from the site's declared state.
 	Network string `json:"network"`
