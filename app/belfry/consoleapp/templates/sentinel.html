@@ -70,6 +70,19 @@
 <p class="muted">None reported in the last week.</p>
 {{end}}
 
+<h2>Port</h2>
+{{range $d.Ports}}
+<h3>{{.Iface}} <span class="muted">the minute to {{.At.Format "15:04"}} UTC</span></h3>
+<table class="fields">
+  <tr><th>BPDUs</th><td>{{if .Heard.BPDUs}}{{.Heard.BPDUs}} {{.Heard.Proto}}, root bridge {{.Heard.Root}}{{if .Heard.TCs}}; {{.Heard.TCs}} said the topology changed{{end}}{{else}}none{{end}}</td></tr>
+  <tr><th>LLDP neighbour</th><td>{{with .Heard.LLDP}}{{or .Name .Chassis}}, port {{.Port}}{{with .PortDesc}} ({{.}}){{end}}{{else}}none{{end}}</td></tr>
+  <tr><th>DHCP servers</th><td>{{range $i, $s := .Heard.DHCP}}{{if $i}}; {{end}}{{$s.Server}}{{with $s.Offered}}, offering {{.}}{{end}}{{else}}none heard{{end}}</td></tr>
+  <tr><th>IPv6 routers</th><td>{{range $i, $r := .Heard.RAs}}{{if $i}}; {{end}}{{$r.Router}}{{range $r.Prefixes}} {{.}}{{end}}{{else}}none heard{{end}}</td></tr>
+</table>
+{{else}}
+<p class="muted">Nothing heard in the last week. Linux sentinels listen on their wired ports; Windows ones and fixtures don't.</p>
+{{end}}
+
 <h2>Metrics</h2>
 {{with $d.Metrics}}
 <table>

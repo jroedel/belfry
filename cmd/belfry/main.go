@@ -427,10 +427,12 @@ type deps struct {
 // an update back holds its site, an acknowledge link's person is checked
 // against what they may do, and a newly approved declared state is checked
 // for drift at once and its thresholds sent to the site's sentinels, and a
-// segmentation run that sums up is judged against it. The tests' server is
+// segmentation run that sums up is judged against it, and the Port
+// topology alert asks it whether BPDUs are expected. The tests' server is
 // wired with it too.
 func connect(log *slog.Logger, sites *sitebus.Business, sentinels *sentinelbus.Business, alerts *alertbus.Business, declared *declaredbus.Business) {
 	alerts.UseAccess(sites.Access)
+	alerts.UseDeclared(declared.ExpectsBPDUs)
 	declared.OnApproved(func(siteID uuid.UUID) {
 		if _, _, err := declared.CheckSite(context.Background(), time.Now(), siteID); err != nil {
 			log.Error("checking a site for drift after an approval", "site", siteID.String(), "err", err)

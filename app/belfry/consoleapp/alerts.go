@@ -97,6 +97,7 @@ func (a app) setAlertRules(w http.ResponseWriter, r request) {
 			Wired:             r.PostFormValue("wired") != "",
 			StanceStuck:       r.PostFormValue("stance_stuck") != "",
 			Segmentation:      r.PostFormValue("segmentation") != "",
+			Port:              r.PostFormValue("port") != "",
 		}
 	}
 

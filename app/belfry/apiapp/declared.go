@@ -38,7 +38,24 @@ type Declared struct {
 	Networks   []DeclaredNetwork   `json:"networks"`
 	Thresholds DeclaredThresholds  `json:"thresholds"`
 	VLANs      []DeclaredVLAN      `json:"vlans,omitempty" jsonschema:"the VLANs on sentinels' trunk ports, and what each must and must not reach; a segmentation run checks them"`
+	Ports      []DeclaredPort      `json:"ports,omitempty" jsonschema:"what each wired sentinel interface should hear on its port: BPDUs, the LLDP neighbour, the one DHCP server; port listen checks them"`
 	Observed   DeclaredObserved    `json:"observed"`
+}
+
+// DeclaredPort is what one wired sentinel interface should hear on its
+// port. The neighbour is the name a switch announced over LLDP before an
+// admin declared it, so it sits under "observed".
+type DeclaredPort struct {
+	Sentinel string               `json:"sentinel"`
+	Iface    string               `json:"iface" jsonschema:"the wired interface, such as eth0"`
+	BPDUs    string               `json:"bpdus,omitempty" jsonschema:"expected or none: whether spanning-tree BPDUs should arrive; empty declares nothing"`
+	DHCP     string               `json:"dhcp,omitempty" jsonschema:"the one DHCP server that should answer on this port, as its replies identify it"`
+	Observed DeclaredPortObserved `json:"observed"`
+}
+
+type DeclaredPortObserved struct {
+	Neighbour     string `json:"neighbour,omitempty" jsonschema:"the LLDP neighbour expected: its system name, or chassis id when it sends no name"`
+	NeighbourPort string `json:"neighbour_port,omitempty" jsonschema:"the port id it should announce; needs the neighbour"`
 }
 
 // DeclaredVLAN is one VLAN on a sentinel's trunk port. Its name and
@@ -115,7 +132,7 @@ type DeclaredChangeObserved struct {
 
 var declaredState = tool[declaredInput, declaredOutput]{
 	name: "declared_state",
-	description: "A site's declared state: what it should look like from its sentinels (where each is placed, what each interface should be attached to, the networks the site broadcasts, neighbours' networks that are fine to hear, the thresholds for weak signal and slow probes, and the VLANs on trunk ports with what each must and must not reach). " +
+	description: "A site's declared state: what it should look like from its sentinels (where each is placed, what each interface should be attached to, the networks the site broadcasts, neighbours' networks that are fine to hear, the thresholds for weak signal and slow probes, the VLANs on trunk ports with what each must and must not reach, and what each wired port should hear). " +
 		"The current version, an older one, or the changes between two. Versions are approved by the site's admins in belfry's console.",
 	call: func(ctx context.Context, a app, c caller, in declaredInput) (declaredOutput, error) {
 		siteID, err := parseID("site", in.Site)
@@ -164,7 +181,7 @@ var declaredState = tool[declaredInput, declaredOutput]{
 
 func toAppDeclared(d declaredbus.Doc) *Declared {
 	out := &Declared{
-		Sentinels: []DeclaredPlacement{}, Links: []DeclaredLink{}, Networks: []DeclaredNetwork{}, VLANs: []DeclaredVLAN{},
+		Sentinels: []DeclaredPlacement{}, Links: []DeclaredLink{}, Networks: []DeclaredNetwork{}, VLANs: []DeclaredVLAN{}, Ports: []DeclaredPort{},
 		Observed: DeclaredObserved{Neighbours: append([]string{}, d.Neighbours...)},
 	}
 	for _, p := range d.Sentinels {
@@ -200,6 +217,14 @@ func toAppDeclared(d declaredbus.Doc) *Declared {
 			dv.MustNot = append(dv.MustNot, t.String())
 		}
 		out.VLANs = append(out.VLANs, dv)
+	}
+	for _, p := range d.Ports {
+		dp := DeclaredPort{Sentinel: p.Sentinel.String(), Iface: p.Iface, BPDUs: p.BPDUs,
+			Observed: DeclaredPortObserved{Neighbour: p.Neighbour, NeighbourPort: p.NeighbourPort}}
+		if p.DHCP.IsValid() {
+			dp.DHCP = p.DHCP.String()
+		}
+		out.Ports = append(out.Ports, dp)
 	}
 	t := d.Thresholds.Effective()
 	out.Thresholds = DeclaredThresholds{WeakDBm: t.WeakDBm, GatewayMS: t.GatewayMS, GatewayLossPct: t.GatewayLossPct,

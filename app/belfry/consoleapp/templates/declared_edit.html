@@ -8,6 +8,7 @@
 <input type="hidden" name="links" value="{{len .Data.Links}}">
 <input type="hidden" name="networks" value="{{len .Data.Networks}}">
 <input type="hidden" name="vlans" value="{{len .Data.VLANs}}">
+<input type="hidden" name="ports" value="{{len .Data.Ports}}">
 
 <h2>Where each sentinel is</h2>
 {{range .Data.Sentinels}}
@@ -93,6 +94,33 @@
     <td><input name="vlan{{$i}}_must" value="{{$v.Must}}" size="18" placeholder="internet, 192.0.2.53:53" aria-label="Must reach"></td>
     <td><input name="vlan{{$i}}_must_not" value="{{$v.MustNot}}" size="18" placeholder="vlan 10" aria-label="Must not reach"></td>
     <td>{{if $v.ID}}<input type="checkbox" name="vlan{{$i}}_remove" value="1" aria-label="Remove">{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+
+<h2>What each wired port should hear</h2>
+<p class="muted">What arrives on a sentinel's wired port without asking, as port listen hears it. BPDUs are spanning tree's: expected where the port faces a switch that sends them, none where loop protection would shut a port that hears them. The neighbour is the switch's LLDP name (or chassis id) and, optionally, the port it announces. The DHCP server is the one that should answer on this port; any other is drift.</p>
+<div class="wide">
+<table>
+  <thead><tr><th>Sentinel</th><th>Interface</th><th>BPDUs</th><th>LLDP neighbour</th><th>Its port</th><th>DHCP server</th><th>Remove</th></tr></thead>
+  <tbody>
+  {{range $i, $p := .Data.Ports}}
+  <tr>
+    <td><select name="port{{$i}}_sentinel" aria-label="Sentinel">
+      {{range $.Data.Sentinels}}<option value="{{.ID}}"{{if eq .ID.String $p.Sentinel.String}} selected{{end}}>{{.Name}}</option>{{end}}
+    </select></td>
+    <td><input name="port{{$i}}_iface" value="{{or $p.Iface "eth0"}}" size="5" aria-label="Interface"></td>
+    <td><select name="port{{$i}}_bpdus" aria-label="BPDUs">
+      <option value=""{{if not $p.BPDUs}} selected{{end}}>not declared</option>
+      <option value="expected"{{if eq $p.BPDUs "expected"}} selected{{end}}>expected</option>
+      <option value="none"{{if eq $p.BPDUs "none"}} selected{{end}}>none</option>
+    </select></td>
+    <td><input name="port{{$i}}_neighbour" value="{{$p.Neighbour}}" size="12" maxlength="128" placeholder="a-switch" aria-label="LLDP neighbour"></td>
+    <td><input name="port{{$i}}_neighbour_port" value="{{$p.NeighbourPort}}" size="8" maxlength="128" placeholder="gi1/0/7" aria-label="Its port"></td>
+    <td><input name="port{{$i}}_dhcp" value="{{$p.DHCP}}" size="12" placeholder="192.0.2.1" aria-label="DHCP server"></td>
+    <td>{{if or $p.BPDUs $p.Neighbour $p.DHCP}}<input type="checkbox" name="port{{$i}}_remove" value="1" aria-label="Remove">{{end}}</td>
   </tr>
   {{end}}
   </tbody>
