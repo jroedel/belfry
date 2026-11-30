@@ -2,7 +2,7 @@
 {{$d := .Data}}
 <p><a href="/sites/{{$d.Site.ID}}">{{$d.Site.Name}}</a> · <a href="/sites/{{$d.Site.ID}}/sentinels/{{$d.Sentinel.ID}}">{{$d.Sentinel.Name}}</a></p>
 <h1>Switch stance</h1>
-<p>A <strong>connect</strong> joins one of {{$d.Site.Name}}'s own Wi-Fi networks on a radio the sentinel has to spare, and runs its probes over that connection, while the sentinel keeps reaching belfry as it does now, unless you choose everything below. Its join's phases and first probes reach its page within seconds. It goes back to passive by itself at the end you choose, or when you stop it.</p>
+<p>A <strong>connect</strong> joins one of {{$d.Site.Name}}'s own Wi-Fi networks on a radio the sentinel has to spare, and runs its probes over that connection, while the sentinel keeps reaching belfry as it does now, unless you choose everything below. Its join's phases and first probes reach its page within seconds. It goes back to passive by itself at the end you choose, or when you stop it.{{if $d.Sentinel.HasLED}} Meanwhile its LED blinks amber, slowly, then fast in the stance's last minute, so whoever is by the box can tell; it turns steady green again once it is passive.{{end}}</p>
 {{if $d.HasStance}}{{with $d.Stance}}
 <p class="error">It runs a <strong>{{.Kind}}</strong> stance until {{.Until.Format "2006-01-02 15:04"}} UTC, started by {{.By.Label}}{{if .By.OnBehalfOf}} (Claude, on their behalf){{end}}. A connect replaces it.</p>
 {{end}}{{end}}

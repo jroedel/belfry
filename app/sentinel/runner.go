@@ -77,6 +77,10 @@ type Runner struct {
 	// refuses the command (commands.go).
 	CheckNow, ScanNow *Bell
 
+	// LED is the light the runner shows its state on (led.go); nil for a
+	// box without one.
+	LED Light
+
 	stanceMu    sync.Mutex
 	active      *running
 	stanceEmit  func(wire.Item)
@@ -203,6 +207,9 @@ func (r *Runner) Run(ctx context.Context) error {
 
 	var wg sync.WaitGroup
 	wg.Go(func() { r.watchOffline(ctx) })
+	if r.LED != nil {
+		wg.Go(func() { r.lightLED(ctx) })
+	}
 	for _, src := range r.Sources {
 		wg.Go(func() {
 			err := src.Run(ctx, emitter(src.Name()))

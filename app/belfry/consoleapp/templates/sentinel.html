@@ -8,6 +8,7 @@
   · enrolled {{$d.Sentinel.EnrolledAt.Format "2006-01-02"}}
   {{if $d.Sentinel.ClockOffsetMS}}· <span class="error">its clock is {{$d.Sentinel.ClockOffsetMS}} ms off belfry's</span>{{end}}
   {{if not $d.Sentinel.RetiredAt.IsZero}}· <span class="error">retired {{$d.Sentinel.RetiredAt.Format "2006-01-02"}}</span>{{end}}</p>
+{{with $d.Sentinel.LED $d.Now}}<p class="muted">Its LED: {{.}}</p>{{end}}
 {{if $d.HasStance}}{{with $d.Stance}}
 {{with $d.Walk}}<p class="notice">A walkabout is running: <a href="/sites/{{$d.Site.ID}}/runs/{{.}}">open its page</a> on the phone you carry it with.</p>{{end}}
 <p><strong>{{.Kind}}</strong> until {{.Until.Format "2006-01-02 15:04"}} UTC

@@ -13,7 +13,7 @@ possible, and works on a phone as well as a laptop.
 | **Sign in** | Email, then the code; or a passkey | [03](03-sign-in-roles-and-audit.md) |
 | **Sites** | Each of the person's sites: sentinels up/total, open alerts, open drift, any active stance | Create a site (owners) |
 | **Site** | Its sentinels with current link, stance and LED colour, and who started any active stance (a person, an approval, or Claude on someone's behalf); open alerts; open drift; the proposals inbox; the last day's notable events | Add a sentinel (enrolment code, with its hardware profile, and for Windows whether it is dedicated or shared); acknowledge alerts; open the declared state |
-| **Sentinel** | What each interface can do (Wi-Fi bands, monitor mode, VLANs); each interface's current link; what each wired port heard in its newest minute (BPDUs and their root bridge, the LLDP neighbour, DHCP servers, IPv6 routers); a timeline (signal, probe times, gateway latency, with link changes and events marked); recent log lines; the latest scan; its tests; its identity hints; its version | Switch stance; stop the active stance; open an SSH session ([10](10-remote-access.md)); retire it |
+| **Sentinel** | What its LED shows, in words, from its last batch; what each interface can do (Wi-Fi bands, monitor mode, VLANs); each interface's current link; what each wired port heard in its newest minute (BPDUs and their root bridge, the LLDP neighbour, DHCP servers, IPv6 routers); a timeline (signal, probe times, gateway latency, with link changes and events marked); recent log lines; the latest scan; its tests; its identity hints; its version | Switch stance; stop the active stance; open an SSH session ([10](10-remote-access.md)); retire it |
 | **Switch stance** | The stances this sentinel can run, each with its parameters and a duration | Start it now (site admin); the LED colour it will show is said up front |
 | **Walkabout** | Made for a phone: the live signal, band and BSSID, updated every few seconds; big buttons for the site's places; *add a place* | Tag "now in: kitchen"; end the walkabout |
 | **Test run** | Parameters, results, samples; for a walkabout, a table and a chart by place | |
@@ -59,8 +59,9 @@ access points, security, fast roaming, PMF, MAC address, how long (5 to
 `connect_sentinel` meets ([08](08-claude-and-mcp.md)), less Claude's own,
 and a choice they refuse shows their sentence. Starting it replaces any
 running stance and returns to the sentinel page, where it shows as waiting
-until the sentinel takes it up. Until the LED is built
-([04](04-the-sentinel.md)), the page doesn't name its colour.
+until the sentinel takes it up. On a sentinel with an LED, the page says
+it blinks amber while the stance runs, fast in its last minute
+([04](04-the-sentinel.md), "The LED").
 
 **Claude's direct actions**, as built, are a setting on the site page,
 under *Claude*: on by default, it says what Claude may do there, and an

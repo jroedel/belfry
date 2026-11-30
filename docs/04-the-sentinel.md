@@ -487,6 +487,33 @@ So that someone at the site can tell what the box is doing:
 On a Pi this is the board's own LED or a small RGB LED on the GPIO header;
 on other hardware, whatever the hardware profile names, or none.
 
+**As built** (Linux):
+- **Which light.** An RGB LED whose three LEDs a gpio-leds device tree
+  overlay names `sentinel:red`, `sentinel:green` and `sentinel:blue`
+  comes first. Otherwise the Pi's own two: the green activity LED (`ACT`,
+  `led0` before the Pi 5) and the red power LED (`PWR`, `led1`). They
+  show green, red, and amber as both lit, but no blue. A box with neither
+  shows nothing, and says nothing about it.
+- **The service takes the LEDs** from the kernel's own uses (the SD
+  card's activity, power) while it runs, and gives each back the trigger
+  it had when it stops, so a Pi's LEDs are its own again after `systemctl
+  stop sentinel` or an uninstall. Writing them takes the udev rule
+  `sentinel install` writes ([11](11-install-update-and-releases.md));
+  without it the sentinel logs once that the LED can't be set.
+- **Red** after 5 minutes without an answer from belfry. Until the
+  tailnet comes there is one path to it, so that path failing is both
+  failing. Red outranks a stance: the person at the box needs to know
+  first that nothing reaches belfry.
+- **Amber** blinks once every 2 seconds while an active stance runs, and
+  4 times a second in its last minute; **green** is steady.
+- **Blue** shows while `sudo sentinel enrol` runs, and stays if it fails,
+  on an RGB LED only: the service runs only once enrolled, and a Pi's own
+  LEDs, which have no blue, are left as the system sets them until then.
+- **The console** names the colour on the sentinel's page, from its last
+  batch, and the Switch stance page says what a stance will make it do
+  ([09](09-the-admin-console.md)). Windows sentinels have none
+  ([13](13-windows-sentinels.md)).
+
 ## Hardware
 
 Several sentinels per site is normal: one on a trunk port in the network
