@@ -148,9 +148,14 @@ func (w *LinkWatch) Run(ctx context.Context, emit func(wire.Item)) error {
 }
 
 // wanted reports whether an interface is watched.
-func (w *LinkWatch) wanted(name string) bool {
-	if len(w.Only) > 0 {
-		return slices.Contains(w.Only, name)
+func (w *LinkWatch) wanted(name string) bool { return watchable(w.Only, name) }
+
+// watchable reports whether a reader watches an interface: one of only
+// when only names any, else every one but the loopback and the virtual
+// ones.
+func watchable(only []string, name string) bool {
+	if len(only) > 0 {
+		return slices.Contains(only, name)
 	}
 	if name == "lo" {
 		return false

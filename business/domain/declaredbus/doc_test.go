@@ -18,13 +18,14 @@ var (
 )
 
 func TestEveryPartParses(t *testing.T) {
-	for _, p := range []declaredbus.Part{declaredbus.PartSentinels, declaredbus.PartLinks, declaredbus.PartNetworks, declaredbus.PartNeighbours, declaredbus.PartThresholds} {
+	for _, p := range []declaredbus.Part{declaredbus.PartSentinels, declaredbus.PartLinks, declaredbus.PartNetworks, declaredbus.PartNeighbours,
+		declaredbus.PartThresholds, declaredbus.PartVLANs, declaredbus.PartReachability, declaredbus.PartPort} {
 		if got, err := declaredbus.ParsePart(p.String()); err != nil || !got.Equal(p) {
 			t.Errorf("ParsePart(%q) = %v, %v", p, got, err)
 		}
 	}
-	if _, err := declaredbus.ParsePart("port"); err == nil {
-		t.Error("port parsed; it isn't a part until port listen exists")
+	if _, err := declaredbus.ParsePart("known_devices"); err == nil {
+		t.Error("known_devices parsed; it isn't a part until monitor mode exists")
 	}
 }
 

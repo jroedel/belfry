@@ -447,6 +447,62 @@ type Capability struct {
 	VLAN bool `json:"vlan,omitzero"`
 }
 
+// PortHeard is what one wired interface heard on its port in a minute,
+// without asking (docs/04, "Port listen"): a port item's State. A minute
+// that heard nothing is {}, and is still sent, since it is evidence of
+// silence.
+type PortHeard struct {
+	// BPDUs is how many spanning-tree BPDUs arrived, and TCs how many of
+	// them said the topology changed. Root, Bridge and Proto are the last
+	// one's root bridge, sending bridge ("8000.02005e005301") and
+	// protocol: stp, rstp, mstp or pvst+.
+	BPDUs  int    `json:"bpdus,omitzero"`
+	TCs    int    `json:"tcs,omitzero"`
+	Root   string `json:"root,omitzero"`
+	Bridge string `json:"bridge,omitzero"`
+	Proto  string `json:"proto,omitzero"`
+
+	// LLDP is the neighbour whose announcement holds now; nil when none
+	// does.
+	LLDP *LLDPNeighbour `json:"lldp,omitzero"`
+
+	// DHCP is each DHCP server whose reply reached this port, and RAs each
+	// IPv6 router that advertised itself.
+	DHCP []DHCPHeard   `json:"dhcp,omitzero"`
+	RAs  []RouterHeard `json:"ras,omitzero"`
+}
+
+// LLDPNeighbour is what an LLDP neighbour says of itself. Every field is
+// as it sent it, so observed text.
+type LLDPNeighbour struct {
+	Chassis  string `json:"chassis"`
+	Port     string `json:"port"`
+	Name     string `json:"name,omitzero"`
+	PortDesc string `json:"port_desc,omitzero"`
+}
+
+// DHCPHeard is one DHCP server heard in the minute: its identifier, the
+// MAC its replies came from, how many, and the last one's offered address
+// and router.
+type DHCPHeard struct {
+	Server  string `json:"server"`
+	MAC     string `json:"mac,omitzero"`
+	N       int    `json:"n"`
+	Offered string `json:"offered,omitzero"`
+	Router  string `json:"router,omitzero"`
+}
+
+// RouterHeard is one IPv6 router heard in the minute: its link-local
+// address, its MAC, how many advertisements, and the prefixes the last
+// one announced. Lifetime 0 says it isn't a default router.
+type RouterHeard struct {
+	Router   string   `json:"router"`
+	MAC      string   `json:"mac,omitzero"`
+	N        int      `json:"n"`
+	Lifetime int      `json:"lifetime"`
+	Prefixes []string `json:"prefixes,omitzero"`
+}
+
 // Item is one thing a sentinel reports. Kind says which fields are set.
 //
 // Kind is a string on the wire, and Item.KindOf reads it: a newer sentinel
@@ -486,7 +542,7 @@ type Item struct {
 	Line   string `json:"line,omitempty"`
 
 	// link: what an interface is attached to, now. An interface that went
-	// away is sent with {}.
+	// away is sent with {}. port: a PortHeard.
 	//
 	// State and APs are omitzero, never omitempty: json/v2's omitempty
 	// leaves out a value that encodes as {} or [], and those say something

@@ -14,6 +14,10 @@ var (
 	KindLink        = newKind("link")
 	KindScan        = newKind("scan")
 	KindTest        = newKind("test")
+
+	// KindPort is a minute of what one wired interface heard on its port
+	// (PortHeard).
+	KindPort = newKind("port")
 )
 
 func newKind(value string) Kind {

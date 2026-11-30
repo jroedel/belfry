@@ -49,6 +49,7 @@ import (
 	"github.com/jroedel/belfry/foundation/ifaces"
 	"github.com/jroedel/belfry/foundation/logger"
 	"github.com/jroedel/belfry/foundation/netinfo"
+	"github.com/jroedel/belfry/foundation/portlisten"
 	"github.com/jroedel/belfry/foundation/selfupdate"
 	"github.com/jroedel/belfry/foundation/sshsig"
 	"github.com/jroedel/belfry/foundation/wifi"
@@ -447,6 +448,13 @@ func runSentinel(args []string, stderr io.Writer) error {
 			scan.Only = link.Only
 		}
 		sources = append(sources, prober, link, scan, &sentinel.JournalWatch{Log: log})
+
+		// Port listen is always on where it is built: Linux, with
+		// CAP_NET_RAW (docs/04). Elsewhere it isn't started, rather than
+		// reporting every minute that it can't run (docs/13).
+		if runtime.GOOS == "linux" {
+			sources = append(sources, &sentinel.PortWatch{Log: log, Ifaces: ifaces.System().List, Listen: portlisten.Listen, Only: link.Only})
+		}
 	}
 
 	id, err := sentinel.LoadIdentity(*state)
