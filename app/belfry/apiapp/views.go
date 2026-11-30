@@ -161,6 +161,22 @@ func link(l sentinelbus.Link) Link {
 	return Link{Sentinel: l.SentinelID.String(), At: stamp(l.At), Iface: l.Iface, Observed: LinkObserved{State: decoded(l.State)}}
 }
 
+// Port is one minute of what a wired interface heard on its port.
+type Port struct {
+	Sentinel string       `json:"sentinel"`
+	At       string       `json:"at"`
+	Iface    string       `json:"iface"`
+	Observed PortObserved `json:"observed"`
+}
+
+type PortObserved struct {
+	Heard any `json:"heard" jsonschema:"what arrived on the port in the minute to at: spanning-tree BPDUs and their root bridge, the LLDP neighbour, DHCP servers' replies, IPv6 router advertisements"`
+}
+
+func port(p sentinelbus.Port) Port {
+	return Port{Sentinel: p.SentinelID.String(), At: stamp(p.At), Iface: p.Iface, Observed: PortObserved{Heard: decoded(p.Heard)}}
+}
+
 // Metric is one minute's summary of one metric.
 type Metric struct {
 	Sentinel string  `json:"sentinel"`
@@ -261,7 +277,7 @@ type Alert struct {
 	ID             string        `json:"id"`
 	Sentinel       string        `json:"sentinel" jsonschema:"the sentinel's id"`
 	SentinelName   string        `json:"sentinel_name"`
-	Rule           string        `json:"rule" jsonschema:"sentinel_offline, probe_failing, update_rolled_back or join_failure_loop"`
+	Rule           string        `json:"rule" jsonschema:"sentinel_offline, probe_failing, update_rolled_back, join_failure_loop, drift, wired_degraded, stance_didnt_revert, segmentation_broken or port_topology"`
 	Episode        string        `json:"episode" jsonschema:"the episode it is about; the events tool's rows with the same episode are what opened and cleared it"`
 	State          string        `json:"state" jsonschema:"open, acknowledged or cleared"`
 	Urgent         bool          `json:"urgent,omitempty"`

@@ -41,7 +41,7 @@ an attack.
 | HTTP | A GET of each of the site's 204 addresses, not following redirects | 60 s | `probe.http.ms`, status, captive portal detected |
 | Clock | NTP offset against the site's time servers | 15 min | `clock.offset_ms` (R11) |
 | Scan | Wi-Fi scan on the link radio (passive scan where the driver allows) | 5 min, never while a join is in progress | scan rows, findings (R7) |
-| Port listen | BPDUs, LLDP, DHCP offers, router advertisements, multicast counts | always (raw socket, receive only) | events, `port.*` metrics (R8) |
+| Port listen | BPDUs, LLDP, DHCP servers' replies, router advertisements, multicast counts | always, on wired interfaces (raw socket, receive only) | a port item each minute, `port.*` events (R8) |
 | Logs | Kernel ring, the Wi-Fi driver, `wpa_supplicant`, the DHCP client, via the journal | as they happen | log lines that match a filter (R9) |
 
 **What the link reader sends** (link state, R4–R6). Every ten seconds it
@@ -88,6 +88,47 @@ network, BSSID, band, channel, signal, security, fast roaming and PMF.
 - **Not yet**: the Wi-Fi generation (HT, VHT, HE, EHT) of what it heard,
   and belfry's findings from scans (`scan.mixed_security`, `scan.overlap`,
   `scan.new_network`, [07](07-events-and-alerts.md)).
+
+**What port listen sends** (R8). On Linux, on every wired interface that
+is up with a cable in (not a VLAN subinterface; `--iface` limits it as it
+does the link reader), the sentinel hears what arrives without asking for
+anything. It opens a packet socket bound to the interface, with a filter
+in the kernel that hands over only spanning-tree BPDUs (to the
+spanning-tree group, and Cisco's PVST+ group), LLDP, IPv4 DHCP servers'
+replies (UDP from port 67) and IPv6 router advertisements; the rest of the
+port's traffic never reaches the sentinel. It sends nothing, and doesn't
+put the interface into promiscuous mode: it joins the bridge and LLDP
+multicast groups, which a network card otherwise drops. A frame with a
+VLAN tag is left out, so on a trunk only the untagged network counts.
+- **A port item each minute**, for each interface it hears
+  ([05](05-sentinel-protocol.md), "What is sent", for its fields): how many
+  BPDUs and topology changes, the last BPDU's root bridge, sending bridge
+  and protocol (`stp`, `rstp`, `mstp`, `pvst+`); the LLDP neighbour whose
+  announcement still holds; each DHCP server whose reply reached the port;
+  each router that advertised itself. A minute that heard nothing is sent
+  too, as `{}`: silence is evidence that a port faces no bridge. An
+  interface whose listener can't run sends no port item, and the sentinel
+  logs why once and tries again each minute.
+- **Events**, each said when something starts, not on every frame:
+  - `port.bpdu_seen` (`root`, `bridge`, `proto`, `from`): the first BPDU
+    after ten minutes without one, and the first since the sentinel
+    started;
+  - `port.topology_change` (the same fields): a BPDU with the topology
+    change flag, after five minutes without one;
+  - `port.lldp_changed` (`chassis`, `port`, `name`, `port_desc`, and
+    `was_chassis`, `was_port`, `was_name` for the one before): a neighbour
+    other than the one heard last, the first since the sentinel started,
+    or the neighbour gone when its announcement ran out;
+  - `port.second_dhcp` (`server`, `mac`, `first`, `offered`): a DHCP
+    server other than the first this port heard since the sentinel
+    started, once for each.
+- **What it can't hear.** A DHCP server's reply reaches the port only when
+  it is broadcast or addressed to the sentinel, so a second server
+  answering other clients by unicast goes unheard. Port listen never asks
+  (a DHCP discover would), as passive checks don't.
+- **Not yet**: the multicast and broadcast counts (mDNS, SSDP). Windows
+  sentinels have no port listen ([13](13-windows-sentinels.md)).
+- It needs `CAP_NET_RAW`, which the service has.
 
 **What the journal reader sends** (R9). Lines as they are written to the
 journal by the kernel, `wpa_supplicant`, NetworkManager, `dhcpcd` and

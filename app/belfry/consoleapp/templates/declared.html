@@ -76,6 +76,15 @@
 </tbody></table>
 {{end}}
 {{end}}
+{{if .Ports}}
+<h3>What each wired port should hear</h3>
+{{range .Ports}}
+<table class="fields"><tbody>
+  <tr><th>{{or (index $.Data.Names .Sentinel) "a retired sentinel"}}</th><td><strong>{{.Iface}}</strong></td></tr>
+  {{range .Fields}}<tr><th>{{.Name}}</th><td>{{.Value}}</td></tr>{{end}}
+</tbody></table>
+{{end}}
+{{end}}
 <h3>Neighbours</h3>
 {{if .Neighbours}}<p>{{range $i, $n := .Neighbours}}{{if $i}}, {{end}}{{$n}}{{end}}</p>{{else}}<p class="muted">None listed.</p>{{end}}
 <h3>Thresholds</h3>

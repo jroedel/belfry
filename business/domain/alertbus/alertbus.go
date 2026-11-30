@@ -189,6 +189,10 @@ type Business struct {
 	// accessOf is sitebus's Access, for an acknowledge link's person
 	// (UseAccess).
 	accessOf func(ctx context.Context, personID uuid.UUID) (sitebus.Access, error)
+
+	// expectsBPDUs is declaredbus's ExpectsBPDUs (UseDeclared); nil
+	// treats no port as expecting them.
+	expectsBPDUs func(ctx context.Context, siteID, sentinelID uuid.UUID, iface string) (bool, error)
 }
 
 // New is a Business that mails through sender, with links to baseURL.
@@ -200,6 +204,14 @@ func New(log *slog.Logger, storer Storer, audit *auditbus.Business, inTx InTx, s
 // that an acknowledge link's person may still acknowledge.
 func (b *Business) UseAccess(f func(ctx context.Context, personID uuid.UUID) (sitebus.Access, error)) {
 	b.accessOf = f
+}
+
+// UseDeclared gives alerts the declared state's word on whether BPDUs are
+// expected on a sentinel's interface, which the Port topology rule asks
+// (docs/07). It is a function, not declaredbus, because declaredbus
+// raises the drift events alerts read.
+func (b *Business) UseDeclared(expectsBPDUs func(ctx context.Context, siteID, sentinelID uuid.UUID, iface string) (bool, error)) {
+	b.expectsBPDUs = expectsBPDUs
 }
 
 // recentFor is how far back the console's list of a site's alerts goes.
@@ -267,4 +279,4 @@ func (b *Business) acknowledge(ctx context.Context, now time.Time, actor userbus
 	return nil
 }
 
-func clearsOnAcknowledge(r Rule) bool { return r == RuleUpdateRolledBack }
+func clearsOnAcknowledge(r Rule) bool { return r == RuleUpdateRolledBack || r == RulePortTopology }

@@ -23,7 +23,7 @@ func TestAdoptionDraftsVLANsFromSubinterfaces(t *testing.T) {
 	}
 	cur := Doc{VLANs: []VLAN{{Sentinel: office, Iface: "eth0", ID: 30, Name: "guests", Must: []Target{{Internet: true}}}}}
 
-	doc, notes := draftFrom(cur, links, nil, now)
+	doc, notes := draftFrom(cur, links, nil, nil, now)
 	if len(doc.VLANs) != 2 {
 		t.Fatalf("vlans = %+v", doc.VLANs)
 	}

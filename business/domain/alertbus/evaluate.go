@@ -35,7 +35,7 @@ func (b *Business) Evaluate(ctx context.Context, now time.Time) (opened, cleared
 	}
 
 	e := evaluation{b: b, now: now, open: open, rulesOf: rulesOf}
-	for _, step := range []func(context.Context) error{e.offline, e.probes, e.rollbacks, e.joins, e.drift, e.stanceStuck} {
+	for _, step := range []func(context.Context) error{e.offline, e.probes, e.rollbacks, e.joins, e.drift, e.stanceStuck, e.ports} {
 		if err := step(ctx); err != nil {
 			e.errs = append(e.errs, err)
 		}
@@ -370,4 +370,51 @@ func bodyField(body []byte, name string) string {
 		return s
 	}
 	return ""
+}
+
+// ports: each port.bpdu_seen of the last day on an interface whose BPDUs
+// aren't declared expected, and each port.second_dhcp, raise a Port
+// topology alert, which clears when an admin acknowledges it. One is
+// raised once for each interface and root bridge, or interface and DHCP
+// server: the sentinel says them again after a restart, and an admin who
+// acknowledged one has seen it. A new root bridge, or another server, is
+// news.
+func (e *evaluation) ports(ctx context.Context) error {
+	evs, err := e.b.storer.EventsOfType(ctx, []string{"port.bpdu_seen", "port.second_dhcp"}, e.now.Add(-24*time.Hour))
+	if err != nil {
+		return fmt.Errorf("reading what ports heard: %w", err)
+	}
+	for _, ev := range evs {
+		if !e.rulesOf(ev.SiteID).Port {
+			continue
+		}
+		var episode, summary string
+		switch ev.Type {
+		case "port.bpdu_seen":
+			root := bodyField(ev.Body, "root")
+			if e.b.expectsBPDUs != nil {
+				expected, err := e.b.expectsBPDUs(ctx, ev.SiteID, ev.SentinelID, ev.Iface)
+				if err != nil {
+					return err
+				}
+				if expected {
+					continue
+				}
+			}
+			episode = "port:" + ev.Iface + ":bpdu:" + root
+			summary = "BPDUs arriving on " + ev.Iface + ", where none are declared: root bridge " + root
+		default:
+			server := bodyField(ev.Body, "server")
+			episode = "port:" + ev.Iface + ":dhcp:" + server
+			summary = "a second DHCP server on " + ev.Iface + ": " + server + " answered, after " + bodyField(ev.Body, "first")
+		}
+		if ever, err := e.b.storer.Ever(ctx, RulePortTopology, ev.SentinelID, episode); err != nil || ever {
+			continue
+		}
+		e.raise(ctx, Alert{
+			SiteID: ev.SiteID, SentinelID: ev.SentinelID, SentinelName: ev.SentinelName, Rule: RulePortTopology,
+			Episode: episode, LastEventAt: ev.At, Summary: summary,
+		})
+	}
+	return nil
 }

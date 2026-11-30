@@ -54,7 +54,7 @@ Claude wants a controller fact remembered, it proposes it as declared state
 |---|---|
 | `list_sites` | The person's sites with a one-line status (sentinels up, open alerts, drift count) |
 | `site_status` | One site: sentinels and their stances, open alerts, open drift, the last day's notable events |
-| `list_sentinels` / `get_sentinel` | Sentinels, their interfaces and capabilities, identity hints, current link per interface, current stance and its end |
+| `list_sentinels` / `get_sentinel` | Sentinels, their interfaces and capabilities, identity hints, current link per interface, what each wired port heard in its newest minute (under `observed`), current stance and its end |
 | `link_history` | A sentinel interface's link changes over a period |
 | `observations` | Metric summaries for a sentinel, interface and period, at 1-minute, hourly or daily resolution, chosen by the period's length |
 | `events` | Events filtered by site, sentinel, family, type and period, newest first, with paging |
@@ -86,8 +86,9 @@ under `observed`.
 `declared_state` returns the current version (or `version`), with who
 approved it and why, and `draft_waiting` while an admin's draft waits for
 approval. With `from` and `to` it returns the changes between two versions
-instead. Network names, the neighbours list and every changed value sit
-under `observed`: they were heard on the air before anyone declared them.
+instead. Network names, the neighbours list, a port's LLDP neighbour and
+every changed value sit under `observed`: they were heard on the air, or
+announced by a switch, before anyone declared them.
 Thresholds come with belfry's defaults filled in.
 
 `alerts` returns every alert not yet cleared, open ones first, then those of

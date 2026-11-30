@@ -58,6 +58,11 @@ type Rules struct {
 	// run, at once and urgent, since it is a firewall rule that doesn't
 	// hold; clears when a run finds it as declared.
 	Segmentation bool `json:"segmentation"`
+
+	// Port topology: port.bpdu_seen on an interface whose BPDUs aren't
+	// declared expected, or port.second_dhcp; clears when an admin
+	// acknowledges it.
+	Port bool `json:"port"`
 }
 
 // DefaultRules are docs/07's: every rule on, with its numbers.
@@ -71,6 +76,7 @@ func DefaultRules() Rules {
 		Wired:        true,
 		StanceStuck:  true,
 		Segmentation: true,
+		Port:         true,
 	}
 }
 

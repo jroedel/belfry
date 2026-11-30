@@ -159,6 +159,19 @@ func docFrom(d Declared) (declaredbus.Doc, error) {
 		}
 		doc.VLANs = append(doc.VLANs, vl)
 	}
+	for _, p := range d.Ports {
+		id, err := parseID("a port's sentinel", p.Sentinel)
+		if err != nil {
+			return doc, err
+		}
+		port := declaredbus.Port{Sentinel: id, Iface: p.Iface, BPDUs: p.BPDUs, Neighbour: p.Observed.Neighbour, NeighbourPort: p.Observed.NeighbourPort}
+		if s := strings.TrimSpace(p.DHCP); s != "" {
+			if port.DHCP, err = netip.ParseAddr(s); err != nil {
+				return doc, invalid("%q is not an address", s)
+			}
+		}
+		doc.Ports = append(doc.Ports, port)
+	}
 
 	def, t := declaredbus.DefaultThresholds, d.Thresholds
 	keep := func(v, dflt int) int {

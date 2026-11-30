@@ -127,6 +127,7 @@ type sentinelOutput struct {
 	// Stance is the active stance it runs; absent while it is passive.
 	Stance  *StanceView `json:"stance,omitempty" jsonschema:"the active stance the sentinel runs, and its end; absent while it is passive"`
 	Links   []Link      `json:"links" jsonschema:"each interface's current link"`
+	Ports   []Port      `json:"ports" jsonschema:"each wired interface's newest minute of port listen"`
 	Metrics []Metric    `json:"metrics" jsonschema:"each metric's newest minute, per interface and target"`
 	Events  []Event     `json:"events" jsonschema:"the newest events, at most 50"`
 	Logs    []LogLine   `json:"logs" jsonschema:"the newest kept log lines, at most 50"`
@@ -281,7 +282,7 @@ var listSentinels = tool[siteInput, sentinelsOutput]{
 
 var getSentinel = tool[sentinelInput, sentinelOutput]{
 	name:        "get_sentinel",
-	description: "One sentinel now: the active stance it runs and its end, each interface's current link, each metric's newest minute, and its newest events and log lines.",
+	description: "One sentinel now: the active stance it runs and its end, each interface's current link, what each wired port heard in its newest minute, each metric's newest minute, and its newest events and log lines.",
 	call: func(ctx context.Context, a app, c caller, in sentinelInput) (sentinelOutput, error) {
 		siteID, sentinelID, err := ids(in.Site, in.Sentinel)
 		if err != nil {
@@ -302,7 +303,7 @@ var getSentinel = tool[sentinelInput, sentinelOutput]{
 			return sentinelOutput{}, err
 		}
 
-		out := sentinelOutput{Sentinel: a.sentinel(now, s), Links: []Link{}, Metrics: []Metric{}, Events: []Event{}, Logs: []LogLine{}}
+		out := sentinelOutput{Sentinel: a.sentinel(now, s), Links: []Link{}, Ports: []Port{}, Metrics: []Metric{}, Events: []Event{}, Logs: []LogLine{}}
 		if live {
 			v := stanceView(st)
 			out.Stance = &v
@@ -310,6 +311,10 @@ var getSentinel = tool[sentinelInput, sentinelOutput]{
 		for _, l := range r.Links {
 			l.SentinelID = s.ID
 			out.Links = append(out.Links, link(l))
+		}
+		for _, p := range r.Ports {
+			p.SentinelID = s.ID
+			out.Ports = append(out.Ports, port(p))
 		}
 		for _, m := range r.Metrics {
 			m.SentinelID = s.ID

@@ -151,7 +151,7 @@ func where(p declaredbus.Part, sentinel uuid.UUID, item string, names map[uuid.U
 	switch p {
 	case declaredbus.PartSentinels:
 		return name
-	case declaredbus.PartLinks, declaredbus.PartVLANs, declaredbus.PartReachability:
+	case declaredbus.PartLinks, declaredbus.PartVLANs, declaredbus.PartReachability, declaredbus.PartPort:
 		return name + " " + item
 	case declaredbus.PartNetworks, declaredbus.PartNeighbours:
 		if item == "" {
@@ -223,6 +223,7 @@ type declaredEditView struct {
 	Links      []declaredLinkRow
 	Networks   []declaredNetworkRow
 	VLANs      []declaredVLANRow
+	Ports      []declaredPortRow
 	Neighbours string
 	Thresholds declaredbus.Thresholds
 	Defaults   declaredbus.Thresholds
@@ -247,6 +248,12 @@ type declaredLinkRow struct {
 type declaredVLANRow struct {
 	Sentinel                                        uuid.UUID
 	Iface, ID, Name, Subnet, Gateway, Must, MustNot string
+}
+
+// declaredPortRow is what one wired interface should hear on its port.
+type declaredPortRow struct {
+	Sentinel                                     uuid.UUID
+	Iface, BPDUs, Neighbour, NeighbourPort, DHCP string
 }
 
 type declaredNetworkRow struct {
@@ -318,7 +325,18 @@ func (a app) editDeclared(w http.ResponseWriter, r request) {
 			v.Sentinels = append(v.Sentinels, sentinelRef{ID: vl.Sentinel, Name: "a retired sentinel"})
 		}
 	}
+	for _, p := range d.Doc.Ports {
+		row := declaredPortRow{Sentinel: p.Sentinel, Iface: p.Iface, BPDUs: p.BPDUs, Neighbour: p.Neighbour, NeighbourPort: p.NeighbourPort}
+		if p.DHCP.IsValid() {
+			row.DHCP = p.DHCP.String()
+		}
+		v.Ports = append(v.Ports, row)
+		if !slices.ContainsFunc(v.Sentinels, func(s sentinelRef) bool { return s.ID == p.Sentinel }) {
+			v.Sentinels = append(v.Sentinels, sentinelRef{ID: p.Sentinel, Name: "a retired sentinel"})
+		}
+	}
 	for range blankRows {
+		v.Ports = append(v.Ports, declaredPortRow{})
 		v.Links = append(v.Links, declaredLinkRow{})
 		v.Networks = append(v.Networks, declaredNetworkRow{})
 		v.VLANs = append(v.VLANs, declaredVLANRow{})
@@ -474,6 +492,24 @@ func readDeclared(r request) (int, declaredbus.Doc, error) {
 			return 0, d, err
 		}
 		d.VLANs = append(d.VLANs, v)
+	}
+
+	ports, _ := strconv.Atoi(f("ports"))
+	for i := range min(ports, 200) {
+		at := func(name string) string { return strings.TrimSpace(f("port" + strconv.Itoa(i) + "_" + name)) }
+		p := declaredbus.Port{Iface: at("iface"), BPDUs: at("bpdus"), Neighbour: at("neighbour"), NeighbourPort: at("neighbour_port")}
+		if at("remove") == "1" || (p.BPDUs == "" && p.Neighbour == "" && p.NeighbourPort == "" && at("dhcp") == "") {
+			continue
+		}
+		if p.Sentinel, err = uuid.Parse(at("sentinel")); err != nil {
+			return 0, d, fmt.Errorf("%w: choose the sentinel for the port %s", errForm, p.Iface)
+		}
+		if s := at("dhcp"); s != "" {
+			if p.DHCP, err = netip.ParseAddr(s); err != nil {
+				return 0, d, fmt.Errorf("%w: write the DHCP server on %s as an address, such as 192.0.2.1", errForm, p.Iface)
+			}
+		}
+		d.Ports = append(d.Ports, p)
 	}
 
 	d.Neighbours = lines(f("neighbours"))
