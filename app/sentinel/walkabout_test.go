@@ -3,6 +3,7 @@ package sentinel
 import (
 	"context"
 	"encoding/json/v2"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -133,6 +134,14 @@ func TestAWalkaboutSamplesByPlace(t *testing.T) {
 	})
 
 	g.r.stopStance("w1")
+	// An event naming its run, which is what belfry finishes a run on.
+	waitFor("test.finished as an event", func() bool {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return slices.ContainsFunc(g.items, func(it wire.Item) bool {
+			return it.Type == "test.finished" && it.Kind == wire.KindEvent.String() && it.Run == "r1"
+		})
+	})
 	end := g.said(t, "test.finished")
 	if end["run"] != "r1" || end["samples"].(float64) < 3 || end["scans"].(float64) < 1 {
 		t.Errorf("test.finished = %v", end)

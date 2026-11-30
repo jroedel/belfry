@@ -42,7 +42,13 @@ func TestAWalkaboutMapsSignalByPlace(t *testing.T) {
 			json.Unmarshal(c.Body, &tag)
 			tags = append(tags, tag)
 		case c.Kind.Equal(wire.CommandStanceStop):
-			return wire.Ack{ID: c.ID, Outcome: wire.OutcomeDone}, []wire.Item{ev("stance.ended", "", map[string]any{"id": set.ID, "stance": "walkabout", "why": "stopped"})}
+			// As the sentinel does: its summary, an event naming the run,
+			// then the stance's end.
+			var wp wire.WalkaboutParams
+			json.Unmarshal(set.Params, &wp)
+			fin := ev("test.finished", "wlan0", map[string]any{"run": wp.Run, "samples": 7, "scans": 0})
+			fin.Run = wp.Run
+			return wire.Ack{ID: c.ID, Outcome: wire.OutcomeDone}, []wire.Item{fin, ev("stance.ended", "", map[string]any{"id": set.ID, "stance": "walkabout", "why": "stopped"})}
 		}
 		return wire.Ack{ID: c.ID, Outcome: wire.OutcomeDone}, nil
 	})
@@ -201,6 +207,9 @@ func TestAWalkaboutMapsSignalByPlace(t *testing.T) {
 	}
 	if resp, _ := s.do("POST", walk+"/tag", url.Values{"place": {"kitchen"}}, owner); resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("tapping after the end = %d", resp.StatusCode)
+	}
+	if tool(t, session, "get_test_run", map[string]any{"site": siteID, "run": runID}, &run); run.Run.State != "finished" {
+		t.Errorf("the walkabout after its summary is %q; want finished", run.Run.State)
 	}
 
 }
