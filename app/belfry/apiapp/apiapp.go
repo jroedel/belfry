@@ -205,7 +205,8 @@ func serve[In, Out any](mux *http.ServeMux, server *mcp.Server, a app, t tool[In
 		case errors.Is(err, sitebus.ErrNotFound):
 			problem(w, http.StatusNotFound, notFound)
 			return
-		case errors.Is(err, errInvalid), errors.Is(err, sentinelbus.ErrInvalid), errors.Is(err, proposalbus.ErrInvalid):
+		case errors.Is(err, errInvalid), errors.Is(err, sentinelbus.ErrInvalid), errors.Is(err, proposalbus.ErrInvalid),
+			errors.Is(err, declaredbus.ErrInvalid), errors.Is(err, sitebus.ErrInvalid):
 			problem(w, http.StatusBadRequest, toolError(err).Error())
 			return
 		case errors.Is(err, sitebus.ErrForbidden):
@@ -264,7 +265,8 @@ func toolError(err error) error {
 		return nil
 	case errors.Is(err, sitebus.ErrNotFound):
 		return message(notFound)
-	case errors.Is(err, errInvalid), errors.Is(err, sentinelbus.ErrInvalid), errors.Is(err, proposalbus.ErrInvalid):
+	case errors.Is(err, errInvalid), errors.Is(err, sentinelbus.ErrInvalid), errors.Is(err, proposalbus.ErrInvalid),
+		errors.Is(err, declaredbus.ErrInvalid), errors.Is(err, sitebus.ErrInvalid):
 		return message(invalidMessage(err))
 	case errors.Is(err, sitebus.ErrForbidden):
 		if _, why, found := strings.Cut(err.Error(), sitebus.ErrForbidden.Error()+": "); found {

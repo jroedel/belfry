@@ -129,6 +129,36 @@ func docFrom(d Declared) (declaredbus.Doc, error) {
 		})
 	}
 	doc.Neighbours = d.Observed.Neighbours
+	for _, v := range d.VLANs {
+		id, err := parseID("a VLAN's sentinel", v.Sentinel)
+		if err != nil {
+			return doc, err
+		}
+		vl := declaredbus.VLAN{Sentinel: id, Iface: v.Iface, ID: v.ID, Name: v.Name}
+		if s := strings.TrimSpace(v.Subnet); s != "" {
+			if vl.Subnet, err = netip.ParsePrefix(s); err != nil {
+				return doc, invalid("%q is not a subnet, like 192.0.2.0/24", s)
+			}
+		}
+		if g := strings.TrimSpace(v.Gateway); g != "" {
+			if vl.Gateway, err = netip.ParseAddr(g); err != nil {
+				return doc, invalid("%q is not an address", g)
+			}
+		}
+		for _, list := range []struct {
+			in  []string
+			out *[]declaredbus.Target
+		}{{v.Must, &vl.Must}, {v.MustNot, &vl.MustNot}} {
+			for _, s := range list.in {
+				t, err := declaredbus.ParseTarget(s)
+				if err != nil {
+					return doc, err
+				}
+				*list.out = append(*list.out, t)
+			}
+		}
+		doc.VLANs = append(doc.VLANs, vl)
+	}
 
 	def, t := declaredbus.DefaultThresholds, d.Thresholds
 	keep := func(v, dflt int) int {

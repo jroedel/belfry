@@ -21,6 +21,10 @@ type Doc struct {
 	Networks   []Network   `json:"networks,omitzero"`
 	Neighbours []string    `json:"neighbours,omitzero"`
 	Thresholds Thresholds  `json:"thresholds,omitzero"`
+
+	// VLANs are the VLANs on sentinels' trunk ports, each with what must
+	// and must not be reachable from it (vlans.go).
+	VLANs []VLAN `json:"vlans,omitzero"`
 }
 
 // Placement is where a sentinel is: "network cupboard, trunk port",
@@ -250,6 +254,12 @@ func Check(d Doc, sentinels []uuid.UUID) (Doc, error) {
 		return Doc{}, invalid("gateway loss is a percentage from 1 to 100")
 	}
 	out.Thresholds = t
+
+	vlans, err := checkVLANs(d.VLANs, ours)
+	if err != nil {
+		return Doc{}, err
+	}
+	out.VLANs = vlans
 
 	slices.SortFunc(out.Sentinels, func(a, b Placement) int { return a.Sentinel.Compare(b.Sentinel) })
 	slices.SortFunc(out.Links, func(a, b Link) int {

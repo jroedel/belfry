@@ -151,7 +151,7 @@ func where(p declaredbus.Part, sentinel uuid.UUID, item string, names map[uuid.U
 	switch p {
 	case declaredbus.PartSentinels:
 		return name
-	case declaredbus.PartLinks:
+	case declaredbus.PartLinks, declaredbus.PartVLANs, declaredbus.PartReachability:
 		return name + " " + item
 	case declaredbus.PartNetworks, declaredbus.PartNeighbours:
 		if item == "" {
@@ -222,6 +222,7 @@ type declaredEditView struct {
 	Places     map[uuid.UUID]string
 	Links      []declaredLinkRow
 	Networks   []declaredNetworkRow
+	VLANs      []declaredVLANRow
 	Neighbours string
 	Thresholds declaredbus.Thresholds
 	Defaults   declaredbus.Thresholds
@@ -239,6 +240,13 @@ type declaredLinkRow struct {
 	Sentinel                                         uuid.UUID
 	Iface, SSID, Bands, VLAN, Subnet, Gateway, Speed string
 	Duplex                                           string
+}
+
+// declaredVLANRow is one VLAN on a trunk, with what it must and must not
+// reach written as ParseTargets reads it.
+type declaredVLANRow struct {
+	Sentinel                                        uuid.UUID
+	Iface, ID, Name, Subnet, Gateway, Must, MustNot string
 }
 
 type declaredNetworkRow struct {
@@ -296,9 +304,24 @@ func (a app) editDeclared(w http.ResponseWriter, r request) {
 	for _, n := range d.Doc.Networks {
 		v.Networks = append(v.Networks, toDeclaredNetworkRow(n))
 	}
+	for _, vl := range d.Doc.VLANs {
+		row := declaredVLANRow{Sentinel: vl.Sentinel, Iface: vl.Iface, ID: strconv.Itoa(vl.ID), Name: vl.Name,
+			Must: declaredbus.Targets(vl.Must), MustNot: declaredbus.Targets(vl.MustNot)}
+		if vl.Subnet.IsValid() {
+			row.Subnet = vl.Subnet.String()
+		}
+		if vl.Gateway.IsValid() {
+			row.Gateway = vl.Gateway.String()
+		}
+		v.VLANs = append(v.VLANs, row)
+		if !slices.ContainsFunc(v.Sentinels, func(s sentinelRef) bool { return s.ID == vl.Sentinel }) {
+			v.Sentinels = append(v.Sentinels, sentinelRef{ID: vl.Sentinel, Name: "a retired sentinel"})
+		}
+	}
 	for range blankRows {
 		v.Links = append(v.Links, declaredLinkRow{})
 		v.Networks = append(v.Networks, declaredNetworkRow{})
+		v.VLANs = append(v.VLANs, declaredVLANRow{})
 	}
 
 	a.render(w, r, http.StatusOK, "declared_edit", "Edit the declared state", v)
@@ -419,6 +442,38 @@ func readDeclared(r request) (int, declaredbus.Doc, error) {
 			}
 		}
 		d.Networks = append(d.Networks, n)
+	}
+
+	vlans, _ := strconv.Atoi(f("vlans"))
+	for i := range min(vlans, 200) {
+		at := func(name string) string { return strings.TrimSpace(f("vlan" + strconv.Itoa(i) + "_" + name)) }
+		if at("remove") == "1" || at("id") == "" {
+			continue
+		}
+		v := declaredbus.VLAN{Iface: at("iface"), Name: at("name")}
+		if v.Sentinel, err = uuid.Parse(at("sentinel")); err != nil {
+			return 0, d, fmt.Errorf("%w: choose the sentinel for VLAN %s", errForm, at("id"))
+		}
+		if v.ID, err = wholeNumber(at("id"), "a VLAN's id"); err != nil {
+			return 0, d, err
+		}
+		if s := at("subnet"); s != "" {
+			if v.Subnet, err = netip.ParsePrefix(s); err != nil {
+				return 0, d, fmt.Errorf("%w: write VLAN %d's subnet as 192.0.2.0/24", errForm, v.ID)
+			}
+		}
+		if s := at("gateway"); s != "" {
+			if v.Gateway, err = netip.ParseAddr(s); err != nil {
+				return 0, d, fmt.Errorf("%w: write VLAN %d's gateway as an address, such as 192.0.2.1", errForm, v.ID)
+			}
+		}
+		if v.Must, err = declaredbus.ParseTargets(at("must")); err != nil {
+			return 0, d, err
+		}
+		if v.MustNot, err = declaredbus.ParseTargets(at("must_not")); err != nil {
+			return 0, d, err
+		}
+		d.VLANs = append(d.VLANs, v)
 	}
 
 	d.Neighbours = lines(f("neighbours"))

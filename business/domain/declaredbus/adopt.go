@@ -180,9 +180,16 @@ func draftFrom(cur Doc, links []LinkRow, scans []ScanRow, now time.Time) (Doc, [
 	doc.Neighbours = slices.Clone(cur.Neighbours)
 
 	var notes []Finding
-	for _, l := range adoptLinks(links, now, &notes) {
+	adopted := adoptLinks(links, now, &notes)
+	for _, l := range adopted {
 		if !slices.ContainsFunc(doc.Links, func(o Link) bool { return o.Sentinel == l.Sentinel && o.Iface == l.Iface }) {
 			doc.Links = append(doc.Links, l)
+		}
+	}
+	doc.VLANs = slices.Clone(cur.VLANs)
+	for _, v := range adoptVLANs(adopted, &notes) {
+		if !slices.ContainsFunc(doc.VLANs, func(o VLAN) bool { return o.Sentinel == v.Sentinel && o.Iface == v.Iface && o.ID == v.ID }) {
+			doc.VLANs = append(doc.VLANs, v)
 		}
 	}
 

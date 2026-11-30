@@ -40,8 +40,9 @@ console shows it as a form and as a diff between versions.
 
 Milestone 6 builds the parts sentinels can check passively: **Sentinels**,
 **Links**, **Networks heard**, **Neighbours** and the **Probes** thresholds.
-Port, VLANs, Reachability and Known devices arrive with the stances that
-check them (port listen, segmentation, monitor mode).
+Milestone 7 adds **VLANs** and **Reachability**, which segmentation checks.
+Port and Known devices arrive with the stances that check them (port
+listen, monitor mode).
 
 | Part | Each item | Fields, and what an empty one means |
 |---|---|---|
@@ -50,8 +51,11 @@ check them (port listen, segmentation, monitor mode).
 | Networks | one per name; `""` is a hidden network | `security` (open, owe, wpa2-psk, wpa3-sae, wpa3-transition, wpa2-enterprise, wpa3-enterprise-192, other) and `pmf` (required, capable, off) are required; `ft` (fast roaming offered); `bands` (none means any); `channels` (none means the access points choose) |
 | Neighbours | a network name | a name can't be both the site's and a neighbour's |
 | Thresholds | one set per site | `weak_dbm` (−75), `gateway_ms` (20), `gateway_loss_pct` (5), `dns_ms` (150), `dot_ms` (300), `http_ms` (1000). Empty uses belfry's default, in brackets |
+| VLANs | one per sentinel, trunk interface and VLAN id (1 to 4094) | `name`, up to 32 characters, for people; `subnet` and `gateway`, what its DHCP server should hand out (the gateway must be in the subnet). An empty field declares nothing |
+| Reachability | on each VLAN: `must` and `must_not`, up to 32 targets each | a target is a host (an address or a DNS name) with an optional TCP port, another VLAN on the same trunk (its gateway), or the internet, written `192.0.2.53:53`, `printer.example.org:631`, `vlan 10`, `internet`. With a port it is a TCP connect, without one an ICMP echo; the internet takes no port. Nothing can be both. A VLAN with neither list is only brought up and checked for its address |
 
-A document holds at most 64 links, 64 networks and 256 neighbours. The DHCP
+A document holds at most 64 links, 64 networks, 256 neighbours and 64
+VLANs. The DHCP
 and DNS servers of a link wait for the link reader to read them
 ([04](04-the-sentinel.md)).
 
@@ -118,9 +122,13 @@ sooner, with a warning and a "draft anyway" tick.
   names left out, so the reviewer can add one by hand.
 - **Thresholds** start at belfry's defaults; **places** are typed by the
   admin.
+- **VLANs:** an interface held up as a VLAN subinterface (`eth0.20`, as
+  Linux names one) means its trunk carries that VLAN: it is drafted on
+  `eth0` with the subnet and gateway the link had. Reachability can't be
+  seen passively; it is the admin's to declare, or Claude's to propose.
 
 With a current version, adoption keeps every declared item as it is and
-adds only what is new: an interface, network or neighbour not yet
+adds only what is new: an interface, network, neighbour or VLAN not yet
 declared. A difference in something already declared is drift, not
 adoption. Adoption never replaces a draft that is waiting: approve or
 discard it first.

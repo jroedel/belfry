@@ -67,6 +67,15 @@
   {{range .Fields}}<tr><th>{{.Name}}</th><td>{{.Value}}</td></tr>{{end}}
 </tbody></table>
 {{else}}<p class="muted">No networks declared.</p>{{end}}
+{{if .VLANs}}
+<h3>VLANs on trunk ports</h3>
+{{range .VLANs}}
+<table class="fields"><tbody>
+  <tr><th>{{or (index $.Data.Names .Sentinel) "a retired sentinel"}}</th><td><strong>{{.Iface}} VLAN {{.ID}}</strong></td></tr>
+  {{range .Fields}}<tr><th>{{.Name}}</th><td>{{.Value}}</td></tr>{{end}}
+</tbody></table>
+{{end}}
+{{end}}
 <h3>Neighbours</h3>
 {{if .Neighbours}}<p>{{range $i, $n := .Neighbours}}{{if $i}}, {{end}}{{$n}}{{end}}</p>{{else}}<p class="muted">None listed.</p>{{end}}
 <h3>Thresholds</h3>
