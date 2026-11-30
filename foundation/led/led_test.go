@@ -1,3 +1,9 @@
+//go:build linux
+
+// The LED class is Linux's, and its names hold colons ("mmc0::",
+// "sentinel:blue"), which Windows refuses in a file name: these tests fake
+// /sys/class/leds, so they run where it exists.
+
 package led_test
 
 import (
