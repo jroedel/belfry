@@ -174,6 +174,27 @@ gateway is pinged with an unprivileged ICMP socket where the system allows
 one, and a raw one otherwise. Where one of these can't be read or sent,
 the sentinel logs it once and skips the probes that need it.
 
+**What the join reader sends** (join phases, R1). On Linux it attaches to
+the `wpa_supplicant` the operating system runs for each link radio, at its
+control socket in `/run/wpa_supplicant` or `/var/run/wpa_supplicant`, and
+reports each join as it happens: `join.attempt` (`bssid`, `band`), a
+`join.phase` for each of `auth`, `assoc` and `handshake` with its `ms`, then
+`join.failed` (`phase`, `reason`, `after_ms`) where one stopped, and
+`join.disconnected` (`bssid`, `reason`, `after_ms`, `locally_generated`)
+when a joined link ends. The address and first traffic are the system's, so
+it has no `dhcp` or `first_traffic` phase. "Network not found", which an
+idle supplicant says after every scan, is a failure only when it ends an
+attempt. Stance radios aren't followed here: the stance reports their joins.
+- **It needs the socket's group.** Whoever may open the control socket may
+  also reconfigure the supplicant, which is more than a passive sentinel
+  should hold, so `sentinel install` doesn't give it
+  ([11](11-install-update-and-releases.md)). Without it, the sentinel says
+  once in its journal that joins on that radio aren't followed, and how to
+  allow it. A supplicant with no control socket (NetworkManager's speaks
+  D-Bus) is said once too.
+- It tries again each minute, so a supplicant that starts or restarts later
+  is followed.
+
 **Scan findings** are worked out by **belfry**, not the sentinel, because
 most of them need the declared state, which only belfry holds
 ([06](06-sites-and-declared-state.md)). The sentinel sends each scan

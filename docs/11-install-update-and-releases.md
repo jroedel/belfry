@@ -86,7 +86,13 @@ Pi OS Lite (64-bit), or any systemd Linux (Windows:
    mistyped or spent code leaves nothing installed, and then:
    - copies the program to `/opt/sentinel/sentinel`, owned by root;
    - makes the system user `sentinel`, with a group of its own and no
-     login;
+     login. It doesn't add it to the group that may use the system's own
+     `wpa_supplicant` control socket (`netdev` on Raspberry Pi OS), since
+     that group may reconfigure the system's Wi-Fi as well as listen to it.
+     Without it, the link radio's join phases aren't followed, and the
+     journal says so once ([04](04-the-sentinel.md), "What the join reader
+     sends"). To follow them, a person runs
+     `sudo usermod -aG netdev sentinel && sudo systemctl restart sentinel`;
    - gives that user `/var/lib/sentinel` (mode 0700), which holds the
      identity, its keys and the outbox ([05](05-sentinel-protocol.md));
    - writes three systemd units in `/etc/systemd/system`:
