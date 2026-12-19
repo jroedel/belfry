@@ -59,6 +59,10 @@ type Alert struct {
 
 	ClearedAt time.Time
 
+	// Flaps is how many times it cleared and came back within flapWindow,
+	// and so was reopened rather than opened anew.
+	Flaps int
+
 	// The mail's bookkeeping (notify.go).
 	Reminders         int
 	NotifiedAt        time.Time
@@ -129,6 +133,10 @@ type Storer interface {
 	// OpenAlert keeps a, unless one for its rule, sentinel and episode is
 	// open already, and reports whether it did.
 	OpenAlert(ctx context.Context, a Alert) (bool, error)
+	// Reopen reopens the alert for this rule, sentinel and episode that
+	// cleared at since or later, if there is one and none is open, and
+	// reports which, and whether it did.
+	Reopen(ctx context.Context, r Rule, sentinel uuid.UUID, episode string, since, lastEventAt time.Time) (uuid.UUID, bool, error)
 	// Ever reports whether an alert for this rule, sentinel and episode
 	// was ever opened.
 	Ever(ctx context.Context, r Rule, sentinel uuid.UUID, episode string) (bool, error)

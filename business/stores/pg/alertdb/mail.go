@@ -98,7 +98,7 @@ func (s *Store) Pending(ctx context.Context, since time.Time) ([]alertbus.Pendin
 		a := &p.Alert
 		err := row.Scan(&a.ID, &a.SiteID, &a.SentinelID, &a.SentinelName, &rule, &a.Episode, &a.Urgent, &a.Summary,
 			&a.OpenedAt, &a.LastEventAt, &ackAt, &ackBy, &a.AcknowledgedByLabel,
-			&cleared, &a.Reminders, &notified, &clearedNote,
+			&cleared, &a.Reminders, &notified, &clearedNote, &a.Flaps,
 			&p.SiteName, &p.TimeZone, &p.PersonID, &p.Email, &p.Name, &p.Subscribed, &p.Admin,
 			&qStart, &qEnd, &openedSent, &last, &p.Reminders, &clrSent)
 		if err != nil {

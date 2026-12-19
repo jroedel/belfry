@@ -91,11 +91,79 @@ func TestAMessageWhenAnAlertOpensAndClears(t *testing.T) {
 
 	f.report(s, f.now.Add(12*time.Minute), wire.Item{At: f.now.Add(12 * time.Minute), Iface: "eth0", Target: "http://www.example.org/204", Type: "probe.recovered", Body: jsontext.Value(`{"probe":"http"}`)})
 	f.evaluate(12*time.Minute, 0, 1)
-	m = f.notify(12*time.Minute, 1)[0]
+	// The news that it cleared waits 15 minutes, in case it comes back.
+	f.notify(26*time.Minute, 0)
+	m = f.notify(27*time.Minute, 1)[0]
 	if !strings.HasPrefix(m.Subject, "Cleared: Site A · a-hall:") || strings.Contains(m.Text, "token=") || !strings.Contains(m.Text, "Cleared:  2026-11-28 09:12 (UTC)") {
 		t.Errorf("the clear message = %q:\n%s", m.Subject, m.Text)
 	}
-	f.notify(13*time.Minute, 0)
+	f.notify(28*time.Minute, 0)
+}
+
+// An alert that clears and comes back within 15 minutes is one alert: one
+// message when it opens, none while it flaps, and one when it has stayed
+// clear, which says it flapped (#79).
+func TestAFlappingAlertIsMailedOnce(t *testing.T) {
+	f := setup(t)
+	s := f.enrol("a-hall")
+	recovered := func(at time.Duration) wire.Item {
+		return wire.Item{At: f.now.Add(at), Iface: "wlan0", Target: "gateway", Type: "probe.recovered", Body: jsontext.Value(`{"probe":"gw"}`)}
+	}
+
+	f.report(s, f.now, failing(f.now, "wlan0", "gateway", "gw"))
+	f.report(s, f.now.Add(5*time.Minute))
+	f.evaluate(5*time.Minute, 1, 0)
+	f.notify(5*time.Minute, 1)
+	for _, m := range []time.Duration{6, 12, 13, 19} {
+		at := m * time.Minute
+		if m == 6 || m == 13 {
+			f.report(s, f.now.Add(at), recovered(at))
+			f.evaluate(at, 0, 1)
+		} else {
+			f.report(s, f.now.Add(at-5*time.Minute), failing(f.now.Add(at-5*time.Minute), "wlan0", "gateway", "gw"))
+			f.report(s, f.now.Add(at))
+			f.evaluate(at, 0, 0)
+		}
+		f.notify(at, 0)
+	}
+	if got := f.list(); len(got) != 1 || got[0].Flaps != 2 {
+		t.Fatalf("alerts = %+v; want one, which flapped twice", got)
+	}
+
+	f.report(s, f.now.Add(20*time.Minute), recovered(20*time.Minute))
+	f.evaluate(20*time.Minute, 0, 1)
+	f.notify(34*time.Minute, 0)
+	m := f.notify(35*time.Minute, 1)[0]
+	if !strings.HasPrefix(m.Subject, "Cleared: ") || !strings.Contains(m.Text, "came back within 15 minutes twice") {
+		t.Errorf("the clear message = %q:\n%s", m.Subject, m.Text)
+	}
+}
+
+// While the gateway doesn't answer, what fails over the same interface
+// because of it doesn't alert of its own; nor does a probe while the
+// sentinel is silent (#79).
+func TestOneCauseOneAlert(t *testing.T) {
+	f := setup(t)
+	s := f.enrol("a-hall")
+	f.report(s, f.now,
+		failing(f.now, "wlan0", "gateway", "gw"),
+		failing(f.now, "wlan0", "192.0.2.53", "dns"),
+		failing(f.now, "wlan0", "time.example.org", "ntp"),
+		failing(f.now, "eth0", "198.51.100.53", "dns"))
+	f.report(s, f.now.Add(10*time.Minute))
+	f.evaluate(10*time.Minute, 2, 0) // the gateway's, and eth0's DNS
+
+	// The gateway answers; DNS over wlan0 still doesn't, and alerts now.
+	f.report(s, f.now.Add(11*time.Minute), wire.Item{At: f.now.Add(11 * time.Minute), Iface: "wlan0", Target: "gateway", Type: "probe.recovered", Body: jsontext.Value(`{"probe":"gw"}`)})
+	f.evaluate(11*time.Minute, 2, 1)
+
+	// Silent, a sentinel's probe failures wait for it.
+	f.report(s, f.now.Add(12*time.Minute), failing(f.now.Add(12*time.Minute), "eth0", "http://www.example.org/204", "http"))
+	f.report(s, f.now.Add(23*time.Minute))
+	if _, err := f.sentinels.Sweep(t.Context(), f.now.Add(26*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	f.evaluate(26*time.Minute, 0, 0)
 }
 
 // Reminders come every 12 hours, at most twice, and stop once somebody
@@ -104,7 +172,7 @@ func TestReminders(t *testing.T) {
 	f := setup(t)
 	s := f.enrol("a-hall")
 	f.report(s, f.now,
-		failing(f.now, "eth0", "gateway", "gw"),
+		failing(f.now, "wlan0", "gateway", "gw"),
 		failing(f.now, "eth0", "192.0.2.53", "dns"))
 	f.report(s, f.now.Add(10*time.Minute)) // the heartbeat
 	f.evaluate(10*time.Minute, 2, 0)
@@ -120,11 +188,11 @@ func TestReminders(t *testing.T) {
 	// second comes, and then no more.
 	var gw alertbus.Alert
 	for _, a := range f.list() {
-		if a.Episode == "probe:eth0:gw:gateway" {
+		if a.Episode == "probe:wlan0:gw:gateway" {
 			gw = a
 		}
 	}
-	if gw.Summary != "the gateway failing on eth0" {
+	if gw.Summary != "the gateway failing on wlan0" {
 		t.Fatalf("no gateway alert: %+v", f.list())
 	}
 	if err := f.alerts.Acknowledge(t.Context(), f.now.Add(13*time.Hour), f.owner, f.access, f.site.ID, gw.ID); err != nil {
@@ -179,7 +247,7 @@ func TestViewersAndQuietHours(t *testing.T) {
 
 	f.report(s, f.now.Add(20*time.Minute), wire.Item{At: f.now.Add(20 * time.Minute), Iface: "eth0", Target: "gateway", Type: "probe.recovered", Body: jsontext.Value(`{"probe":"gw"}`)})
 	f.evaluate(20*time.Minute, 0, 1)
-	msgs = f.notify(20*time.Minute, 1)
+	msgs = f.notify(35*time.Minute, 1)
 	if msgs[0].To != "viewer@example.org" || !strings.HasPrefix(msgs[0].Subject, "Cleared: ") {
 		t.Errorf("the viewer's clear message = %q to %q", msgs[0].Subject, msgs[0].To)
 	}

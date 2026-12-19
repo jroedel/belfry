@@ -158,7 +158,7 @@ func TestAProbeAlertWaitsAndClears(t *testing.T) {
 	s := f.enrol("a-hall")
 
 	f.report(s, f.now,
-		failing(f.now, "eth0", "gateway", "gw"),
+		failing(f.now, "wlan0", "gateway", "gw"),
 		failing(f.now, "eth0", "192.0.2.53", "dns"))
 
 	for _, step := range []struct {
@@ -171,7 +171,7 @@ func TestAProbeAlertWaitsAndClears(t *testing.T) {
 
 	got := f.list()
 	if len(got) != 2 || got[0].SentinelName != "a-hall" || got[0].State() != alertbus.StateOpen ||
-		got[0].Summary != "DNS failing to 192.0.2.53 on eth0" || got[1].Summary != "the gateway failing on eth0" {
+		got[0].Summary != "DNS failing to 192.0.2.53 on eth0" || got[1].Summary != "the gateway failing on wlan0" {
 		t.Fatalf("alerts = %+v", got)
 	}
 
@@ -183,10 +183,22 @@ func TestAProbeAlertWaitsAndClears(t *testing.T) {
 		t.Errorf("open counts = %v, %v; want 1", counts, err)
 	}
 
-	// The same probe failing again is a new episode's alert.
+	// The same probe failing again within 15 minutes of clearing is the
+	// same alert, reopened, and counted as a flap (#79).
 	f.report(s, f.now.Add(13*time.Minute), failing(f.now.Add(13*time.Minute), "eth0", "192.0.2.53", "dns"))
 	f.report(s, f.now.Add(23*time.Minute))
-	f.evaluate(23*time.Minute, 1, 0)
+	f.evaluate(23*time.Minute, 0, 0)
+	got = f.list()
+	if len(got) != 2 || got[0].State() != alertbus.StateOpen || got[0].Flaps != 1 || got[1].State() != alertbus.StateOpen {
+		t.Fatalf("alerts = %+v; want the DNS alert reopened once, and the gateway's", got)
+	}
+
+	// Later than that, it is a new alert.
+	f.report(s, f.now.Add(24*time.Minute), wire.Item{At: f.now.Add(24 * time.Minute), Iface: "eth0", Target: "192.0.2.53", Type: "probe.recovered", Body: jsontext.Value(`{"probe":"dns"}`)})
+	f.evaluate(24*time.Minute, 0, 1)
+	f.report(s, f.now.Add(40*time.Minute), failing(f.now.Add(40*time.Minute), "eth0", "192.0.2.53", "dns"))
+	f.report(s, f.now.Add(50*time.Minute))
+	f.evaluate(50*time.Minute, 1, 0)
 	if n := len(f.list()); n != 3 {
 		t.Errorf("%d alerts; want 3", n)
 	}

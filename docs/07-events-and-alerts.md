@@ -168,6 +168,21 @@ state ([06](06-sites-and-declared-state.md)).
   those of the last 30 days. Claude reads them with the `alerts` tool, and
   in `list_sites` and `site_status` ([08](08-claude-and-mcp.md)).
 - **Mail** is described under "Email, as built" below.
+- **Noise** (from site A's first month, #79: one marginal Wi-Fi morning made
+  43 alerts and about 80 messages):
+  - *One cause, one alert.* While a sentinel's gateway probe is failing on
+    an interface, its DNS, DoT, HTTP and NTP failures on that interface don't
+    open alerts of their own: they fail because the gateway does. While a
+    sentinel is silent or offline, none of its probes opens one; the offline
+    rule speaks for it. Their events are kept as always, and a probe still
+    failing once the gateway answers, or the sentinel is back, alerts then.
+  - *Flap damping.* An alert that would open within 15 minutes of the same
+    rule, sentinel and episode's alert clearing reopens that alert instead,
+    and counts a flap. The console and the `alerts` tool show how many; the
+    alert keeps its first opening time and anyone's acknowledgement.
+  - The rule that a probe's failure counts only up to when belfry last
+    heard the sentinel (above, "When rules are checked") keeps a recovery
+    still in its outbox from opening an alert at all.
 
 ## Email
 
@@ -210,7 +225,12 @@ heard over the air. Those are **data**: escaped, never rendered as links
   - one message when it opens;
   - a reminder 12 hours after the last message while nobody has
     acknowledged it, at most twice;
-  - one message when it clears.
+  - one message when it clears, once it has stayed cleared for 15 minutes:
+    one that comes back within them is the same alert (above, "Noise"), so
+    a flapping alert is one message when it opens and one when it settles,
+    saying how many times it came back. An alert that opened and cleared
+    before its first message waits the same way, then arrives as "Opened
+    and cleared".
   An alert first seen more than a day after it opened (belfry was down) is
   not mailed.
 - **Quiet hours.** Each person may set one span, such as 22:00 to 07:00,
@@ -256,5 +276,8 @@ sending it twice.
 ## Open questions
 
 - Are the default thresholds right? They should be tuned on the first real
-  site and then fixed in the defaults.
+  site and then fixed in the defaults. Site A's first month (#79) led to
+  "Noise" above rather than longer minutes; whether the gateway's 5 and the
+  others' 10 should change is still open, as is whether the 15-minute flap
+  window should be a site's rule rather than belfry's.
 - Is a daily "all quiet" mail useful, so silence isn't mistaken for health?
