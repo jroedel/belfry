@@ -292,7 +292,11 @@ events:
   heard nothing sends `"aps": []`. A scan that failed (a radio blocked by
   rfkill, an interface that is down) with nothing heard in the last two
   rounds sends no scan item at all, and says why in the sentinel's
-  journal: an empty list would claim the air is empty. v0.1.0 left out an
+  journal: an empty list would claim the air is empty. So does a scan of
+  the sentinel's own that heard nothing new while its radio is associated
+  with a network, since the radio plainly hears that one; it says so in
+  the journal once. A radio associated with nothing that hears nothing
+  sends `[]`. v0.1.0 left out an
   empty `aps` and an empty `state`; belfry takes either missing document
   as `[]` or `{}`.
 - **A port's `state`** is a minute of port listen on one wired interface

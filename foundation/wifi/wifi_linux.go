@@ -107,7 +107,7 @@ func (n nl) Scan(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	return n.c.Scan(ctx, ifi)
+	return triggerScan(ctx, ifi.Index)
 }
 
 func (n nl) Station(name string) (Station, error) {

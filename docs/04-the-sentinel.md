@@ -180,7 +180,13 @@ most of them need the declared state, which only belfry holds
 whole; belfry finds a network name heard with two different security
 settings, channels that overlap on 2.4 GHz, and new networks, and raises
 drift for fast roaming advertised where the declared state says it
-shouldn't be or a declared network not heard at all.
+shouldn't be or a declared network not heard at all. A scan counts toward
+"not heard" only if it heard the network its own radio is associated with,
+by BSSID, or by name where the scan gives no BSSID: one that didn't wasn't
+listening, and what it did hear still counts as heard. The sentinel scans
+for every network with the zero-length wildcard SSID; a driver that scans
+in its firmware, such as the Raspberry Pi's brcmfmac, keeps only what was
+asked for, and sentinels up to v0.2.0 asked for a one-byte name by mistake.
 
 **Log filters** keep lines about association, authentication, disconnection
 reasons, firmware errors, driver resets, DHCP, link up/down and carrier. They
