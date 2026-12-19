@@ -463,6 +463,11 @@ func runSentinel(args []string, stderr io.Writer) error {
 		if runtime.GOOS == "linux" {
 			sources = append(sources, &sentinel.PortWatch{Log: log, Ifaces: ifaces.System().List, Listen: portlisten.Listen, Only: link.Only})
 		}
+		// Join phases come from the system's wpa_supplicant, which is
+		// Linux's (docs/04); Windows has its own (docs/13).
+		if runtime.GOOS == "linux" && link.WiFi != nil {
+			sources = append(sources, &sentinel.JoinWatch{Log: log, Radios: link.WiFi.Interfaces, Only: link.Only, LocalDir: *state})
+		}
 	}
 
 	id, err := sentinel.LoadIdentity(*state)
