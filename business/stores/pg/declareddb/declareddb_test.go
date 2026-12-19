@@ -467,6 +467,46 @@ func TestDriftOpensAndClears(t *testing.T) {
 	}
 }
 
+// A scan that lacks the network its own radio is associated with didn't
+// listen, as brcmfmac's didn't on sentinels up to v0.2.0: it can't say a
+// declared network wasn't heard (#75). A scan that hears its own network
+// can.
+func TestAScanWithoutItsOwnNetworkProvesNothing(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	t0 := f.now
+
+	doc := declaredbus.Doc{Networks: []declaredbus.Network{
+		{SSID: "a-hall", Security: "wpa3-sae", PMF: "required"},
+		{SSID: "next-door", Security: "wpa2-psk", PMF: "capable"},
+	}}
+	if err := f.declared.SaveDraft(ctx, t0, f.owner, f.access, f.site.ID, 0, doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.declared.Approve(ctx, t0, f.owner, f.access, f.site.ID, "", true); err != nil {
+		t.Fatal(err)
+	}
+
+	f.send(t0.Add(-time.Hour), wire.Item{Kind: "link", Iface: "wlan0", State: jsontext.Value(
+		`{"up":true,"wireless":true,"ssid":"a-hall","bssid":"00:00:5e:00:53:01"}`)})
+	f.send(t0.Add(-5*time.Minute), scanOf())
+	f.send(t0.Add(-time.Minute), scanOf(ap("next-door", "00:00:5e:00:53:10", -60, "wpa2-psk", "capable")))
+	f.check(t0, 0, 0)
+	if got := f.drifts(t0); len(got) != 0 {
+		t.Errorf("drift from scans that missed their own network =\n%s", strings.Join(got, "\n"))
+	}
+
+	// Associated with next-door now, a scan that hears it is complete, and
+	// a-hall's absence from it counts.
+	f.send(t0.Add(time.Minute), wire.Item{Kind: "link", Iface: "wlan0", State: jsontext.Value(
+		`{"up":true,"wireless":true,"ssid":"next-door","bssid":"00:00:5E:00:53:10"}`)})
+	f.send(t0.Add(2*time.Minute), scanOf(ap("next-door", "00:00:5e:00:53:10", -60, "wpa2-psk", "capable")))
+	f.check(t0.Add(3*time.Minute), 1, 0)
+	if got := f.drifts(t0.Add(3 * time.Minute)); !slices.Contains(got, `networks "a-hall" heard: broadcast → not heard in 15 minutes (open)`) {
+		t.Errorf("drift after a complete scan =\n%s", strings.Join(got, "\n"))
+	}
+}
+
 // What a sentinel reports while carried about on a walkabout describes the
 // rooms it passed through, not its place: no drift opens from it, and no
 // network it heard on the way is news.

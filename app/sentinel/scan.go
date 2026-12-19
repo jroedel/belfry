@@ -152,16 +152,26 @@ func (w *ScanWatch) scan(ctx context.Context, name string, force bool) (wire.Ite
 	}
 	failed := false
 	if force || !w.fresh(aps) {
+		began := time.Now()
 		sctx, cancel := context.WithTimeout(ctx, w.ScanTimeout)
 		err := w.WiFi.Scan(sctx, name)
 		cancel()
-		if err != nil {
+		switch {
+		case err != nil:
 			failed = true
 			if ctx.Err() == nil {
 				w.Log.Warn("a scan didn't finish; what was last heard is sent", "iface", name, "err", err)
 			}
-		} else if aps, err = w.WiFi.AccessPoints(name); err != nil {
-			return wire.Item{}, false
+		default:
+			if aps, err = w.WiFi.AccessPoints(name); err != nil {
+				return wire.Item{}, false
+			}
+			if w.heardNothing(name, aps, time.Since(began)) {
+				failed = true
+				w.reportMissing("deaf:"+name, "a scan on "+name+" heard nothing, not even the network it is "+
+					"associated with, so its scans aren't sent: the radio's driver may not be scanning for "+
+					"every network", nil)
+			}
 		}
 	}
 
@@ -193,6 +203,23 @@ func (w *ScanWatch) scan(ctx context.Context, name string, force bool) (wire.Ite
 		return wire.Item{}, false
 	}
 	return wire.Item{Kind: wire.KindScan.String(), Iface: name, APs: body}, true
+}
+
+// heardNothing reports whether a scan of its own, which took took, added
+// nothing while name is associated with a network: nothing in aps was heard
+// during it. A radio associated with an access point hears it, so that scan
+// didn't listen, and its empty list isn't a quiet room. Sent as one, it
+// would tell belfry every declared network had gone (#75). A radio that is
+// associated with nothing may be in a quiet room, and its empty list is
+// sent.
+func (w *ScanWatch) heardNothing(name string, aps []wifi.AP, took time.Duration) bool {
+	// A second's slack for the kernel's "last seen", which is counted from
+	// when the frame arrived, not when the scan ended.
+	if slices.ContainsFunc(aps, func(ap wifi.AP) bool { return ap.Age <= took+time.Second }) {
+		return false
+	}
+	st, err := w.WiFi.Station(name)
+	return err == nil && st.Associated
 }
 
 // fresh reports whether anything in aps was heard within Fresh.

@@ -270,7 +270,7 @@ func (b *Business) checkSite(ctx context.Context, now time.Time, v Version) (ope
 		}
 		checkLinks(&f, v.Doc, links, active)
 		driftPorts(&f, v.Doc, ports, active)
-		checkNetworks(&f, v.Doc, scans)
+		checkNetworks(&f, v.Doc, scans, links)
 		checkProbes(&f, v.Doc.Thresholds.Effective(), obs, now)
 	}
 
@@ -467,6 +467,17 @@ func vlanText(v int) string {
 	return strconv.Itoa(v)
 }
 
+// hearsOwn reports whether a scan heard the network its radio is associated
+// with, by BSSID, or by name where the scan didn't say a BSSID.
+func hearsOwn(aps []observedAP, link observedLink) bool {
+	return slices.ContainsFunc(aps, func(ap observedAP) bool {
+		if link.BSSID != "" && ap.BSSID != "" {
+			return strings.EqualFold(ap.BSSID, link.BSSID)
+		}
+		return link.SSID != "" && ap.SSID == link.SSID
+	})
+}
+
 func orNone(s string) string {
 	if s == "" {
 		return "none"
@@ -476,12 +487,27 @@ func orNone(s string) string {
 
 // checkNetworks compares the declared networks with the last three scan
 // rounds, from every sentinel, and finds names newly heard.
-func checkNetworks(f *findings, doc Doc, scans []ScanRow) {
+//
+// Anything a scan heard counts as heard. Only a scan that is complete can
+// say a network was not heard, and a scan that lacks the network its own
+// radio is associated with isn't: the radio plainly hears that one. That
+// is how a Raspberry Pi's brcmfmac radio scanned on sentinels up to v0.2.0,
+// returning nothing every time, and every declared network drifted to "not
+// heard" (#75).
+func checkNetworks(f *findings, doc Doc, scans []ScanRow, links []LinkRow) {
 	type hearing struct {
 		sentinel uuid.UUID
 		iface    string
 		ap       observedAP
 	}
+	associated := map[string]observedLink{}
+	for _, l := range links {
+		var st observedLink
+		if json.Unmarshal(l.State, &st) == nil && (st.SSID != "" || st.BSSID != "") {
+			associated[l.Sentinel.String()+"|"+l.Iface] = st
+		}
+	}
+
 	var heardAll []hearing
 	var lastScan *ScanRow
 	for i, s := range scans {
@@ -489,7 +515,9 @@ func checkNetworks(f *findings, doc Doc, scans []ScanRow) {
 		if json.Unmarshal(s.APs, &aps) != nil {
 			continue
 		}
-		lastScan = &scans[i]
+		if st, ok := associated[s.Sentinel.String()+"|"+s.Iface]; !ok || hearsOwn(aps, st) {
+			lastScan = &scans[i]
+		}
 		for _, ap := range aps {
 			heardAll = append(heardAll, hearing{s.Sentinel, s.Iface, ap})
 		}
@@ -508,10 +536,6 @@ func checkNetworks(f *findings, doc Doc, scans []ScanRow) {
 		for _, field := range fields {
 			f.declared[id(PartNetworks, key, field)] = values[field]
 		}
-		if lastScan == nil {
-			continue
-		}
-
 		var heard []hearing
 		for _, h := range heardAll {
 			if h.ap.SSID == n.SSID {
@@ -523,11 +547,14 @@ func checkNetworks(f *findings, doc Doc, scans []ScanRow) {
 				item: label(n.SSID), field: field, declared: declared, observed: observed})
 		}
 
-		f.evaluated[id(PartNetworks, key, "heard")] = true
 		if len(heard) == 0 {
-			diff(hearing{sentinel: lastScan.Sentinel, iface: lastScan.Iface}, "heard", "broadcast", "not heard in 15 minutes")
+			if lastScan != nil {
+				f.evaluated[id(PartNetworks, key, "heard")] = true
+				diff(hearing{sentinel: lastScan.Sentinel, iface: lastScan.Iface}, "heard", "broadcast", "not heard in 15 minutes")
+			}
 			continue
 		}
+		f.evaluated[id(PartNetworks, key, "heard")] = true
 		for _, field := range fields {
 			f.evaluated[id(PartNetworks, key, field)] = true
 		}

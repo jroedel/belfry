@@ -64,6 +64,7 @@ type observedLink struct {
 	VLAN      int      `json:"vlan"`
 	Wireless  bool     `json:"wireless"`
 	SSID      string   `json:"ssid"`
+	BSSID     string   `json:"bssid"`
 	Band      string   `json:"band"`
 }
 

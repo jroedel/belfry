@@ -115,3 +115,31 @@ func TestAFailedScanSendsNothing(t *testing.T) {
 		t.Error("a failed scan with recent results sent nothing; want what was last heard")
 	}
 }
+
+// A scan of its own that heard nothing, not even the network the radio is
+// associated with, didn't listen (brcmfmac asked for the wrong SSID): it
+// sends nothing rather than tell belfry every network has gone (#75). Not
+// associated, the same empty air is believed.
+func TestAScanThatHeardNothingWhileAssociatedSendsNothing(t *testing.T) {
+	stale := []wifi.AP{ap("HOME-MAIN", "00:00:5e:00:53:1a", 5180, -61, 50*time.Minute)}
+	w, radio := scanRig(stale, stale)
+	radio.stations = map[string]wifi.Station{"wlan0": {Iface: "wlan0", Associated: true, SSID: "HOME-MAIN", BSSID: "00:00:5e:00:53:1a"}}
+	if item, ok := w.scan(t.Context(), "wlan0", true); ok || radio.scans != 1 {
+		t.Errorf("scan = %+v, %v after %d scans; want one scan and nothing sent", item, ok, radio.scans)
+	}
+	if !w.missing["deaf:wlan0"] {
+		t.Error("nothing was said in the journal")
+	}
+
+	// Once it hears its own network again, what it heard is sent.
+	radio.afterScan["wlan0"] = []wifi.AP{ap("HOME-MAIN", "00:00:5e:00:53:1a", 5180, -60, 0)}
+	if _, ok := w.scan(t.Context(), "wlan0", true); !ok {
+		t.Error("a scan that heard its network sent nothing")
+	}
+
+	radio.stations = nil
+	radio.afterScan["wlan0"] = stale
+	if _, ok := w.scan(t.Context(), "wlan0", true); !ok {
+		t.Error("a radio associated with nothing sent nothing; want the empty air")
+	}
+}
