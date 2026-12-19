@@ -70,6 +70,15 @@ type targetState struct {
 	fails   int
 	failing bool
 	portal  bool
+
+	// failingOn is the interface the probe.failing event named, which
+	// probe.recovered names again. belfry keys a probe's episode by
+	// interface, probe and target, so the recovery has to name the
+	// failure's interface to end it. The two can differ: a probe that
+	// failed with no route at all (the link not up yet after a reboot)
+	// has no interface, and recovers on wlan0 once there is one. Named
+	// apart, the failure's alert never cleared (#76).
+	failingOn string
 }
 
 func (p *Prober) Name() string { return "probes" }
@@ -158,7 +167,7 @@ func (p *Prober) Run(ctx context.Context, emit func(wire.Item)) error {
 			return
 		}
 		gw.add(ms(took))
-		p.succeeded(emit, "gw", gatewayTarget, r.Iface)
+		p.succeeded(emit, "gw", gatewayTarget)
 	}
 
 	round := func() {
@@ -272,7 +281,7 @@ func (p *Prober) clock(ctx context.Context, emit func(wire.Item), iface string) 
 				p.failed(emit, "ntp", server, iface, err)
 				return
 			}
-			p.succeeded(emit, "ntp", server, iface)
+			p.succeeded(emit, "ntp", server)
 
 			var s samples
 			s.add(ms(res.Offset))
@@ -292,7 +301,7 @@ func (p *Prober) result(ctx context.Context, emit func(wire.Item), probe, target
 		p.failed(emit, probe, target, iface, err)
 		return
 	}
-	p.succeeded(emit, probe, target, iface)
+	p.succeeded(emit, probe, target)
 
 	var s samples
 	s.add(ms(took))
@@ -317,7 +326,7 @@ func (p *Prober) failed(emit func(wire.Item), probe, target, iface string, err e
 	st.fails++
 	now := st.fails == failAfter
 	if now {
-		st.failing = true
+		st.failing, st.failingOn = true, iface
 	}
 	p.mu.Unlock()
 
@@ -327,16 +336,17 @@ func (p *Prober) failed(emit func(wire.Item), probe, target, iface string, err e
 }
 
 // succeeded clears the count, and reports probe.recovered for a target
-// that was failing.
-func (p *Prober) succeeded(emit func(wire.Item), probe, target, iface string) {
+// that was failing, on the interface its failure was reported on rather
+// than the one it answered on (targetState.failingOn).
+func (p *Prober) succeeded(emit func(wire.Item), probe, target string) {
 	p.mu.Lock()
 	st := p.target(probe, target)
-	was := st.failing
-	st.fails, st.failing = 0, false
+	was, on := st.failing, st.failingOn
+	st.fails, st.failing, st.failingOn = 0, false, ""
 	p.mu.Unlock()
 
 	if was {
-		emit(event("probe.recovered", target, iface, map[string]string{"probe": probe}))
+		emit(event("probe.recovered", target, on, map[string]string{"probe": probe}))
 	}
 }
 

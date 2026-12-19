@@ -161,11 +161,13 @@ func TestAProbeAlertWaitsAndClears(t *testing.T) {
 		failing(f.now, "eth0", "gateway", "gw"),
 		failing(f.now, "eth0", "192.0.2.53", "dns"))
 
-	f.evaluate(4*time.Minute, 0, 0)
-	f.evaluate(5*time.Minute, 1, 0)
-	f.evaluate(9*time.Minute, 0, 0)
-	f.evaluate(10*time.Minute, 1, 0)
-	f.evaluate(11*time.Minute, 0, 0)
+	for _, step := range []struct {
+		at              time.Duration
+		opened, cleared int
+	}{{4 * time.Minute, 0, 0}, {5 * time.Minute, 1, 0}, {9 * time.Minute, 0, 0}, {10 * time.Minute, 1, 0}, {11 * time.Minute, 0, 0}} {
+		f.report(s, f.now.Add(step.at)) // the heartbeat
+		f.evaluate(step.at, step.opened, step.cleared)
+	}
 
 	got := f.list()
 	if len(got) != 2 || got[0].SentinelName != "a-hall" || got[0].State() != alertbus.StateOpen ||
@@ -183,10 +185,66 @@ func TestAProbeAlertWaitsAndClears(t *testing.T) {
 
 	// The same probe failing again is a new episode's alert.
 	f.report(s, f.now.Add(13*time.Minute), failing(f.now.Add(13*time.Minute), "eth0", "192.0.2.53", "dns"))
+	f.report(s, f.now.Add(23*time.Minute))
 	f.evaluate(23*time.Minute, 1, 0)
 	if n := len(f.list()); n != 3 {
 		t.Errorf("%d alerts; want 3", n)
 	}
+}
+
+// A failure is measured up to when belfry last heard the sentinel, so a
+// recovery still in its outbox doesn't leave an alert behind (#77).
+func TestAProbeAlertWaitsForTheOutbox(t *testing.T) {
+	f := setup(t)
+	s := f.enrol("a-hall")
+
+	f.report(s, f.now, failing(f.now, "wlan0", "192.0.2.53", "dns"))
+	f.report(s, f.now.Add(8*time.Minute)) // the last batch before it goes quiet
+
+	// Ten minutes after the failure, but belfry has heard only eight of
+	// them, and the sentinel isn't offline yet.
+	f.evaluate(11*time.Minute, 0, 0)
+
+	// The outbox arrives, with the recovery from minute 9.
+	f.report(s, f.now.Add(13*time.Minute), wire.Item{At: f.now.Add(9 * time.Minute), Iface: "wlan0", Target: "192.0.2.53", Type: "probe.recovered", Body: jsontext.Value(`{"probe":"dns"}`)})
+	f.evaluate(13*time.Minute, 0, 0)
+	if n := len(f.list()); n != 0 {
+		t.Errorf("%d alerts; want none", n)
+	}
+
+	// A failure that did last its ten minutes, as far as belfry heard,
+	// still opens one.
+	f.report(s, f.now.Add(14*time.Minute), failing(f.now.Add(14*time.Minute), "wlan0", "192.0.2.53", "dns"))
+	f.report(s, f.now.Add(24*time.Minute))
+	f.evaluate(24*time.Minute, 1, 0)
+}
+
+// A probe that failed with no route, and so on no interface, clears when
+// it recovers on another; one stuck for days clears too (#76).
+func TestAProbeFailingWithNoRouteClears(t *testing.T) {
+	f := setup(t)
+	s := f.enrol("a-hall")
+
+	f.report(s, f.now, failing(f.now, "", "192.0.2.53", "dns"), failing(f.now, "", "198.51.100.53", "dns"))
+	f.report(s, f.now.Add(10*time.Minute))
+	f.evaluate(10*time.Minute, 2, 0)
+	if got := f.list(); len(got) != 2 || got[0].Episode != "probe::dns:198.51.100.53" && got[0].Episode != "probe::dns:192.0.2.53" {
+		t.Fatalf("alerts = %+v", got)
+	}
+
+	// Sentinels up to v0.2.0 report the recovery on the interface it
+	// answered on. One target recovers; the other is still failing.
+	f.report(s, f.now.Add(11*time.Minute), wire.Item{At: f.now.Add(11 * time.Minute), Iface: "wlan0", Target: "192.0.2.53", Type: "probe.recovered", Body: jsontext.Value(`{"probe":"dns"}`)})
+	f.evaluate(11*time.Minute, 0, 1)
+
+	// Long after the day the sweep reads, the other's recovery still
+	// clears it.
+	later := 10 * 24 * time.Hour
+	if err := f.sentinels.KeepPartitions(t.Context(), f.now.Add(later)); err != nil {
+		t.Fatal(err)
+	}
+	f.report(s, f.now.Add(later), wire.Item{At: f.now.Add(later), Iface: "wlan0", Target: "198.51.100.53", Type: "probe.recovered", Body: jsontext.Value(`{"probe":"dns"}`)})
+	f.evaluate(later, 0, 1)
 }
 
 // An offline sentinel's alert is urgent when nothing else at the site is
@@ -345,6 +403,7 @@ func TestRules(t *testing.T) {
 
 	s := f.enrol("a-hall")
 	f.report(s, f.now, failing(f.now, "eth0", "gateway", "gw"))
+	f.report(s, f.now.Add(21*time.Minute)) // the heartbeat
 	f.evaluate(20*time.Minute, 0, 0)
 
 	if err := f.alerts.SetRules(ctx, f.now, f.owner, f.access, f.site.ID, nil); err != nil {

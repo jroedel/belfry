@@ -75,6 +75,7 @@ func TestAMessageWhenAnAlertOpensAndClears(t *testing.T) {
 	s := f.enrol("a-hall")
 	f.report(s, f.now, failing(f.now, "eth0", "http://www.example.org/204", "http"))
 
+	f.report(s, f.now.Add(10*time.Minute)) // the heartbeat
 	f.evaluate(10*time.Minute, 1, 0)
 	msgs := f.notify(10*time.Minute, 1)
 	m := msgs[0]
@@ -105,6 +106,7 @@ func TestReminders(t *testing.T) {
 	f.report(s, f.now,
 		failing(f.now, "eth0", "gateway", "gw"),
 		failing(f.now, "eth0", "192.0.2.53", "dns"))
+	f.report(s, f.now.Add(10*time.Minute)) // the heartbeat
 	f.evaluate(10*time.Minute, 2, 0)
 	f.notify(10*time.Minute, 2)
 
@@ -168,6 +170,7 @@ func TestViewersAndQuietHours(t *testing.T) {
 	}
 
 	f.report(s, f.now, failing(f.now, "eth0", "gateway", "gw"))
+	f.report(s, f.now.Add(5*time.Minute)) // the heartbeat
 	f.evaluate(5*time.Minute, 1, 0)
 	msgs := f.notify(5*time.Minute, 1)
 	if msgs[0].To != "viewer@example.org" || strings.Contains(msgs[0].Text, "token=") {
@@ -192,6 +195,7 @@ func TestViewersAndQuietHours(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.report(s, f.now.Add(2*time.Hour), failing(f.now.Add(2*time.Hour), "eth0", "192.0.2.53", "dns"))
+	f.report(s, f.now.Add(2*time.Hour+10*time.Minute)) // the heartbeat
 	f.evaluate(2*time.Hour+10*time.Minute, 1, 0)
 	if msgs := f.notify(2*time.Hour+10*time.Minute, 1); msgs[0].To != "viewer@example.org" {
 		t.Errorf("after the owner unsubscribed, the message went to %q", msgs[0].To)
@@ -230,6 +234,7 @@ func TestTheAcknowledgeLink(t *testing.T) {
 	f.report(s, f.now,
 		failing(f.now, "eth0", "gateway", "gw"),
 		wire.Item{At: f.now, Type: "sentinel.update_rolled_back", Body: jsontext.Value(`{"from":"v0.1.0","to":"v0.1.1"}`)})
+	f.report(s, f.now.Add(5*time.Minute)) // the heartbeat
 	f.evaluate(5*time.Minute, 2, 0)
 	msgs := f.notify(5*time.Minute, 4)
 
@@ -294,6 +299,7 @@ func TestAnOldAlertIsNotMailed(t *testing.T) {
 	f := setup(t)
 	s := f.enrol("a-hall")
 	f.report(s, f.now, failing(f.now, "eth0", "gateway", "gw"))
+	f.report(s, f.now.Add(5*time.Minute)) // the heartbeat
 	f.evaluate(5*time.Minute, 1, 0)
 	f.notify(25*time.Hour, 0)
 	f.notify(25*time.Hour+time.Minute, 0)

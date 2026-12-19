@@ -132,11 +132,31 @@ func (e *evaluation) offline(ctx context.Context) error {
 
 // probes: a probe.failing episode lasting long enough; clears on
 // probe.recovered.
+//
+// How long it has lasted is measured up to when belfry last heard the
+// sentinel, not up to now (#77). A sentinel whose link is poor stops
+// reaching belfry for minutes at a time; its probes fail and recover on
+// the box, and the recovery waits in its outbox. Measured up to now, the
+// failure outlasted its minutes while belfry simply hadn't been told it
+// was over, and an alert opened to clear a minute later when the outbox
+// arrived: two mails for nothing. The outbox delivers oldest first, up to
+// 500 items a batch, so the batch that brings belfry up to date brings the
+// recovery with it. A sentinel that goes quiet for good is the offline
+// rule's.
 func (e *evaluation) probes(ctx context.Context) error {
 	latest, err := e.b.storer.LatestInEpisodes(ctx, "probe:", e.now.Add(-24*time.Hour))
 	if err != nil {
 		return fmt.Errorf("reading probe episodes: %w", err)
 	}
+	ss, err := e.b.storer.Sentinels(ctx)
+	if err != nil {
+		return fmt.Errorf("reading sentinels: %w", err)
+	}
+	lastSeen := map[uuid.UUID]time.Time{}
+	for _, s := range ss {
+		lastSeen[s.ID] = s.LastSeenAt
+	}
+
 	for _, ev := range latest {
 		if ev.Type != "probe.failing" {
 			e.clear(ctx, RuleProbeFailing, ev.SentinelID, ev.Episode)
@@ -148,7 +168,11 @@ func (e *evaluation) probes(ctx context.Context) error {
 		if probe == "gw" {
 			after = time.Duration(r.GatewayMinutes) * time.Minute
 		}
-		if !r.Probe || e.now.Sub(ev.At) < after {
+		known := e.now
+		if seen, ok := lastSeen[ev.SentinelID]; ok && seen.Before(known) {
+			known = seen
+		}
+		if !r.Probe || known.Sub(ev.At) < after {
 			continue
 		}
 		e.raise(ctx, Alert{
@@ -156,7 +180,37 @@ func (e *evaluation) probes(ctx context.Context) error {
 			Episode: ev.Episode, Summary: probeSummary(ev, probe), LastEventAt: ev.At,
 		})
 	}
-	return nil
+	return e.probesWithNoRoute(ctx)
+}
+
+// probesWithNoRoute clears a probe alert whose failure named no interface
+// once the probe has recovered on any interface since (#76).
+//
+// A probe that fails while the sentinel has no route at all names no
+// interface: its episode is "probe::dns:192.0.2.53". Sentinels up to
+// v0.2.0 reported its recovery on the interface it answered on,
+// "probe:wlan0:dns:192.0.2.53", a different episode, so the alert waited
+// for a recovery that would never come under its own key. Later sentinels
+// name the failure's interface again, but those already in the field don't
+// until they update, and the alerts already stuck have only that other
+// episode's recovery to go by. It is looked for without the day's limit:
+// they have been open for longer than a day.
+func (e *evaluation) probesWithNoRoute(ctx context.Context) error {
+	var errs []error
+	for _, a := range e.open {
+		rest, ok := strings.CutPrefix(a.Episode, "probe::")
+		if a.Rule != RuleProbeFailing || !ok {
+			continue
+		}
+		recovered, err := e.b.storer.RecoveredSince(ctx, a.SentinelID, ":"+rest, a.LastEventAt)
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("reading a probe's recovery: %w", err))
+		case recovered:
+			e.clear(ctx, RuleProbeFailing, a.SentinelID, a.Episode)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func probeSummary(ev Event, probe string) string {

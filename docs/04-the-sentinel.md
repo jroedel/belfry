@@ -154,7 +154,10 @@ own, and otherwise the server as the site's settings name it. A probe that
 answers adds a time in milliseconds; one that doesn't adds nothing, and
 three failures in a row make a **`probe.failing`** event for that target
 (half a minute for the gateway, three minutes for the rest), with the
-error in its body. The next answer makes **`probe.recovered`**. An HTTP
+error in its body. The next answer makes **`probe.recovered`**, on the
+interface the failure named, so the two share an episode: a probe that
+failed before there was any route names none, and its recovery names none
+either. An HTTP
 address that answers anything but 204 is a failure too, and the first such
 answer is a **`probe.captive_portal`** event with the status and where a
 redirect pointed; it isn't repeated while it lasts. A DNS answer that is
