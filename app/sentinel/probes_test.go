@@ -183,3 +183,26 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// A probe that failed with no route recovers under the failure's empty
+// interface, not the one it answered on, so belfry's episode for it ends
+// (#76).
+func TestARecoveryNamesTheFailuresInterface(t *testing.T) {
+	p := &Prober{Log: slog.New(slog.DiscardHandler)}
+	p.defaults()
+	var c collector
+	for range failAfter {
+		p.failed(c.emit, "dns", "192.0.2.53", "", errors.New("network is unreachable"))
+	}
+	p.succeeded(c.emit, "dns", "192.0.2.53")
+	p.failed(c.emit, "dns", "192.0.2.53", "wlan0", errors.New("timeout"))
+	p.succeeded(c.emit, "dns", "192.0.2.53")
+
+	failing, recovered := c.find("event", "probe.failing", "192.0.2.53"), c.find("event", "probe.recovered", "192.0.2.53")
+	if len(failing) != 1 || len(recovered) != 1 {
+		t.Fatalf("%d failing and %d recovered; want one of each", len(failing), len(recovered))
+	}
+	if failing[0].Iface != "" || recovered[0].Iface != "" {
+		t.Errorf("failing on %q, recovered on %q; want both on the failure's (none)", failing[0].Iface, recovered[0].Iface)
+	}
+}

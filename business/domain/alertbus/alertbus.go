@@ -115,6 +115,10 @@ type Storer interface {
 	LatestInEpisodes(ctx context.Context, prefix string, since time.Time) ([]Event, error)
 	// EventsOfType is every event of these types since since.
 	EventsOfType(ctx context.Context, types []string, since time.Time) ([]Event, error)
+	// RecoveredSince reports whether the sentinel said probe.recovered
+	// after since in an episode whose key ends with suffix
+	// (":dns:192.0.2.53"), on any interface.
+	RecoveredSince(ctx context.Context, sentinel uuid.UUID, suffix string, since time.Time) (bool, error)
 
 	// SiteRules is each site's rules that aren't the defaults; Rules one
 	// site's, nil for the defaults.

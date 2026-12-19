@@ -131,13 +131,20 @@ state ([06](06-sites-and-declared-state.md)).
   following events as they arrive, because a sentinel's outbox can deliver an
   hour-old event after an outage. So an alert opens within about a minute of
   its rule being met, and the probe rule counts its minutes from the event's
-  own time.
+  own time **up to when belfry last heard the sentinel**, not up to now. A
+  sentinel whose link is poor goes quiet for minutes at a time, and the
+  `probe.recovered` it has already made waits in its outbox; counted up to
+  now, the failure would outlast its minutes only because belfry hadn't been
+  told it was over. A sentinel that stays quiet is the offline rule's.
 - **Episodes.** An alert belongs to one rule, one sentinel and one episode:
   `sentinel` for offline, `probe:<iface>:<probe>:<target>` for a probe,
   `joins:<iface>` for joins, `update:<version>` for a rollback, and the
   drift's own `drift:<part>:<item>:<field>` for drift. Only one
   alert per rule, sentinel and episode is open at a time. A probe that
-  recovers and then fails again opens a new alert. A rollback alert opens
+  recovers and then fails again opens a new alert. A probe that failed with
+  no route at all names no interface (`probe::dns:192.0.2.53`); its alert
+  also clears when that probe recovers on any interface, which is how
+  sentinels up to v0.2.0 reported it. A rollback alert opens
   once per version, ever.
 - **States.** An alert is *open*, then *acknowledged* once a site admin
   presses Acknowledge, and *cleared* when its episode ends. Acknowledging
