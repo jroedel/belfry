@@ -12,7 +12,8 @@
     <td>{{if .Urgent}}<strong>Urgent:</strong> {{end}}{{.SentinelName}}: {{.Summary}}<br><span class="muted">{{.Rule}}</span></td>
     <td><span class="status {{.State}}">{{.State}}</span>
       {{if not .AcknowledgedAt.IsZero}}<br><span class="muted">by {{or .AcknowledgedByLabel "someone since removed"}}, {{.AcknowledgedAt.Format "2006-01-02 15:04"}} UTC</span>{{end}}
-      {{if not .ClearedAt.IsZero}}<br><span class="muted">cleared {{.ClearedAt.Format "2006-01-02 15:04"}} UTC</span>{{end}}</td>
+      {{if not .ClearedAt.IsZero}}<br><span class="muted">cleared {{.ClearedAt.Format "2006-01-02 15:04"}} UTC</span>{{end}}
+      {{if .Flaps}}<br><span class="muted">came back {{.Flaps}}× within 15 minutes</span>{{end}}</td>
     <td>{{.OpenedAt.Format "2006-01-02 15:04"}} UTC</td>
     {{if $.Data.Admin}}<td>{{if eq .State.String "open"}}
       <form class="inline" method="post" action="/sites/{{$.Data.Site.ID}}/alerts/{{.ID}}/acknowledge"><button class="link">Acknowledge</button></form>

@@ -163,6 +163,23 @@ func (s *Store) OpenAlert(ctx context.Context, a alertbus.Alert) (bool, error) {
 	return err == nil && tag.RowsAffected() == 1, err
 }
 
+func (s *Store) Reopen(ctx context.Context, r alertbus.Rule, sentinel uuid.UUID, episode string, since, lastEventAt time.Time) (uuid.UUID, bool, error) {
+	var id uuid.UUID
+	err := s.db.QueryRow(ctx, `
+		UPDATE alert SET cleared_at = NULL, cleared_notified_at = NULL, flaps = flaps + 1,
+			last_event_at = greatest(last_event_at, $5)
+		WHERE id = (SELECT id FROM alert WHERE rule = $1 AND sentinel_id = $2 AND episode = $3 AND cleared_at >= $4
+				ORDER BY cleared_at DESC LIMIT 1)
+			AND cleared_at IS NOT NULL
+			AND NOT EXISTS (SELECT 1 FROM alert WHERE rule = $1 AND sentinel_id = $2 AND episode = $3 AND cleared_at IS NULL)
+		RETURNING id`,
+		r.String(), sentinel, episode, since, lastEventAt).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return id, false, nil
+	}
+	return id, err == nil, err
+}
+
 func (s *Store) Ever(ctx context.Context, r alertbus.Rule, sentinel uuid.UUID, episode string) (bool, error) {
 	var ever bool
 	err := s.db.QueryRow(ctx, `
@@ -175,7 +192,7 @@ func (s *Store) Ever(ctx context.Context, r alertbus.Rule, sentinel uuid.UUID, e
 // acknowledged it, for "alert a JOIN sentinel s LEFT JOIN person p".
 const alertColumns = `a.id, a.site_id, a.sentinel_id, s.name, a.rule, a.episode, a.urgent, a.summary,
 	a.opened_at, a.last_event_at, a.acknowledged_at, a.acknowledged_by, coalesce(nullif(p.name, ''), p.email, ''),
-	a.cleared_at, a.reminders, a.notified_at, a.cleared_notified_at`
+	a.cleared_at, a.reminders, a.notified_at, a.cleared_notified_at, a.flaps`
 
 const alertFrom = ` FROM alert a JOIN sentinel s ON s.id = a.sentinel_id LEFT JOIN person p ON p.id = a.acknowledged_by `
 
@@ -189,7 +206,7 @@ func scanAlert(row pgx.Row) (alertbus.Alert, error) {
 	)
 	err := row.Scan(&a.ID, &a.SiteID, &a.SentinelID, &a.SentinelName, &rule, &a.Episode, &a.Urgent, &a.Summary,
 		&a.OpenedAt, &a.LastEventAt, &ackAt, &ackBy, &a.AcknowledgedByLabel,
-		&cleared, &a.Reminders, &notified, &clearedNote)
+		&cleared, &a.Reminders, &notified, &clearedNote, &a.Flaps)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, alertbus.ErrNotFound
 	}

@@ -286,6 +286,7 @@ type Alert struct {
 	AcknowledgedAt string        `json:"acknowledged_at,omitempty"`
 	AcknowledgedBy string        `json:"acknowledged_by,omitempty"`
 	ClearedAt      string        `json:"cleared_at,omitempty"`
+	Flaps          int           `json:"flaps,omitzero" jsonschema:"how many times it cleared and came back within 15 minutes, and so was kept as this one alert"`
 	Observed       AlertObserved `json:"observed"`
 	URL            string        `json:"url"`
 }
@@ -300,6 +301,7 @@ func (a app) alert(al alertbus.Alert) Alert {
 		Rule: al.Rule.String(), Episode: al.Episode, State: al.State().String(), Urgent: al.Urgent,
 		OpenedAt: stamp(al.OpenedAt), LastEventAt: stamp(al.LastEventAt),
 		AcknowledgedAt: stamp(al.AcknowledgedAt), AcknowledgedBy: al.AcknowledgedByLabel, ClearedAt: stamp(al.ClearedAt),
+		Flaps:    al.Flaps,
 		Observed: AlertObserved{Summary: al.Summary},
 		URL:      a.base.JoinPath("sites", al.SiteID.String(), "alerts").String(),
 	}

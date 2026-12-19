@@ -54,16 +54,35 @@ type evaluation struct {
 	errs            []error
 }
 
+// flapWindow is how soon after clearing an alert that would open again
+// continues instead (docs/07, "Noise"), and how long its "cleared" mail
+// waits to be sure it has (notify.go). A marginal link fails and recovers
+// every few minutes; each of those was an alert of its own, and two mails.
+const flapWindow = 15 * time.Minute
+
 func (e *evaluation) raise(ctx context.Context, a Alert) {
 	if _, ok := e.open[key(a.Rule, a.SentinelID, a.Episode)]; ok {
 		return
 	}
-	a.ID = uuid.NewV7()
-	a.OpenedAt = e.now
 	if a.LastEventAt.IsZero() {
 		a.LastEventAt = e.now
 	}
-	ok, err := e.b.storer.OpenAlert(ctx, a)
+
+	id, ok, err := e.b.storer.Reopen(ctx, a.Rule, a.SentinelID, a.Episode, e.now.Add(-flapWindow), a.LastEventAt)
+	switch {
+	case err != nil:
+		e.errs = append(e.errs, fmt.Errorf("reopening an alert: %w", err))
+		return
+	case ok:
+		a.ID = id
+		e.open[key(a.Rule, a.SentinelID, a.Episode)] = a
+		e.b.log.Info("an alert came back", "rule", a.Rule.String(), "sentinel", a.SentinelID.String(), "summary", a.Summary)
+		return
+	}
+
+	a.ID = uuid.NewV7()
+	a.OpenedAt = e.now
+	ok, err = e.b.storer.OpenAlert(ctx, a)
 	switch {
 	case err != nil:
 		e.errs = append(e.errs, fmt.Errorf("opening an alert: %w", err))
@@ -153,8 +172,16 @@ func (e *evaluation) probes(ctx context.Context) error {
 		return fmt.Errorf("reading sentinels: %w", err)
 	}
 	lastSeen := map[uuid.UUID]time.Time{}
+	reporting := map[uuid.UUID]bool{}
 	for _, s := range ss {
 		lastSeen[s.ID] = s.LastSeenAt
+		reporting[s.ID] = s.Health == "reporting"
+	}
+	gatewayFailing := map[string]bool{}
+	for _, ev := range latest {
+		if ev.Type == "probe.failing" && bodyField(ev.Body, "probe") == "gw" {
+			gatewayFailing[ev.SentinelID.String()+"|"+ev.Iface] = true
+		}
 	}
 
 	for _, ev := range latest {
@@ -164,6 +191,14 @@ func (e *evaluation) probes(ctx context.Context) error {
 		}
 		r := e.rulesOf(ev.SiteID)
 		probe := bodyField(ev.Body, "probe")
+		// One cause, one alert (docs/07, "Noise"). With the gateway
+		// unanswered, DNS, DoT, HTTP and NTP over the same interface fail
+		// because it does; with the sentinel silent or offline, the offline
+		// rule speaks for it. Their failures stay in the events, and alert
+		// on their own once the gateway answers or the sentinel is back.
+		if !reporting[ev.SentinelID] || probe != "gw" && gatewayFailing[ev.SentinelID.String()+"|"+ev.Iface] {
+			continue
+		}
 		after := time.Duration(r.OtherMinutes) * time.Minute
 		if probe == "gw" {
 			after = time.Duration(r.GatewayMinutes) * time.Minute
