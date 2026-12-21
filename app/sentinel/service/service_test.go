@@ -475,3 +475,29 @@ func TestInstallLetsTheSentinelSetItsLED(t *testing.T) {
 		t.Errorf("brightness mode %v after uninstall", info.Mode())
 	}
 }
+
+// Where the system's wpa_supplicant lets a group use its control sockets,
+// the service gets that group, so the link radio's join phases are read
+// (#78): on dhcpcd's Wi-Fi they exist nowhere else. A name that isn't a
+// plain group name is never written into the unit.
+func TestInstallGivesTheServiceTheSupplicantsGroup(t *testing.T) {
+	for _, c := range []struct {
+		group string
+		found bool
+		want  string
+	}{
+		{"netdev", true, "SupplementaryGroups=systemd-journal netdev"},
+		{"", false, "SupplementaryGroups=systemd-journal"},
+		{"netdev\nExecStartPre=/bin/false", true, "SupplementaryGroups=systemd-journal"},
+	} {
+		f := newFakeHost(t)
+		f.CtrlGroup = func() (string, bool) { return c.group, c.found }
+		if _, err := f.Install(t.Context(), program(t, "v1")); err != nil {
+			t.Fatal(err)
+		}
+		unit, _ := os.ReadFile(f.file("/etc/systemd/system/sentinel.service"))
+		if !strings.Contains(string(unit), "\n"+c.want+"\n") || strings.Contains(string(unit), "ExecStartPre") {
+			t.Errorf("with the group %q, sentinel.service says:\n%s\nwant %q", c.group, unit, c.want)
+		}
+	}
+}

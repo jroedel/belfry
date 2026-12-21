@@ -185,13 +185,21 @@ when a joined link ends. The address and first traffic are the system's, so
 it has no `dhcp` or `first_traffic` phase. "Network not found", which an
 idle supplicant says after every scan, is a failure only when it ends an
 attempt. Stance radios aren't followed here: the stance reports their joins.
-- **It needs the socket's group.** Whoever may open the control socket may
-  also reconfigure the supplicant, which is more than a passive sentinel
-  should hold, so `sentinel install` doesn't give it
-  ([11](11-install-update-and-releases.md)). Without it, the sentinel says
-  once in its journal that joins on that radio aren't followed, and how to
-  allow it. A supplicant with no control socket (NetworkManager's speaks
-  D-Bus) is said once too.
+- **It needs the socket's group**, and `sentinel install` gives it to the
+  service ([11](11-install-update-and-releases.md)). Whoever may open the
+  control socket may also reconfigure the supplicant, so this is a real
+  grant. It is made because on some systems the socket is the only record
+  of a join: on Raspberry Pi OS, where dhcpcd starts `wpa_supplicant`, it
+  starts it without `-s`, and not one of its lines reaches syslog or the
+  journal, even at debug level. All the system logs is dhcpcd's
+  `carrier lost` and `carrier acquired`; why the link dropped, which access
+  point the supplicant chose next and on which band are only on the socket.
+  **The journal is no fallback for join phases there.**
+- Where the service can't open the socket anyway (installed by an older
+  sentinel, or before the supplicant's folder existed), the sentinel says
+  once in its journal that joins on that radio aren't followed, and that
+  running `sentinel install` again fixes it. A supplicant with no control
+  socket (NetworkManager's speaks D-Bus) is said once too.
 - It tries again each minute, so a supplicant that starts or restarts later
   is followed.
 

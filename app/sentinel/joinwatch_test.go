@@ -140,7 +140,7 @@ func TestJoinsThatCantBeFollowedAreSaidOnce(t *testing.T) {
 	<-done
 
 	out := log.String()
-	if n := strings.Count(out, "joins on wlan0 aren't followed: this user may not open"); n != 1 || !strings.Contains(out, "usermod -aG netdev sentinel") {
+	if n := strings.Count(out, "joins on wlan0 aren't followed: this user may not open"); n != 1 || !strings.Contains(out, "sentinel install again") {
 		t.Errorf("the permission was said %d times; want once, with what to do:\n%s", n, out)
 	}
 	if n := strings.Count(out, "joins on wlan1 aren't followed: no wpa_supplicant control socket"); n != 1 {

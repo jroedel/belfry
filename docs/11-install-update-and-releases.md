@@ -86,13 +86,7 @@ Pi OS Lite (64-bit), or any systemd Linux (Windows:
    mistyped or spent code leaves nothing installed, and then:
    - copies the program to `/opt/sentinel/sentinel`, owned by root;
    - makes the system user `sentinel`, with a group of its own and no
-     login. It doesn't add it to the group that may use the system's own
-     `wpa_supplicant` control socket (`netdev` on Raspberry Pi OS), since
-     that group may reconfigure the system's Wi-Fi as well as listen to it.
-     Without it, the link radio's join phases aren't followed, and the
-     journal says so once ([04](04-the-sentinel.md), "What the join reader
-     sends"). To follow them, a person runs
-     `sudo usermod -aG netdev sentinel && sudo systemctl restart sentinel`;
+     login;
    - gives that user `/var/lib/sentinel` (mode 0700), which holds the
      identity, its keys and the outbox ([05](05-sentinel-protocol.md));
    - writes three systemd units in `/etc/systemd/system`:
@@ -101,6 +95,17 @@ Pi OS Lite (64-bit), or any systemd Linux (Windows:
      starts it at boot, and `sentinel-helper.path` and
      `sentinel-helper.service`, the root helper ([04](04-the-sentinel.md),
      "Running on the box");
+   - runs that service in the group `systemd-journal`, and, where the
+     system's own `wpa_supplicant` lets a group use its control sockets, in
+     that group too: the group of `/run/wpa_supplicant` or
+     `/var/run/wpa_supplicant`, `netdev` on Raspberry Pi OS. That group may
+     reconfigure the system's Wi-Fi as well as listen to it. It is given
+     because on such a system the link radio's join phases exist nowhere
+     else ([04](04-the-sentinel.md), "What the join reader sends"). It is in
+     the unit, not given to the user, so uninstalling takes it away. An
+     update doesn't rewrite the unit, so a sentinel installed by v0.2.0 or
+     earlier gets the group only once `sudo /opt/sentinel/sentinel install`
+     is run again;
    - for each Wi-Fi radio that doesn't carry the box's default route (a
      **stance radio**: on a Pi on Ethernet, `wlan0`), writes
      `/etc/sentinel/wpa_supplicant.conf` and the unit template

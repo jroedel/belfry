@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/user"
 	"strconv"
+	"syscall"
 
 	"github.com/jroedel/belfry/foundation/ifaces"
 	"github.com/jroedel/belfry/foundation/netinfo"
@@ -13,7 +14,28 @@ import (
 
 // Default is this machine.
 func Default() (Host, error) {
-	return Host{Run: oscmd.Exec{}, LookupUser: lookupUser, Chown: os.Lchown, StanceRadios: stanceRadios}, nil
+	return Host{Run: oscmd.Exec{}, LookupUser: lookupUser, Chown: os.Lchown, StanceRadios: stanceRadios, CtrlGroup: ctrlGroup}, nil
+}
+
+// ctrlGroup is the group of the first of OSCtrlDirs there is, when it isn't
+// root's.
+func ctrlGroup() (string, bool) {
+	for _, dir := range OSCtrlDirs {
+		fi, err := os.Stat(dir)
+		if err != nil {
+			continue
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok || st.Gid == 0 {
+			return "", false
+		}
+		g, err := user.LookupGroupId(strconv.Itoa(int(st.Gid)))
+		if err != nil {
+			return "", false
+		}
+		return g.Name, true
+	}
+	return "", false
 }
 
 // stanceRadios are this machine's Wi-Fi interfaces but the one its default
