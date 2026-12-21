@@ -30,6 +30,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jroedel/belfry/foundation/install"
@@ -97,6 +99,12 @@ type Host struct {
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 
+	// CtrlGroup is the group that may use the system's own wpa_supplicant
+	// control sockets (netdev on Raspberry Pi OS), and whether there is
+	// one other than root: the group of the folder they are in, which the
+	// supplicant gives its ctrl_interface GROUP. Nil finds none.
+	CtrlGroup func() (string, bool)
+
 	// StanceRadios finds the Wi-Fi radios to set up for stances
 	// (radios.go): those that don't carry the default route. Nil sets up
 	// none.
@@ -142,7 +150,7 @@ func (h Host) Install(ctx context.Context, self string) (started bool, err error
 	u := h.units()
 	changed := false
 	for _, unit := range []struct{ name, text string }{
-		{UnitService, serviceUnit}, {UnitPath, pathUnit}, {UnitHelper, helperUnit},
+		{UnitService, h.serviceUnit()}, {UnitPath, pathUnit}, {UnitHelper, helperUnit},
 	} {
 		c, err := u.Write(unit.name, []byte(unit.text))
 		if err != nil {
@@ -177,6 +185,41 @@ func (h Host) Install(ctx context.Context, self string) (started bool, err error
 	}
 	return true, nil
 }
+
+// OSCtrlDirs are where a system's own wpa_supplicant keeps its control
+// sockets: ctrl_interface=DIR=/var/run/wpa_supplicant on Raspberry Pi OS
+// and Debian, /run/wpa_supplicant where /var/run isn't its link. The
+// sentinel's join reader looks there, and install gives the service the
+// group of the first there is.
+var OSCtrlDirs = []string{"/run/wpa_supplicant", "/var/run/wpa_supplicant"}
+
+// serviceUnit is the service's unit, with the control sockets' group among
+// its supplementary groups where the system's wpa_supplicant has one.
+//
+// The link radio's join phases (docs/04, R1) exist only on that socket on a
+// Raspberry Pi whose dhcpcd starts wpa_supplicant: it starts it without
+// -s, so not one line reaches syslog or the journal, even at debug level
+// (#78's follow-up, from site A). The socket also lets whoever opens it
+// reconfigure the supplicant, which is why this was first left to a person;
+// without it, the sentinel can't say why a link dropped or changed band,
+// which is the first thing it is for. The group is given in the unit rather
+// than to the user, so it goes with the unit on uninstall, and nothing else
+// running as sentinel has it.
+func (h Host) serviceUnit() string {
+	if h.CtrlGroup == nil {
+		return serviceUnit
+	}
+	group, ok := h.CtrlGroup()
+	if !ok || !groupName.MatchString(group) {
+		return serviceUnit
+	}
+	return strings.Replace(serviceUnit, "SupplementaryGroups=systemd-journal\n",
+		"SupplementaryGroups=systemd-journal "+group+"\n", 1)
+}
+
+// groupName is a group name safe to write into a unit: what useradd
+// accepts, so nothing read from the system can add a line of its own.
+var groupName = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
 // copyBinary puts self at Bin, unless self already is it: running the
 // installed copy's install only refreshes the units.

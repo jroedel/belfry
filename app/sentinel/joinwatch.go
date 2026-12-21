@@ -14,28 +14,25 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jroedel/belfry/app/sentinel/service"
 	"github.com/jroedel/belfry/business/wire"
 	"github.com/jroedel/belfry/foundation/wifi"
 	"github.com/jroedel/belfry/foundation/wpactl"
 )
-
-// OSCtrlDirs are where an operating system's own wpa_supplicant keeps its
-// control sockets: ctrl_interface=DIR=/var/run/wpa_supplicant on Raspberry
-// Pi OS and Debian, /run/wpa_supplicant where /var/run isn't its link.
-var OSCtrlDirs = []string{"/run/wpa_supplicant", "/var/run/wpa_supplicant"}
 
 // JoinWatch is the passive stance's join phases (docs/04, R1): it attaches
 // to the wpa_supplicant the operating system runs for each link radio and
 // reports each join as it happens, with its phases' timings and the
 // reason when one fails or ends.
 //
-// It only listens. But the control socket doesn't tell a listener from a
-// client that reconfigures the supplicant: whoever may open it may do
-// both. So `sentinel install` doesn't give the sentinel's user the
-// socket's group (netdev on Raspberry Pi OS), and where it hasn't been
-// given it by a person, JoinWatch says once in the journal that the join
-// phases aren't read and why, rather than nothing (#78). Before this,
-// nothing read the link radio's joins at all, and nothing said so.
+// It only listens, though the control socket doesn't tell a listener from
+// a client that reconfigures the supplicant. `sentinel install` gives the
+// service the socket's group (netdev on Raspberry Pi OS), since on such a
+// system the socket is the only place a disconnection's reason exists
+// (service.Host.serviceUnit). Where the service runs without it anyway (it
+// was installed before the supplicant's folder existed, or by a sentinel
+// older than v0.3), JoinWatch says once in the journal that the join phases
+// aren't read and why, rather than nothing (#78).
 //
 // A radio whose supplicant has no control socket (NetworkManager's speaks
 // D-Bus) is said once too. Stance radios are not followed here: their
@@ -50,8 +47,8 @@ type JoinWatch struct {
 	Only   []string
 
 	// CtrlDirs are where to look for the supplicant's control sockets, in
-	// order (OSCtrlDirs); LocalDir is where this end's socket is made (the
-	// state directory).
+	// order (service.OSCtrlDirs); LocalDir is where this end's socket is
+	// made (the state directory).
 	CtrlDirs []string
 	LocalDir string
 
@@ -81,7 +78,7 @@ func (w *JoinWatch) defaults() {
 		w.Retry = time.Minute
 	}
 	if w.CtrlDirs == nil {
-		w.CtrlDirs = OSCtrlDirs
+		w.CtrlDirs = service.OSCtrlDirs
 	}
 	if w.Listen == nil {
 		w.Listen = func(ctx context.Context, ctrlDir, iface, localDir string) (JoinEvents, error) {
@@ -157,9 +154,8 @@ func (w *JoinWatch) open(ctx context.Context, iface string) (JoinEvents, bool) {
 	switch {
 	case errors.Is(err, fs.ErrPermission):
 		w.sayOnce("denied:"+iface, slog.LevelWarn, "joins on "+iface+" aren't followed: this user may not open "+
-			filepath.Join(dir, iface)+". Opening it would also let the sentinel reconfigure the system's Wi-Fi, so it isn't "+
-			"given that by default; to follow joins, add the sentinel user to the socket's group (sudo usermod -aG netdev "+
-			"sentinel) and restart the sentinel", "err", err)
+			filepath.Join(dir, iface)+"; run sudo /opt/sentinel/sentinel install again, which gives the service that "+
+			"socket's group", "err", err)
 		return nil, false
 	case err != nil:
 		w.sayOnce("failed:"+iface, slog.LevelWarn, "joins on "+iface+" aren't followed: its wpa_supplicant can't be reached", "err", err)
