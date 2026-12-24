@@ -105,7 +105,7 @@ func (h Host) Update(ctx context.Context) (string, error) {
 	if len(h.Key) == 0 {
 		return "", selfupdate.ErrNoKey
 	}
-	if _, err := os.Stat(h.path(probationFile)); err == nil {
+	if OnProbation(h.Root) {
 		return "", ErrOnProbation
 	}
 	if err := os.MkdirAll(h.path(HelperDir), 0o755); err != nil {
@@ -250,6 +250,14 @@ func (h Host) endProbation(ctx context.Context) {
 	_ = h.units().Ctl(ctx, "stop", rollbackUnit+".timer")
 	os.Remove(h.path(probationFile))
 	os.Remove(h.path(Bin) + ".old")
+}
+
+// OnProbation reports whether an update is installed and not yet kept or
+// rolled back, on the machine under root ("" on a real one). The service
+// can see it as well as the helper: HelperDir is readable.
+func OnProbation(root string) bool {
+	_, err := os.Stat(filepath.Join(root, probationFile))
+	return err == nil
 }
 
 // LastOutcome is how the last update ended, for the service to report.

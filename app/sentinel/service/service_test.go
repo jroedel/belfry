@@ -501,3 +501,79 @@ func TestInstallGivesTheServiceTheSupplicantsGroup(t *testing.T) {
 		}
 	}
 }
+
+// An update replaces the binary alone, so the new one's helper brings the
+// units up to what it writes, and restarts the service only when its own
+// unit changed: asked again, it does nothing. A sentinel installed before
+// #85 gets the supplicant's group this way, without a person.
+func TestARefreshBringsTheUnitsUpToDate(t *testing.T) {
+	f := newFakeHost(t)
+	enrol(t, f)
+	if _, err := f.Install(t.Context(), program(t, "v1")); err != nil {
+		t.Fatal(err)
+	}
+	unit := f.file("/etc/systemd/system/sentinel.service")
+	if b, _ := os.ReadFile(unit); strings.Contains(string(b), "netdev") {
+		t.Fatalf("the old unit already has the group:\n%s", b)
+	}
+
+	// The new version knows the group.
+	f.CtrlGroup = func() (string, bool) { return "netdev", true }
+	service.Ask(f.file(service.StateDir), service.RequestRefresh)
+	before := len(f.rec.Calls())
+	done, _, err := f.Handle(t.Context())
+	if err != nil || !slices.Equal(done, []service.Request{service.RequestRefresh}) {
+		t.Fatalf("handle = %v, %v", done, err)
+	}
+	if got := f.rec.Calls()[before:]; !slices.Equal(got, []string{"systemctl daemon-reload", "systemctl restart sentinel.service"}) {
+		t.Errorf("the refresh ran %v", got)
+	}
+	if b, _ := os.ReadFile(unit); !strings.Contains(string(b), "\nSupplementaryGroups=systemd-journal netdev\n") {
+		t.Errorf("after the refresh, sentinel.service says:\n%s", b)
+	}
+
+	// The restarted service asks again, and nothing happens.
+	service.Ask(f.file(service.StateDir), service.RequestRefresh)
+	before = len(f.rec.Calls())
+	if _, _, err := f.Handle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.rec.Calls()[before:]; len(got) != 0 {
+		t.Errorf("a refresh with nothing to change ran %v", got)
+	}
+}
+
+// While an update is on probation the units stay as they are: the
+// rollback puts back the binary alone, and the old one must still start.
+func TestARefreshWaitsForProbation(t *testing.T) {
+	f := newFakeHost(t)
+	enrol(t, f)
+	if _, err := f.Install(t.Context(), program(t, "v1")); err != nil {
+		t.Fatal(err)
+	}
+	unit := f.file("/etc/systemd/system/sentinel.service")
+	old, _ := os.ReadFile(unit)
+
+	if err := os.MkdirAll(f.file(service.HelperDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.file(service.HelperDir+"/probation.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !service.OnProbation(f.Root) {
+		t.Fatal("OnProbation doesn't see the probation")
+	}
+
+	f.CtrlGroup = func() (string, bool) { return "netdev", true }
+	before := len(f.rec.Calls())
+	changed, err := f.RefreshUnits(t.Context())
+	if changed || !errors.Is(err, service.ErrOnProbation) {
+		t.Errorf("refresh on probation = %v, %v", changed, err)
+	}
+	if got := f.rec.Calls()[before:]; len(got) != 0 {
+		t.Errorf("a refresh on probation ran %v", got)
+	}
+	if now, _ := os.ReadFile(unit); string(now) != string(old) {
+		t.Errorf("a refresh on probation changed the unit:\n%s", now)
+	}
+}

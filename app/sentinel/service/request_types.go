@@ -19,6 +19,9 @@ var (
 	// RequestUpdate installs the release the service has staged in
 	// UpdateDir, after checking it again (update.go).
 	RequestUpdate = newRequest("update")
+	// RequestRefresh rewrites the units as the installed binary would
+	// write them, outside a probation (RefreshUnits).
+	RequestRefresh = newRequest("refresh")
 )
 
 func newRequest(value string) Request {

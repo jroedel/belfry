@@ -32,7 +32,9 @@ import (
 // (service.Host.serviceUnit). Where the service runs without it anyway (it
 // was installed before the supplicant's folder existed, or by a sentinel
 // older than v0.3), JoinWatch says once in the journal that the join phases
-// aren't read and why, rather than nothing (#78).
+// aren't read and why, rather than nothing (#78). The first update check
+// then asks the helper to refresh the units, which gives the group
+// (Runner.askRefresh).
 //
 // A radio whose supplicant has no control socket (NetworkManager's speaks
 // D-Bus) is said once too. Stance radios are not followed here: their
@@ -154,8 +156,8 @@ func (w *JoinWatch) open(ctx context.Context, iface string) (JoinEvents, bool) {
 	switch {
 	case errors.Is(err, fs.ErrPermission):
 		w.sayOnce("denied:"+iface, slog.LevelWarn, "joins on "+iface+" aren't followed: this user may not open "+
-			filepath.Join(dir, iface)+"; run sudo /opt/sentinel/sentinel install again, which gives the service that "+
-			"socket's group", "err", err)
+			filepath.Join(dir, iface)+"; the service gets that socket's group at its first update check, about ten "+
+			"minutes after it starts, or at once if you run sudo /opt/sentinel/sentinel install again", "err", err)
 		return nil, false
 	case err != nil:
 		w.sayOnce("failed:"+iface, slog.LevelWarn, "joins on "+iface+" aren't followed: its wpa_supplicant can't be reached", "err", err)

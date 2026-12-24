@@ -102,10 +102,11 @@ Pi OS Lite (64-bit), or any systemd Linux (Windows:
      reconfigure the system's Wi-Fi as well as listen to it. It is given
      because on such a system the link radio's join phases exist nowhere
      else ([04](04-the-sentinel.md), "What the join reader sends"). It is in
-     the unit, not given to the user, so uninstalling takes it away. An
-     update doesn't rewrite the unit, so a sentinel installed by v0.2.0 or
-     earlier gets the group only once `sudo /opt/sentinel/sentinel install`
-     is run again. **To check it**, look at the service, not the user:
+     the unit, not given to the user, so uninstalling takes it away. A
+     sentinel installed by an earlier version gets the group about 10
+     minutes after it starts the first version that refreshes its units
+     ("Sentinels update themselves", step 10), or at once with
+     `sudo /opt/sentinel/sentinel install`. **To check it**, look at the service, not the user:
      `sudo -u sentinel wpa_cli -i wlan0 status` still answers "Permission
      denied", because the user isn't in the group; the running service is.
      `journalctl -u sentinel | grep "following joins"` shows
@@ -242,6 +243,19 @@ on the box").
    belfry once, as `sentinel.updated` or `sentinel.update_rolled_back`
    with `{"from": …, "to": …}`. belfry then holds a rolled-back version for
    the whole site.
+10. **Bring the units up to date**: an update replaces the binary and
+    nothing else, so a later version that writes `sentinel.service`
+    differently (#85 added the supplicant's group) asks for it. At its
+    first update check of each run, about 10 minutes after it starts, the
+    service drops a `refresh` request, and the helper, which is now the
+    new binary, rewrites the three units as it would write them. If
+    `sentinel.service` changed it reloads systemd and restarts the
+    service once. The run after that asks again and nothing changes, so
+    nothing restarts. The helper refuses while an update is on probation,
+    and the service doesn't ask then, or while a stance runs. The rollback
+    is the old binary and puts back the binary alone, so a unit written
+    during probation could keep the old version from starting, with nobody
+    there to fix it.
 
 Only the installed service of a release build updates itself: a
 development build (`v0.0.0-…`), a build without a release key, or a

@@ -148,20 +148,8 @@ func (h Host) Install(ctx context.Context, self string) (started bool, err error
 	}
 
 	u := h.units()
-	changed := false
-	for _, unit := range []struct{ name, text string }{
-		{UnitService, h.serviceUnit()}, {UnitPath, pathUnit}, {UnitHelper, helperUnit},
-	} {
-		c, err := u.Write(unit.name, []byte(unit.text))
-		if err != nil {
-			return false, fmt.Errorf("writing the unit %s: %w", unit.name, err)
-		}
-		changed = changed || c
-	}
-	if changed {
-		if err := u.Ctl(ctx, "daemon-reload"); err != nil {
-			return false, err
-		}
+	if _, err := h.writeUnits(ctx); err != nil {
+		return false, err
 	}
 
 	if err := u.Ctl(ctx, "enable", "--now", UnitPath); err != nil {
@@ -184,6 +172,53 @@ func (h Host) Install(ctx context.Context, self string) (started bool, err error
 		return false, err
 	}
 	return true, nil
+}
+
+// writeUnits writes the three units as this binary has them, reloads
+// systemd if any changed, and reports whether the service's own did.
+func (h Host) writeUnits(ctx context.Context) (serviceChanged bool, err error) {
+	u := h.units()
+	changed := false
+	for _, unit := range []struct{ name, text string }{
+		{UnitService, h.serviceUnit()}, {UnitPath, pathUnit}, {UnitHelper, helperUnit},
+	} {
+		c, err := u.Write(unit.name, []byte(unit.text))
+		if err != nil {
+			return false, fmt.Errorf("writing the unit %s: %w", unit.name, err)
+		}
+		changed = changed || c
+		serviceChanged = serviceChanged || (c && unit.name == UnitService)
+	}
+	if !changed {
+		return false, nil
+	}
+	return serviceChanged, u.Ctl(ctx, "daemon-reload")
+}
+
+// RefreshUnits is RequestRefresh: it brings the units up to what this
+// binary writes, and restarts the service if its own unit changed. It
+// reports whether it did.
+//
+// An update replaces the binary and nothing else, so a unit that a later
+// version writes differently (#85 added the supplicant's group) would
+// otherwise wait for a person to run install again. The helper runs as the
+// installed binary, which after an update is the new one, so it knows the
+// new units.
+//
+// It does nothing while an update is on probation. The rollback is run by
+// the old binary and puts back the binary alone: a unit the new version
+// wrote, kept through a rollback, could stop the old one from starting,
+// and nobody would come to fix it. Once the new version is kept, its units
+// are as safe as it is.
+func (h Host) RefreshUnits(ctx context.Context) (bool, error) {
+	if OnProbation(h.Root) {
+		return false, fmt.Errorf("the units are left as they are: %w", ErrOnProbation)
+	}
+	changed, err := h.writeUnits(ctx)
+	if err != nil || !changed {
+		return false, err
+	}
+	return true, h.units().Ctl(ctx, "restart", UnitService)
 }
 
 // OSCtrlDirs are where a system's own wpa_supplicant keeps its control
@@ -370,8 +405,13 @@ func (h Host) Handle(ctx context.Context) (done []Request, unknown []string, err
 	case asked[RequestDisable]:
 		return []Request{RequestDisable}, unknown, h.Disable(ctx)
 	case asked[RequestUpdate]:
+		// A refresh asked alongside waits for the service's next run, which
+		// asks again once the update is kept.
 		_, err := h.Update(ctx)
 		return []Request{RequestUpdate}, unknown, err
+	case asked[RequestRefresh]:
+		_, err := h.RefreshUnits(ctx)
+		return []Request{RequestRefresh}, unknown, err
 	}
 	return nil, unknown, nil
 }

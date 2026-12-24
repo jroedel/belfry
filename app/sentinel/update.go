@@ -35,6 +35,10 @@ type Updates struct {
 	// service.LastOutcome outside tests.
 	Last func() (service.Outcome, bool)
 
+	// OnProbation reports whether an update is installed and not yet kept;
+	// service.OnProbation outside tests. Nil never is.
+	OnProbation func() bool
+
 	// First is the wait before the first check, Every the wait between
 	// checks, plus up to Jitter more so a site's sentinels don't all
 	// update together. 10 minutes, 6 hours and 1 hour when zero.
@@ -80,6 +84,7 @@ func (r *Runner) checkUpdate(ctx context.Context) {
 		r.Log.Info("an update check waits: the sentinel is busy")
 		return
 	}
+	r.askRefresh()
 
 	rel, ok, err := u.Checker.Latest(ctx)
 	switch {
@@ -108,6 +113,28 @@ func (r *Runner) checkUpdate(ctx context.Context) {
 		return
 	}
 	r.Log.Info("an update is verified and staged; the helper installs it and restarts this sentinel", "version", rel.Version)
+}
+
+// askRefresh asks the helper, once per run, to bring the units up to what
+// this binary writes (service.RefreshUnits): an update replaces only the
+// binary, and a later version may write its unit differently. The helper
+// restarts the service only if its unit changed, so the run after that
+// asks again and nothing happens.
+//
+// It is asked at the first update check, ten minutes after the start and
+// so well after a new version's probation, and never while the sentinel is
+// busy, since a changed unit restarts it. While an update is still on
+// probation it waits for the next check: the helper would refuse.
+func (r *Runner) askRefresh() {
+	u := r.Updates
+	if r.refreshed.Load() || (u.OnProbation != nil && u.OnProbation()) {
+		return
+	}
+	if err := service.Ask(r.Dir, service.RequestRefresh); err != nil {
+		r.Log.Warn("the helper couldn't be asked to bring the units up to date; the next run asks again", "err", err)
+		return
+	}
+	r.refreshed.Store(true)
 }
 
 // markHealthy writes the healthy marker, once per run, when belfry has

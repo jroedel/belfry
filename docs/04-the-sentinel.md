@@ -203,8 +203,11 @@ attempt. Stance radios aren't followed here: the stance reports their joins.
   **The journal is no fallback for join phases there.**
 - Where the service can't open the socket anyway (installed by an older
   sentinel, or before the supplicant's folder existed), the sentinel says
-  once in its journal that joins on that radio aren't followed, and that
-  running `sentinel install` again fixes it. A supplicant with no control
+  once in its journal that joins on that radio aren't followed. Its first
+  update check, about 10 minutes after it starts, asks the helper to bring
+  the units up to date, which gives it the group and restarts it
+  ([11](11-install-update-and-releases.md), "Sentinels update themselves",
+  step 10). Running `sentinel install` again does it at once. A supplicant with no control
   socket (NetworkManager's speaks D-Bus) is said once too.
 - It tries again each minute, so a supplicant that starts or restarts later
   is followed.
