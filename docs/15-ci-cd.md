@@ -113,7 +113,19 @@ one after another took four and a half to six.
 - **`check` is a gate.** It is the job the ruleset on `main` requires, by
   name, along with `windows`. It runs after the four Linux jobs and passes
   only if all of them did. It runs even when one fails (`if: always()`),
-  because GitHub counts a skipped required check as passed.
+  because GitHub counts a job skipped by its `if`, or by a failed job it
+  needs, as passed.
+- **A docs-only pull request runs no checks, and passes.** The first job,
+  `changes`, compares the pull request's base and head with `git diff`. If
+  every changed file ends in `.md`, `test`, `lint`, `build`, `scripts` and
+  `windows` are skipped, which counts as passed, and `check` passes. It
+  accepts a skipped job only when `changes` itself succeeded and found no
+  code. A push to `main` and a dispatch always count as code. The workflow
+  has no path filter: a workflow that a filter keeps from starting reports
+  no checks at all, and the required ones then wait for good, so the pull
+  request can never merge. That is a different thing from a skipped job,
+  and it stuck #89 (#90). `scripts/workflow-names-test.sh` fails if a path
+  filter comes back.
 - **The Go caches move.** Each job restores the newest module and build
   cache saved by a push to `main`, and a push to `main` saves a new one,
   keyed on the commit. Pull requests read them and save none. setup-go's

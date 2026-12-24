@@ -29,13 +29,15 @@
 name: CI
 
 on:
-  # A pull request that changes only prose skips CI: no Markdown file is
-  # built into either binary or read by a test. GitHub skips only when EVERY
-  # changed file matches, so a pull request that also touches anything else
-  # runs in full.
+  # Every pull request starts this workflow, a docs-only one too. A path
+  # filter here once skipped a pull request that changed only Markdown, and
+  # a workflow that never starts reports no checks at all: the ruleset's
+  # required `check` and `windows` then wait for good, and the pull request
+  # can't merge (#90). GitHub counts a *job* skipped by its `if` as passed,
+  # but not a workflow that a filter kept from starting. So the skipping is
+  # done inside the run, by the `changes` job below.
+  # scripts/workflow-names-test.sh fails if a filter comes back.
   pull_request:
-    paths-ignore:
-      - "**/*.md"
 
   # No filter here, on purpose. A deploy that sees a newer commit on main
   # stands down and leaves its change to that commit's deploy (scripts/
@@ -61,6 +63,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether a pull request changes anything but prose. No Markdown file is
+  # built into either binary or read by a test, so a pull request that
+  # changes only `.md` files has nothing for the other jobs to check: they
+  # are skipped, which GitHub counts as passed, and `check` passes for it.
+  # A push to main and a dispatch always count as code. Anything this job
+  # can't tell counts as code too: it errs towards running.
+  #
+  # Plain git rather than a paths-filter action, so there is no third-party
+  # code to pin for it. The checkout is of the merge commit, with history,
+  # so the pull request's base and head are both there to compare.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+
+      - name: does it change anything but Markdown
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only "$BASE...$HEAD")
+            echo "$files"
+            if [ -n "$files" ] && ! grep -qv '\.md$' <<< "$files"; then
+              code=false
+            fi
+          fi
+          echo "code: $code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   # The unit tests, with the race detector, against a real Postgres, because
   # what the store tests check is SQL only Postgres runs (foundation/pgdb/
   # pgtest). REQUIRE_TEST_DATABASE makes a database that does not answer a
@@ -71,6 +113,8 @@ jobs:
   # shards its tests because its suite was six CPU-minutes; when this one
   # becomes the slowest job, that is the next step.
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -147,6 +191,8 @@ jobs:
 
   # go.mod tidy, vet for Linux and Windows, gofmt, and staticcheck.
   lint:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -200,6 +246,8 @@ jobs:
   # Every target system builds, and belfry's release binary, kept for the
   # deploy.
   build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -262,6 +310,8 @@ jobs:
   # what is not Go, though the shell tests build Go fakes and actionlint is
   # a Go tool.
   scripts:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -321,6 +371,8 @@ jobs:
   # for the sentinel's first command, because hashFiles can't be used in a
   # job's own `if`.
   windows:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     timeout-minutes: 20
 
@@ -361,10 +413,16 @@ jobs:
   # reports.
   #
   # `if: always()` is the point of it. Without it, a failed job would make
-  # this one skipped rather than failed, and GitHub counts a skipped
-  # required check as passed: a red run would merge.
+  # this one skipped rather than failed, and GitHub counts a job skipped
+  # this way as passed: a red run would merge.
+  #
+  # A skipped job passes here only when `changes` succeeded and found no
+  # code: a docs-only pull request (#90). If `changes` itself failed, every
+  # job after it is skipped too, and that must not read as green. A skipped
+  # `windows` can't be told apart that way by the ruleset, but this check
+  # fails in that case, and the ruleset requires both.
   check:
-    needs: [test, lint, build, scripts]
+    needs: [changes, test, lint, build, scripts]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -372,9 +430,16 @@ jobs:
     steps:
       - name: every job passed
         env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "test, lint, build, scripts: $RESULTS"
+          echo "changes: $CHANGES (code: $CODE); changes, test, lint, build, scripts: $RESULTS"
+          [ "$CHANGES" = success ] || { echo "the changes job did not pass; its own log says why"; exit 1; }
           for r in $RESULTS; do
-            [ "$r" = success ] || { echo "a job did not pass ($r); its own log says why"; exit 1; }
+            case "$r" in
+            success) ;;
+            skipped) [ "$CODE" = false ] || { echo "a job was skipped though the change has code"; exit 1; } ;;
+            *) echo "a job did not pass ($r); its own log says why"; exit 1 ;;
+            esac
           done
