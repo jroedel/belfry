@@ -98,6 +98,43 @@ func TestNothingNewerAsksNothing(t *testing.T) {
 	}
 }
 
+// The first update check of a run asks the helper to bring the units up to
+// date, once, and not while an update is on probation or the sentinel is
+// busy (service.RefreshUnits).
+func TestTheFirstCheckAsksForTheUnitsOnce(t *testing.T) {
+	asked := func(r *Runner) bool {
+		t.Helper()
+		_, err := os.Stat(filepath.Join(r.Dir, "requests", "refresh"))
+		return err == nil
+	}
+
+	r := updatingRunner(t, "v0.2.0", "v0.2.0")
+	probation := true
+	r.Updates.OnProbation = func() bool { return probation }
+	r.checkUpdate(t.Context())
+	if asked(r) {
+		t.Error("the units were asked for during a probation")
+	}
+
+	probation = false
+	r.checkUpdate(t.Context())
+	if !asked(r) {
+		t.Fatal("the first check after the probation didn't ask for the units")
+	}
+	os.Remove(filepath.Join(r.Dir, "requests", "refresh"))
+	r.checkUpdate(t.Context())
+	if asked(r) {
+		t.Error("the units were asked for twice in one run")
+	}
+
+	busy := updatingRunner(t, "v0.2.0", "v0.2.0")
+	busy.Updates.Busy = func() bool { return true }
+	busy.checkUpdate(t.Context())
+	if asked(busy) {
+		t.Error("a busy sentinel asked for the units, which may restart it")
+	}
+}
+
 func TestUpdateCheckLooksNow(t *testing.T) {
 	r := updatingRunner(t, "v0.1.0", "v0.2.0")
 	if ack := r.askUpdateCheck(wire.Ack{ID: "u"}); !ack.Outcome.IsZero() && !ack.Outcome.Equal(wire.OutcomeDone) {

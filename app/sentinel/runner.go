@@ -97,6 +97,7 @@ type Runner struct {
 
 	updateNow chan struct{}
 	healthy   atomic.Bool
+	refreshed atomic.Bool
 
 	// caps is what the interfaces can do, and capsSent whether belfry has
 	// had it (SetCapabilities); both under mu.

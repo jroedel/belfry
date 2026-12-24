@@ -400,8 +400,9 @@ func selfUpdates() (*sentinel.Updates, string) {
 		return nil, err.Error()
 	}
 	return &sentinel.Updates{
-		Checker: c,
-		Last:    func() (service.Outcome, bool) { return service.LastOutcome("") },
+		Checker:     c,
+		Last:        func() (service.Outcome, bool) { return service.LastOutcome("") },
+		OnProbation: func() bool { return service.OnProbation("") },
 	}, ""
 }
 
