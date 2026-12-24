@@ -105,7 +105,14 @@ Pi OS Lite (64-bit), or any systemd Linux (Windows:
      the unit, not given to the user, so uninstalling takes it away. An
      update doesn't rewrite the unit, so a sentinel installed by v0.2.0 or
      earlier gets the group only once `sudo /opt/sentinel/sentinel install`
-     is run again;
+     is run again. **To check it**, look at the service, not the user:
+     `sudo -u sentinel wpa_cli -i wlan0 status` still answers "Permission
+     denied", because the user isn't in the group; the running service is.
+     `journalctl -u sentinel | grep "following joins"` shows
+     `following joins iface=wlan0 ctrl=/run/wpa_supplicant/wlan0` once it
+     reads the socket, and `grep Groups /proc/$(systemctl show -p MainPID
+     --value sentinel)/status` lists the group's number among the
+     service's;
    - for each Wi-Fi radio that doesn't carry the box's default route (a
      **stance radio**: on a Pi on Ethernet, `wlan0`), writes
      `/etc/sentinel/wpa_supplicant.conf` and the unit template
