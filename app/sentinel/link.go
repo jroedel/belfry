@@ -96,6 +96,39 @@ type watched struct {
 
 	weakSince time.Time
 	weakSaid  bool
+
+	// unreadSince is when the station reads began failing, zero while
+	// they work (holdStation).
+	unreadSince time.Time
+}
+
+// stationHold is how long a link whose station can't be read keeps the
+// network it was last read on.
+const stationHold = time.Minute
+
+// holdStation fills st with the network the link was last read on, when
+// the station read failed but the link still has carrier, and reports
+// whether it did.
+//
+// A failed read is not an answer. brcmfmac's station query is now and then
+// interrupted (GET STA INFO failed, -512, ERESTARTSYS) while the link
+// carries on, and sent as read, that sample was a link with no network: a
+// disconnection and a reconnection ten seconds apart that never happened,
+// in the link's history and in drift (#86). Only a read that works says
+// the link isn't associated. A read that keeps failing for stationHold
+// isn't a hiccup, and the link is sent as it can be read; the journal says
+// once why.
+func (w *LinkWatch) holdStation(name string, iw *watched, st *linkState, err error, now time.Time) bool {
+	if iw.unreadSince.IsZero() {
+		iw.unreadSince = now
+	}
+	prev := iw.state
+	if !st.Carrier || prev.SSID == "" && prev.BSSID == "" || now.Sub(iw.unreadSince) >= stationHold {
+		w.reportMissing("station:"+name, "what "+name+" is attached to can't be read; its link is sent without its network", err)
+		return false
+	}
+	st.SSID, st.BSSID, st.FreqMHz, st.Band, st.Channel = prev.SSID, prev.BSSID, prev.FreqMHz, prev.Band, prev.Channel
+	return true
 }
 
 func (w *LinkWatch) Name() string { return "link" }
@@ -196,25 +229,32 @@ func (w *LinkWatch) sample(emit func(wire.Item), seen map[string]*watched, now t
 			st.Gateway = route.Gateway.String()
 		}
 
-		var sta wifi.Station
-		if info.Wireless && w.WiFi != nil {
-			sta, err = w.WiFi.Station(info.Name)
-			if err != nil {
-				w.reportMissing("station:"+info.Name, "what "+info.Name+" is attached to can't be read", err)
-			}
-			if sta.Associated {
-				st.SSID, st.BSSID, st.FreqMHz = sta.SSID, sta.BSSID, sta.FreqMHz
-				st.Band, st.Channel = wifi.Band(sta.FreqMHz), wifi.Channel(sta.FreqMHz)
-			}
-		}
-
 		iw := seen[info.Name]
 		if iw == nil {
 			iw = &watched{}
 			seen[info.Name] = iw
 		}
+
+		var sta wifi.Station
+		held := false
+		if info.Wireless && w.WiFi != nil {
+			sta, err = w.WiFi.Station(info.Name)
+			switch {
+			case err == nil:
+				iw.unreadSince = time.Time{}
+				if sta.Associated {
+					st.SSID, st.BSSID, st.FreqMHz = sta.SSID, sta.BSSID, sta.FreqMHz
+					st.Band, st.Channel = wifi.Band(sta.FreqMHz), wifi.Channel(sta.FreqMHz)
+				}
+			default:
+				held = w.holdStation(info.Name, iw, &st, err, now)
+			}
+		}
+
 		w.changed(emit, info.Name, iw, st)
-		w.measure(emit, info.Name, iw, st, sta, now)
+		if !held {
+			w.measure(emit, info.Name, iw, st, sta, now)
+		}
 	}
 
 	w.tellCapabilities(caps)

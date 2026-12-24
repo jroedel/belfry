@@ -3,9 +3,11 @@ package sentinel
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"log/slog"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 // fakeWiFi answers from maps the test changes. A scan makes aps what
 // afterScan holds.
 type fakeWiFi struct {
+	stationErr     error
 	stations       map[string]wifi.Station
 	radios         []string
 	aps, afterScan map[string][]wifi.AP
@@ -42,6 +45,9 @@ func (f *fakeWiFi) Radio(name string) (wifi.Radio, error) {
 	return wifi.Radio{Iface: name, Bands: []string{"2.4", "5"}}, nil
 }
 func (f *fakeWiFi) Station(name string) (wifi.Station, error) {
+	if f.stationErr != nil {
+		return wifi.Station{}, f.stationErr
+	}
 	st := f.stations[name]
 	st.Iface = name
 	return st, nil
@@ -310,4 +316,55 @@ func TestCapabilitiesAreToldWhenTheyChange(t *testing.T) {
 	if len(told) != 2 || len(told[1]) != 3 || told[1][2].Iface != "wlan1" {
 		t.Errorf("after a radio was plugged in: %+v", told)
 	}
+}
+
+// A station read that fails while the link has carrier is no answer: the
+// link keeps the network it was last read on, and nothing is sent, for up
+// to a minute (#86). Past that, it is sent as it can be read. A read that
+// works and says it isn't associated is believed at once.
+func TestAFailedStationReadIsNotALinkChange(t *testing.T) {
+	r := newLinkRig(t)
+	r.sample()
+	r.take()
+
+	r.radio.stationErr = errors.New("interrupted system call")
+	for range 5 {
+		r.sample()
+	}
+	if got := r.take(); len(got) != 0 {
+		t.Fatalf("a failed read sent %v; want nothing", kinds(got))
+	}
+	r.radio.stationErr = nil
+	r.sample()
+	if got := r.take(); len(got) != 0 {
+		t.Fatalf("the read working again sent %v; want nothing", kinds(got))
+	}
+
+	// A minute of failures is sent as what can be read.
+	r.radio.stationErr = errors.New("interrupted system call")
+	for range 7 {
+		r.sample()
+	}
+	got := r.take()
+	if len(got) != 1 || got[0].Kind != "link" || strings.Contains(string(got[0].State), "ssid") {
+		t.Fatalf("after a minute of failed reads, sent %v: %s; want the link without its network", kinds(got), stateOf(got))
+	}
+
+	// A read that says it isn't associated is believed at once.
+	r.radio.stationErr = nil
+	r.sample()
+	r.take()
+	r.radio.stations["wlan0"] = wifi.Station{}
+	r.sample()
+	if got := r.take(); len(got) != 1 || strings.Contains(string(got[0].State), "ssid") {
+		t.Errorf("a read saying not associated sent %v: %s", kinds(got), stateOf(got))
+	}
+}
+
+func stateOf(items []wire.Item) string {
+	var out []string
+	for _, it := range items {
+		out = append(out, string(it.State))
+	}
+	return strings.Join(out, " ")
 }

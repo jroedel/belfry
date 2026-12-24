@@ -53,6 +53,12 @@ change shows within ten seconds rather than at once.
 - **Which interfaces**: every one but the loopback and the virtual ones
   (`tailscale*`, `docker*`, `veth*`, `br-*`, `virbr*`), unless
   `sentinel run --iface eth0,wlan0` names them.
+- **A failed read isn't a change.** When the station can't be read (the
+  Raspberry Pi's brcmfmac now and then interrupts the query) but the link
+  still has carrier, the link keeps the network it was last read on, for up
+  to a minute, and that sample adds no signal or rates. Only a read that
+  works says a link isn't associated. Reads that keep failing past the
+  minute send the link without its network, and the journal says so once.
 - **A link item** is sent whenever an interface's state changes, and once
   at start ([05](05-sentinel-protocol.md), "What is sent", for its
   fields).
