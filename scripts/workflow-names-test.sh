@@ -48,4 +48,24 @@ else
 	echo "ok    dependabot-merge.yml leaves out vuln.yml's \"$vuln_job\""
 fi
 
+# A path filter on ci.yml's triggers keeps the workflow from starting at
+# all for a pull request it filters out, and the ruleset's required checks
+# then never report: the pull request can never merge (#90). The skipping is
+# the `changes` job's, inside the run.
+if grep -Eq '^[[:space:]]+paths(-ignore)?:' .github/workflows/ci.yml; then
+	echo "FAIL  ci.yml filters its triggers by path; a pull request it filters out could never merge"
+	status=1
+else
+	echo "ok    ci.yml starts for every pull request"
+fi
+
+# The required check counts a skipped job as passed only after `changes`
+# said there was no code, so it must wait for `changes`.
+if ! grep -Eq '^    needs: \[changes, ' .github/workflows/ci.yml; then
+	echo "FAIL  ci.yml's check doesn't wait for the changes job"
+	status=1
+else
+	echo "ok    ci.yml's check waits for the changes job"
+fi
+
 exit "$status"
