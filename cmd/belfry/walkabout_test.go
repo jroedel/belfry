@@ -208,7 +208,18 @@ func TestAWalkaboutMapsSignalByPlace(t *testing.T) {
 	if resp, _ := s.do("POST", walk+"/tag", url.Values{"place": {"kitchen"}}, owner); resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("tapping after the end = %d", resp.StatusCode)
 	}
-	if tool(t, session, "get_test_run", map[string]any{"site": siteID, "run": runID}, &run); run.Run.State != "finished" {
+	// The page says "Ended" as soon as the stance stops, but the run is
+	// "finished" only once the sentinel's summary has come in through its
+	// outbox, a moment later (sentinelbus.TestRun.State). Waiting for
+	// "Ended" above and asserting "finished" here once was a race that CI
+	// lost now and then (#92), so wait for the state this asserts.
+	for range 300 {
+		if tool(t, session, "get_test_run", map[string]any{"site": siteID, "run": runID}, &run); run.Run.State == "finished" {
+			break
+		}
+		hallWait()
+	}
+	if run.Run.State != "finished" {
 		t.Errorf("the walkabout after its summary is %q; want finished", run.Run.State)
 	}
 
