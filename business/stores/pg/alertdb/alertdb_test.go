@@ -101,6 +101,12 @@ func (f fixture) enrol(name string) sentinelbus.Sentinel {
 // report has s send a batch of items at at.
 func (f fixture) report(s sentinelbus.Sentinel, at time.Time, items ...wire.Item) {
 	f.t.Helper()
+	f.reportFailing(s, at, nil, items...)
+}
+
+// reportFailing is report from a sentinel that also says what is failing.
+func (f fixture) reportFailing(s sentinelbus.Sentinel, at time.Time, failing []wire.FailingProbe, items ...wire.Item) {
+	f.t.Helper()
 	ctx := f.t.Context()
 	cur, err := f.sentinels.Sentinel(ctx, f.access, f.site.ID, s.ID)
 	if err != nil {
@@ -110,7 +116,7 @@ func (f fixture) report(s sentinelbus.Sentinel, at time.Time, items ...wire.Item
 		items[i].Seq = cur.LastSeq + int64(i) + 1
 		items[i].Kind = "event"
 	}
-	b := wire.Batch{Protocol: wire.Protocol, Sentinel: cur.ID.String(), Version: "v0.1.1", Items: items}
+	b := wire.Batch{Protocol: wire.Protocol, Sentinel: cur.ID.String(), Version: "v0.1.1", Items: items, Failing: failing}
 	if _, err := f.sentinels.Ingest(ctx, at, cur, b); err != nil {
 		f.t.Fatal(err)
 	}
@@ -278,6 +284,103 @@ func TestAProbeNoLongerProbedClears(t *testing.T) {
 	f.evaluate(11*time.Minute, 0, 1)
 	f.report(s, f.now.Add(12*time.Minute), stopped(12*time.Minute, "198.51.100.53"))
 	f.evaluate(12*time.Minute, 0, 1)
+}
+
+func failingDNS(since time.Time, iface, target string) wire.FailingProbe {
+	return wire.FailingProbe{Probe: "dns", Target: target, Iface: iface, Since: since}
+}
+
+// A sentinel that crashed while a probe was failing never says it ended.
+// Once it says what is failing now, that alert clears, and stays clear
+// though the episode's last event is still probe.failing; a target that is
+// failing keeps its alert.
+func TestAnAlertFollowsWhatIsFailingNow(t *testing.T) {
+	f := setup(t)
+	s := f.enrol("a-hall")
+	f.report(s, f.now, failing(f.now, "wlan0", "192.0.2.53", "dns"), failing(f.now, "", "198.51.100.53", "dns"), failing(f.now, "wlan0", "203.0.113.53", "dns"))
+	f.report(s, f.now.Add(10*time.Minute))
+	f.evaluate(10*time.Minute, 3, 0)
+
+	// Just restarted, it can't say yet.
+	f.report(s, f.now.Add(20*time.Minute))
+	f.evaluate(20*time.Minute, 0, 0)
+
+	still := []wire.FailingProbe{failingDNS(f.now, "wlan0", "203.0.113.53")}
+	f.reportFailing(s, f.now.Add(23*time.Minute), still)
+	f.evaluate(23*time.Minute, 0, 2)
+	for _, m := range []time.Duration{24, 25, 45} {
+		f.reportFailing(s, f.now.Add(m*time.Minute), still)
+		f.evaluate(m*time.Minute, 0, 0)
+	}
+	open := 0
+	for _, a := range f.list() {
+		if a.State() == alertbus.StateOpen {
+			open++
+		}
+		if a.Flaps != 0 {
+			t.Errorf("%s came back %d times", a.Episode, a.Flaps)
+		}
+	}
+	if open != 1 {
+		t.Errorf("%d alerts open; want the one still failing", open)
+	}
+}
+
+// Silence proves nothing, and neither does a list older than the last
+// batch: a belfry rolled back to before the list moves last_seen_at on and
+// leaves the list behind.
+func TestAStaleListClearsNothing(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	s := f.enrol("a-hall")
+	f.report(s, f.now, failing(f.now, "wlan0", "192.0.2.53", "dns"))
+	f.report(s, f.now.Add(10*time.Minute))
+	f.evaluate(10*time.Minute, 1, 0)
+
+	f.reportFailing(s, f.now.Add(11*time.Minute), []wire.FailingProbe{})
+	if _, err := f.pool.Exec(ctx, "UPDATE sentinel SET last_seen_at = last_seen_at + interval '1 minute' WHERE id = $1", s.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.evaluate(12*time.Minute, 0, 0)
+
+	f.reportFailing(s, f.now.Add(13*time.Minute), []wire.FailingProbe{})
+	for _, m := range []time.Duration{16, 19} {
+		if _, err := f.sentinels.Sweep(ctx, f.now.Add(m*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Offline: its own alert opens, and the probe's stays.
+	f.evaluate(19*time.Minute, 1, 0)
+
+	f.reportFailing(s, f.now.Add(20*time.Minute), []wire.FailingProbe{})
+	f.evaluate(20*time.Minute, 0, 2)
+}
+
+// A gateway that has failed for longer than the day of events belfry reads
+// still speaks for the DNS server behind it, and still opens an alert that
+// is due; a failure not yet old enough waits.
+func TestAFailureOlderThanADayIsStillKnown(t *testing.T) {
+	f := setup(t)
+	s := f.enrol("a-hall")
+	since := f.now.Add(-30 * time.Hour)
+	f.reportFailing(s, f.now, []wire.FailingProbe{
+		{Probe: "gw", Target: "gateway", Iface: "wlan0", Since: since},
+		failingDNS(since, "wlan0", "192.0.2.53"),
+		failingDNS(f.now.Add(-time.Minute), "eth0", "192.0.2.54"),
+	})
+	f.evaluate(0, 1, 0)
+	if got := f.list(); len(got) != 1 || got[0].Summary != "the gateway failing on wlan0" {
+		t.Errorf("alerts = %+v; want the gateway's alone", got)
+	}
+}
+
+// After days offline, the outbox arrives oldest first with the list of
+// what is failing now: a failure in it that has since ended opens nothing.
+func TestABacklogOpensNothingThatIsOver(t *testing.T) {
+	f := setup(t)
+	s := f.enrol("a-hall")
+	f.reportFailing(s, f.now.Add(time.Hour), []wire.FailingProbe{}, failing(f.now, "wlan0", "192.0.2.53", "dns"))
+	f.evaluate(time.Hour, 0, 0)
 }
 
 // An offline sentinel's alert is urgent when nothing else at the site is

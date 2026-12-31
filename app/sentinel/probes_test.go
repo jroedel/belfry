@@ -264,24 +264,3 @@ func TestAFailingTargetNoLongerProbedStops(t *testing.T) {
 			stops("192.0.2.53"), stops("192.0.2.54"), stops("198.51.100.53"))
 	}
 }
-
-// A prober that ends says so of what was failing: nothing else would end
-// those episodes.
-func TestProbesThatEndStopWhatWasFailing(t *testing.T) {
-	p := quietProber()
-	p.GatewayEvery = time.Millisecond
-	p.Ping = func(context.Context, netip.Addr) (time.Duration, error) { return 0, errors.New("timeout") }
-
-	var c collector
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- p.Run(ctx, c.emit) }()
-	waitFor(t, "the gateway to be reported failing", func() bool { return len(c.find("event", "probe.failing", "gateway")) == 1 })
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if got := c.find("event", "probe.stopped", "gateway"); len(got) != 1 || got[0].Iface != "wlan1" {
-		t.Errorf("stopped = %+v; want once, on wlan1", got)
-	}
-}

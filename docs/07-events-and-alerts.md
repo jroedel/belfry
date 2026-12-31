@@ -57,7 +57,7 @@ defaults, and are edited by the site's admins:
 |---|---|---|
 | Sentinel offline | `sentinel.offline` | `sentinel.back` |
 | Join failure loop | 3 or more `join.failed` / post-handshake `join.disconnected` on one sentinel within 10 minutes | 30 minutes without one |
-| Probe failing | a `probe.failing` episode lasts 5 minutes (gateway) or 10 minutes (DNS, DoT, HTTP) | `probe.recovered`, or `probe.stopped` when the sentinel no longer probes it |
+| Probe failing | a `probe.failing` episode lasts 5 minutes (gateway) or 10 minutes (DNS, DoT, HTTP) | `probe.recovered`, `probe.stopped` when the sentinel no longer probes it, or the sentinel no longer lists it as failing |
 | Segmentation broken | `drift.reachability`: something reachable that must not be, or the reverse | the next segmentation run passes |
 | Drift | any other `drift.*` that lasts 30 minutes | the drift clears |
 | Wired link degraded | a `drift.link` on a wired link's speed (below the declared speed) or duplex | the drift clears |
@@ -137,6 +137,14 @@ state ([06](06-sites-and-declared-state.md)).
   `probe.recovered` it has already made waits in its outbox; counted up to
   now, the failure would outlast its minutes only because belfry hadn't been
   told it was over. A sentinel that stays quiet is the offline rule's.
+- **What is failing now.** Each batch lists the probe targets failing at that
+  moment ([05](05-sentinel-protocol.md), "What is sent"). While a sentinel is
+  reporting, that list decides: a probe alert whose episode isn't on it
+  clears, and none opens for one that isn't, whatever its last event said. So
+  an ending lost in a crash or a power cut leaves no alert behind. An episode
+  on the list that began more than a day ago can still open an alert. With no
+  list (a sentinel that just started, or an older one), or while a sentinel
+  is silent or offline, only its events count, and an open alert stays.
 - **Episodes.** An alert belongs to one rule, one sentinel and one episode:
   `sentinel` for offline, `probe:<iface>:<probe>:<target>` for a probe,
   `joins:<iface>` for joins, `update:<version>` for a rollback, and the

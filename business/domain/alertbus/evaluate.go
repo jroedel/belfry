@@ -153,6 +153,13 @@ func (e *evaluation) offline(ctx context.Context) error {
 // probe.recovered, or on probe.stopped when the sentinel no longer probes
 // the target.
 //
+// A reporting sentinel also says, in every batch, what is failing now, and
+// that decides where the two differ: an episode it doesn't list is over,
+// whatever its last event said. Events alone can lose an episode's end,
+// when the sentinel crashes or loses power, and its alert then stayed open
+// for good (#76). A sentinel that is silent, just started or too old to
+// say changes nothing.
+//
 // How long it has lasted is measured up to when belfry last heard the
 // sentinel, not up to now (#77). A sentinel whose link is poor stops
 // reaching belfry for minutes at a time; its probes fail and recover on
@@ -178,15 +185,18 @@ func (e *evaluation) probes(ctx context.Context) error {
 		lastSeen[s.ID] = s.LastSeenAt
 		reporting[s.ID] = s.Health == "reporting"
 	}
+	lists := failingLists(ss)
+	latest = append(latest, listedOnly(ss, lists, latest)...)
+
 	gatewayFailing := map[string]bool{}
 	for _, ev := range latest {
-		if ev.Type == "probe.failing" && bodyField(ev.Body, "probe") == "gw" {
+		if ev.Type == "probe.failing" && !lists.over(ev.SentinelID, ev.Episode) && bodyField(ev.Body, "probe") == "gw" {
 			gatewayFailing[ev.SentinelID.String()+"|"+ev.Iface] = true
 		}
 	}
 
 	for _, ev := range latest {
-		if ev.Type != "probe.failing" {
+		if ev.Type != "probe.failing" || lists.over(ev.SentinelID, ev.Episode) {
 			e.clear(ctx, RuleProbeFailing, ev.SentinelID, ev.Episode)
 			continue
 		}
@@ -216,7 +226,60 @@ func (e *evaluation) probes(ctx context.Context) error {
 			Episode: ev.Episode, Summary: probeSummary(ev, probe), LastEventAt: ev.At,
 		})
 	}
-	return e.probesWithNoRoute(ctx)
+	for _, a := range e.open {
+		if a.Rule == RuleProbeFailing && lists.over(a.SentinelID, a.Episode) {
+			e.clear(ctx, RuleProbeFailing, a.SentinelID, a.Episode)
+		}
+	}
+	return e.probesWithNoRoute(ctx, lists)
+}
+
+// failingNow is what each reporting sentinel that can say says is failing,
+// by episode.
+type failingNow map[uuid.UUID]map[string]bool
+
+func failingLists(ss []SentinelState) failingNow {
+	out := failingNow{}
+	for _, s := range ss {
+		if s.Health != "reporting" || s.Failing == nil {
+			continue
+		}
+		out[s.ID] = map[string]bool{}
+		for _, f := range s.Failing {
+			out[s.ID][f.Episode] = true
+		}
+	}
+	return out
+}
+
+// over reports whether the sentinel says the episode isn't failing now.
+func (n failingNow) over(sentinel uuid.UUID, episode string) bool {
+	list, says := n[sentinel]
+	return says && !list[episode]
+}
+
+// listedOnly is a probe.failing for each episode a sentinel lists that has
+// no event in latest: one failing for longer than the day latest reads.
+func listedOnly(ss []SentinelState, lists failingNow, latest []Event) []Event {
+	seen := map[string]bool{}
+	for _, ev := range latest {
+		seen[ev.SentinelID.String()+"|"+ev.Episode] = true
+	}
+	var out []Event
+	for _, s := range ss {
+		if lists[s.ID] == nil {
+			continue
+		}
+		for _, f := range s.Failing {
+			if seen[s.ID.String()+"|"+f.Episode] {
+				continue
+			}
+			body, _ := json.Marshal(map[string]string{"probe": f.Probe})
+			out = append(out, Event{SentinelID: s.ID, SiteID: s.SiteID, SentinelName: s.Name, Type: "probe.failing",
+				Iface: f.Iface, Target: f.Target, Episode: f.Episode, Body: body, At: f.Since})
+		}
+	}
+	return out
 }
 
 // probesWithNoRoute clears a probe alert whose failure named no interface
@@ -230,12 +293,13 @@ func (e *evaluation) probes(ctx context.Context) error {
 // name the failure's interface again, but those already in the field don't
 // until they update, and the alerts already stuck have only that other
 // episode's recovery to go by. It is looked for without the day's limit:
-// they have been open for longer than a day.
-func (e *evaluation) probesWithNoRoute(ctx context.Context) error {
+// they have been open for longer than a day. A sentinel that says what is
+// failing now has already settled it.
+func (e *evaluation) probesWithNoRoute(ctx context.Context, lists failingNow) error {
 	var errs []error
 	for _, a := range e.open {
 		rest, ok := strings.CutPrefix(a.Episode, "probe::")
-		if a.Rule != RuleProbeFailing || !ok {
+		if a.Rule != RuleProbeFailing || !ok || lists[a.SentinelID] != nil {
 			continue
 		}
 		recovered, err := e.b.storer.RecoveredSince(ctx, a.SentinelID, ":"+rest, a.LastEventAt)
