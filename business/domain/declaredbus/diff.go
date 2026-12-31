@@ -32,7 +32,7 @@ func Diff(a, b Doc) []Change {
 	out = append(out, diffItems(PartLinks, a.Links, b.Links,
 		func(l Link) (uuid.UUID, string) { return l.Sentinel, l.Iface }, linkFields)...)
 	out = append(out, diffItems(PartNetworks, a.Networks, b.Networks,
-		func(n Network) (uuid.UUID, string) { return uuid.UUID{}, n.SSID }, networkFields)...)
+		func(n Network) (uuid.UUID, string) { return uuid.UUID{}, n.SSID }, networkChanges)...)
 
 	for _, name := range b.Neighbours {
 		if !slices.Contains(a.Neighbours, name) {
@@ -167,6 +167,16 @@ func networkFields(n Network) []field {
 	}
 }
 
+// networkChanges is networkFields with the sentinels expected to hear it,
+// by id: a diff names them, and whoever shows it puts their names in.
+func networkChanges(n Network) []field {
+	ids := make([]string, len(n.HeardBy))
+	for i, id := range n.HeardBy {
+		ids[i] = id.String()
+	}
+	return append(networkFields(n), field{"heard by", orNot(strings.Join(ids, ", "))})
+}
+
 func thresholdFields(t Thresholds) []field {
 	e := t.Effective()
 	return []field{
@@ -179,7 +189,8 @@ func thresholdFields(t Thresholds) []field {
 	}
 }
 
-// Fields are an item's fields as text, as the console shows a version.
+// Fields are an item's fields as text, as the console shows a version. A
+// network's leave out HeardBy, which needs the sentinels' names.
 func (l Link) Fields() []Field       { return exported(linkFields(l)) }
 func (n Network) Fields() []Field    { return exported(networkFields(n)) }
 func (t Thresholds) Fields() []Field { return exported(thresholdFields(t)) }

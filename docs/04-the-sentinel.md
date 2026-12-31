@@ -218,7 +218,8 @@ most of them need the declared state, which only belfry holds
 whole; belfry finds a network name heard with two different security
 settings, channels that overlap on 2.4 GHz, and new networks, and raises
 drift for fast roaming advertised where the declared state says it
-shouldn't be or a declared network not heard at all. A scan counts toward
+shouldn't be or a declared network not heard by a sentinel that should
+hear it. A scan counts toward
 "not heard" only if it heard the network its own radio is associated with,
 by BSSID, or by name where the scan gives no BSSID: one that didn't wasn't
 listening, and what it did hear still counts as heard. The sentinel scans

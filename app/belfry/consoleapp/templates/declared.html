@@ -38,7 +38,7 @@
 </div>
 {{else if .Data.Admin}}
 <form class="stack wide" method="post" action="/sites/{{.Data.Site.ID}}/declared/adopt">
-  <p>{{if .Data.Current.Number}}Draft again from the last week of what the sentinels reported: the current version plus anything new.{{else}}Draft the declared state from the last week of what the sentinels reported, then review it before approving.{{end}}
+  <p>{{if .Data.Current.Number}}Draft again from the last week of what the sentinels reported: the current version plus anything new, and which sentinels hear a network that names none.{{else}}Draft the declared state from the last week of what the sentinels reported, then review it before approving.{{end}}
   {{if .Data.Ready.Since.IsZero}}<span class="muted">They have reported nothing in the last week yet.</span>{{else if not .Data.Ready.Ready}}<span class="muted">They have reported for {{.Data.Hours}} hours; a draft is better after a day.</span>{{end}}</p>
   {{if and (not .Data.Ready.Ready) (not .Data.Ready.Since.IsZero)}}<label><span><input type="checkbox" name="anyway" value="1"> Draft anyway</span></label>{{end}}
   <div class="actions"><button>Draft from what the sentinels saw</button></div>
@@ -65,6 +65,7 @@
 <table class="fields"><tbody>
   <tr><th>Network</th><td><strong>{{if .SSID}}{{.SSID}}{{else}}(hidden){{end}}</strong></td></tr>
   {{range .Fields}}<tr><th>{{.Name}}</th><td>{{.Value}}</td></tr>{{end}}
+  <tr><th>heard by</th><td>{{range $i, $s := .HeardBy}}{{if $i}}, {{end}}{{or (index $.Data.Names $s) "a retired sentinel"}}{{else}}no sentinel in particular, so not hearing it is no drift{{end}}</td></tr>
 </tbody></table>
 {{else}}<p class="muted">No networks declared.</p>{{end}}
 {{if .VLANs}}

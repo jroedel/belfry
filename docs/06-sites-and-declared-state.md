@@ -24,7 +24,7 @@ part names the requirement it serves:
 |---|---|---|
 | **Sentinels** | Which sentinels the site has, and where each is plugged in or placed ("network cupboard, trunk port"; "upstairs hall, Wi-Fi") | heartbeat (`sentinel.offline`) |
 | **Links** | Per sentinel interface: the network name, band(s) acceptable, the VLAN, the subnet, the gateway, the DHCP server, the DNS servers; for wired, the expected speed and duplex | link rows (R5, R6) |
-| **Networks heard** | The network names the site broadcasts, each with its security, whether fast roaming and PMF are offered, and on which bands; channels expected (or "auto") | scans (R7) |
+| **Networks heard** | The network names the site broadcasts, each with its security, whether fast roaming and PMF are offered, and on which bands; channels expected (or "auto"); and which sentinels should hear it from where they are | scans (R7) |
 | **Neighbours** | Network names that are known and fine to hear (the next house's), so they don't raise findings | scans |
 | **Port** | Per wired sentinel interface: whether BPDUs are expected on it, the LLDP neighbour expected, the one DHCP server expected | port listen (R8) |
 | **VLANs** | On a trunk: the VLAN ids, their names, and the subnet each should hand out | segmentation (R6, R13) |
@@ -48,12 +48,23 @@ monitor mode.
 |---|---|---|
 | Sentinels | one per sentinel | `place`, free text up to 200 characters, for people; nothing checks it |
 | Links | one per sentinel and interface | `ssid` and `bands` (2.4, 5, 6; none means any) for Wi-Fi; `vlan` (0 declares it untagged); `subnet` and `gateway` (the gateway must be in the subnet); `speed_mbps`, the slowest speed that is fine, and `duplex`, for wired. An empty field declares nothing |
-| Networks | one per name; `""` is a hidden network | `security` (open, owe, wpa2-psk, wpa3-sae, wpa3-transition, wpa2-enterprise, wpa3-enterprise-192, other) and `pmf` (required, capable, off) are required; `ft` (fast roaming offered); `bands` (none means any); `channels` (none means the access points choose) |
+| Networks | one per name; `""` is a hidden network | `security` (open, owe, wpa2-psk, wpa3-sae, wpa3-transition, wpa2-enterprise, wpa3-enterprise-192, other) and `pmf` (required, capable, off) are required; `ft` (fast roaming offered); `bands` (none means any); `channels` (none means the access points choose); `heard_by`, the sentinels expected to hear it from where they are (none means not hearing it is no drift) |
 | Neighbours | a network name | a name can't be both the site's and a neighbour's |
 | Thresholds | one set per site | `weak_dbm` (−75), `gateway_ms` (20), `gateway_loss_pct` (5), `dns_ms` (150), `dot_ms` (300), `http_ms` (1000). Empty uses belfry's default, in brackets |
 | VLANs | one per sentinel, trunk interface and VLAN id (1 to 4094) | `name`, up to 32 characters, for people; `subnet` and `gateway`, what its DHCP server should hand out (the gateway must be in the subnet). An empty field declares nothing |
 | Port | one per sentinel and wired interface | `bpdus`, `expected` or `none`; `neighbour`, the LLDP neighbour's system name (or its chassis id when it sends no name), and `neighbour_port`, the port id it announces, which needs a neighbour; `dhcp`, the one DHCP server's identifier (an IPv4 address). A port that declares nothing is dropped. An empty field declares nothing |
 | Reachability | on each VLAN: `must` and `must_not`, up to 32 targets each | a target is a host (an address or a DNS name) with an optional TCP port, another VLAN on the same trunk (its gateway), or the internet, written `192.0.2.53:53`, `printer.example.org:631`, `vlan 10`, `internet`. With a port it is a TCP connect, without one an ICMP echo; the internet takes no port. Nothing can be both. A VLAN with neither list is only brought up and checked for its address |
+
+**Declaring a network and expecting to hear it are two things.** A
+declared network is the site's, and looks like this: its security, fast
+roaming, PMF, bands and channels are checked whenever any sentinel hears
+it, Claude may move a sentinel to it, and its name is never news. A scan
+can't say a network isn't broadcast, only that it wasn't heard from one
+place, so whether one *should* be heard is said per sentinel, in
+`heard_by`. Leave it empty for a network that is out of every sentinel's
+range, such as one broadcast in another building. Versions approved before
+`heard_by` existed have it empty: until a new version names sentinels,
+belfry doesn't notice such a network going quiet.
 
 A document holds at most 64 links, 64 networks, 256 neighbours, 64
 VLANs and 64 ports. The DHCP
@@ -108,7 +119,8 @@ sooner, with a warning and a "draft anyway" tick.
   - **declared** as the site's when heard at −70 dBm or better in at least
     half of some sentinel's scans, with the security and PMF heard most,
     fast roaming if most of its access points offer it, the bands heard,
-    and channels left to the access points;
+    and channels left to the access points, and `heard_by` the sentinels
+    that themselves heard it that well and that often;
   - **listed as a neighbour's** when heard in at least a fifth;
   - **left out** when rarer.
 
@@ -136,7 +148,9 @@ sooner, with a warning and a "draft anyway" tick.
 
 With a current version, adoption keeps every declared item as it is and
 adds only what is new: an interface, network, neighbour, VLAN or port not
-yet declared. A difference in something already declared is drift, not
+yet declared. The one exception is a declared network with no `heard_by`:
+the draft fills in the sentinels that hear it well, for the reviewer to
+keep or untick. A difference in something already declared is drift, not
 adoption. Adoption never replaces a draft that is waiting: approve or
 discard it first.
 
@@ -170,7 +184,7 @@ site at once.
 | Part | Compared with | Drift when |
 |---|---|---|
 | Links | each declared interface's newest link row | it is down; or, while up: its VLAN differs; its network differs; its band isn't one declared; none of its addresses is in the declared subnet; its gateway differs; a wired link is slower than declared; its duplex differs |
-| Networks | every sentinel's scans of the last 15 minutes (three rounds) | a declared network isn't heard by any sentinel; or one of its access points is heard with another security, fast roaming or PMF, or on an undeclared band or channel |
+| Networks | every sentinel's scans of the last 15 minutes (three rounds); for `heard_by`, each named sentinel's own scans of the last hour | one of a declared network's access points is heard, by any sentinel, with another security, fast roaming or PMF, or on an undeclared band or channel; or a sentinel in its `heard_by` hasn't heard it for an hour |
 | Thresholds | each probe series' minute summaries | its last 5 minutes are all over the threshold (gateway, DNS, DoT and HTTP round trips; gateway loss) |
 | Port (`drift.port`) | each declared port's last 15 minutes of port listen | BPDUs declared `none` and some heard; or declared `expected` and none heard in 3 or more minutes; a neighbour declared and another heard, or none in 3 or more minutes (matched by name or chassis id, and by port when one is declared, ignoring case); a DHCP server declared and another heard. A window with no DHCP replies is no evidence, as they are rare on a port |
 
@@ -181,6 +195,17 @@ the sentinel whose report showed it. It clears:
 - **when the item or field is no longer declared**;
 - **when its sentinel is retired**;
 - for a probe, **when the series hasn't been reported for half an hour**.
+
+**A sentinel that should hear a network** is judged on its own, so another
+still hearing it doesn't hide the loss, and each is its own drift. Drift
+opens when none of its scans in the last hour heard the network, given at
+least three that can say so ([04](04-the-sentinel.md), "Scan findings"). It
+clears when one of its radios has heard it in three scans running, about
+15 minutes. Between the two nothing changes, so at the edge of a network's
+range one stray scan doesn't clear the drift, and a few missed rounds don't
+open it. The price is that a network that does go away shows as drift after
+an hour rather than 15 minutes. Drift on a sentinel no longer expected to
+hear the network clears, saying so.
 
 With no evidence either way, such as no scans in the window or a sentinel
 offline, drift stays as it was. What a sentinel reports while it is

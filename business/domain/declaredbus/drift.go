@@ -22,9 +22,18 @@ import (
 // things, and an outbox can deliver an old batch late. So drift shows within
 // a minute of the batch that reveals it.
 const (
-	// scanWindow is three scan rounds: a declared network unheard for
-	// that long is drift, and anything heard in it counts.
+	// scanWindow is three scan rounds: how a declared network looks is
+	// judged by anything heard in it.
 	scanWindow = 15 * time.Minute
+	// unheardFor is how long a sentinel expected to hear a network must
+	// miss it before that is drift, and heardRounds how many of its scans
+	// in a row must hear it before that clears, and how many it needs to
+	// be judged at all. They differ on purpose (#96): a sentinel at the
+	// edge of a network's range misses three rounds often and catches a
+	// stray one now and then, and with one window for both, each stray
+	// scan cleared the drift and opened it again, as a new alert.
+	unheardFor  = time.Hour
+	heardRounds = 3
 	// slowFor is how many minute summaries in a row must be over a
 	// threshold, and probeGone how long a series may be silent before its
 	// drift is cleared as no longer reported.
@@ -256,7 +265,7 @@ func (b *Business) checkSite(ctx context.Context, now time.Time, v Version) (ope
 		if err != nil {
 			return 0, 0, err
 		}
-		scans, err := b.storer.Scans(ctx, v.SiteID, now.Add(-scanWindow))
+		scans, err := b.storer.Scans(ctx, v.SiteID, now.Add(-unheardFor))
 		if err != nil {
 			return 0, 0, err
 		}
@@ -270,7 +279,7 @@ func (b *Business) checkSite(ctx context.Context, now time.Time, v Version) (ope
 		}
 		checkLinks(&f, v.Doc, links, active)
 		driftPorts(&f, v.Doc, ports, active)
-		checkNetworks(&f, v.Doc, scans, links)
+		checkNetworks(&f, v.Doc, scans, links, active, now)
 		checkProbes(&f, v.Doc.Thresholds.Effective(), obs, now)
 	}
 
@@ -330,6 +339,10 @@ func (b *Business) checkSite(ctx context.Context, now time.Time, v Version) (ope
 				// quiet for half an hour is a target removed, or a link
 				// gone, not a change of the declared state.
 				reason = "the probe is no longer reported"
+			case v.Number > 0 && d.Part == PartNetworks && d.Field == "heard" && f.declared[key] == "":
+				// Also how drift opened before a version could name who
+				// should hear a network ends: no version changed then.
+				reason = "the declared state doesn't expect this sentinel to hear it"
 			case v.Number == 0 || f.declared[key] == "":
 				reason = "the declared state changed (version " + strconv.Itoa(v.Number) + ")"
 			case f.evaluated[key] && f.declared[key] != d.Declared:
@@ -485,47 +498,31 @@ func orNone(s string) string {
 	return s
 }
 
-// checkNetworks compares the declared networks with the last three scan
-// rounds, from every sentinel, and finds names newly heard.
-//
-// Anything a scan heard counts as heard. Only a scan that is complete can
-// say a network was not heard, and a scan that lacks the network its own
-// radio is associated with isn't: the radio plainly hears that one. That
-// is how a Raspberry Pi's brcmfmac radio scanned on sentinels up to v0.2.0,
-// returning nothing every time, and every declared network drifted to "not
-// heard" (#75).
-func checkNetworks(f *findings, doc Doc, scans []ScanRow, links []LinkRow) {
+// checkNetworks compares the declared networks with how the last three
+// scan rounds, from every sentinel, heard them, and finds names newly
+// heard. Whether a network is heard at all is checkHeard's.
+func checkNetworks(f *findings, doc Doc, scans []ScanRow, links []LinkRow, active map[uuid.UUID]bool, now time.Time) {
+	read := readScans(scans, links)
+	checkHeard(f, doc, read, active)
+
 	type hearing struct {
 		sentinel uuid.UUID
 		iface    string
 		ap       observedAP
 	}
-	associated := map[string]observedLink{}
-	for _, l := range links {
-		var st observedLink
-		if json.Unmarshal(l.State, &st) == nil && (st.SSID != "" || st.BSSID != "") {
-			associated[l.Sentinel.String()+"|"+l.Iface] = st
-		}
-	}
-
 	var heardAll []hearing
-	var lastScan *ScanRow
-	for i, s := range scans {
-		var aps []observedAP
-		if json.Unmarshal(s.APs, &aps) != nil {
+	for _, s := range read {
+		if s.at.Before(now.Add(-scanWindow)) {
 			continue
 		}
-		if st, ok := associated[s.Sentinel.String()+"|"+s.Iface]; !ok || hearsOwn(aps, st) {
-			lastScan = &scans[i]
-		}
-		for _, ap := range aps {
-			heardAll = append(heardAll, hearing{s.Sentinel, s.Iface, ap})
+		for _, ap := range s.aps {
+			heardAll = append(heardAll, hearing{s.sentinel, s.iface, ap})
 		}
 	}
 
 	for _, n := range doc.Networks {
 		key := n.SSID
-		values := map[string]string{"heard": "broadcast", "security": n.Security, "fast roaming": offered(n.FT), "pmf": n.PMF}
+		values := map[string]string{"security": n.Security, "fast roaming": offered(n.FT), "pmf": n.PMF}
 		if len(n.Bands) > 0 {
 			values["bands"] = bands(n.Bands)
 		}
@@ -548,13 +545,8 @@ func checkNetworks(f *findings, doc Doc, scans []ScanRow, links []LinkRow) {
 		}
 
 		if len(heard) == 0 {
-			if lastScan != nil {
-				f.evaluated[id(PartNetworks, key, "heard")] = true
-				diff(hearing{sentinel: lastScan.Sentinel, iface: lastScan.Iface}, "heard", "broadcast", "not heard in 15 minutes")
-			}
 			continue
 		}
-		f.evaluated[id(PartNetworks, key, "heard")] = true
 		for _, field := range fields {
 			f.evaluated[id(PartNetworks, key, field)] = true
 		}
@@ -599,6 +591,98 @@ func checkNetworks(f *findings, doc Doc, scans []ScanRow, links []LinkRow) {
 		}
 		if !slices.ContainsFunc(f.news, func(n heardNew) bool { return n.ap.SSID == h.ap.SSID }) {
 			f.news = append(f.news, heardNew(h))
+		}
+	}
+}
+
+// readScan is a scan as checkNetworks reads it.
+type readScan struct {
+	sentinel uuid.UUID
+	iface    string
+	at       time.Time
+	aps      []observedAP
+	// complete is whether it can say a network was not heard.
+	complete bool
+}
+
+func (s readScan) hears(ssid string) bool {
+	return slices.ContainsFunc(s.aps, func(ap observedAP) bool { return ap.SSID == ssid })
+}
+
+// readScans reads the scans, and which of them are complete.
+//
+// Anything a scan heard counts as heard. Only a scan that is complete can
+// say a network was not heard, and a scan that lacks the network its own
+// radio is associated with isn't: the radio plainly hears that one. That
+// is how a Raspberry Pi's brcmfmac radio scanned on sentinels up to v0.2.0,
+// returning nothing every time, and every declared network drifted to "not
+// heard" (#75).
+func readScans(scans []ScanRow, links []LinkRow) []readScan {
+	associated := map[string]observedLink{}
+	for _, l := range links {
+		var st observedLink
+		if json.Unmarshal(l.State, &st) == nil && (st.SSID != "" || st.BSSID != "") {
+			associated[l.Sentinel.String()+"|"+l.Iface] = st
+		}
+	}
+
+	var out []readScan
+	for _, s := range scans {
+		var aps []observedAP
+		if json.Unmarshal(s.APs, &aps) != nil {
+			continue
+		}
+		st, ok := associated[s.Sentinel.String()+"|"+s.Iface]
+		out = append(out, readScan{sentinel: s.Sentinel, iface: s.Iface, at: s.At, aps: aps, complete: !ok || hearsOwn(aps, st)})
+	}
+	return out
+}
+
+// checkHeard holds each sentinel a network should be heard by to its own
+// scans, so one that still hears it doesn't hide that another lost it.
+// scans are unheardFor's, by time.
+//
+// Each radio is judged by the scans that say something about the network:
+// the complete ones, and any that heard it. No radio hearing it in the
+// window is drift; one hearing it in its last heardRounds scans is as
+// declared. Anything between is no verdict: drift that is open stays open,
+// and none opens.
+func checkHeard(f *findings, doc Doc, scans []readScan, active map[uuid.UUID]bool) {
+	for _, n := range doc.Networks {
+		for _, sentinel := range n.HeardBy {
+			if !active[sentinel] {
+				continue
+			}
+			key := sentinel.String() + "/" + n.SSID
+			field := id(PartNetworks, key, "heard")
+			f.declared[field] = "heard"
+
+			heard := map[string][]bool{}
+			for _, s := range scans {
+				if hears := s.hears(n.SSID); s.sentinel == sentinel && (hears || s.complete) {
+					heard[s.iface] = append(heard[s.iface], hears)
+				}
+			}
+			var judged string
+			var once, steady bool
+			for _, iface := range slices.Sorted(maps.Keys(heard)) {
+				rounds := heard[iface]
+				once = once || slices.Contains(rounds, true)
+				if len(rounds) < heardRounds {
+					continue
+				}
+				judged = iface
+				steady = steady || !slices.Contains(rounds[len(rounds)-heardRounds:], false)
+			}
+
+			switch {
+			case steady:
+				f.evaluated[field] = true
+			case judged != "" && !once:
+				f.evaluated[field] = true
+				f.diffs = append(f.diffs, difference{part: PartNetworks, sentinel: sentinel, key: key, iface: judged,
+					item: label(n.SSID), field: "heard", declared: "heard", observed: "not heard in an hour"})
+			}
 		}
 	}
 }
