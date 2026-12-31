@@ -24,7 +24,8 @@ type Rules struct {
 	Offline bool `json:"offline"`
 
 	// Probe failing: a probe.failing episode lasting GatewayMinutes (the
-	// gateway) or OtherMinutes (DNS, DoT, HTTP); clears on probe.recovered.
+	// gateway) or OtherMinutes (DNS, DoT, HTTP); clears on probe.recovered
+	// or probe.stopped.
 	Probe          bool `json:"probe"`
 	GatewayMinutes int  `json:"gateway_minutes"`
 	OtherMinutes   int  `json:"other_minutes"`

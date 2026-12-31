@@ -90,7 +90,7 @@ func (s *Store) RecoveredSince(ctx context.Context, sentinel uuid.UUID, suffix s
 	var found bool
 	err := s.db.QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM event
-		WHERE sentinel_id = $1 AND type = 'probe.recovered' AND at > $3
+		WHERE sentinel_id = $1 AND type IN ('probe.recovered', 'probe.stopped') AND at > $3
 			AND starts_with(episode, 'probe:') AND right(episode, length($2)) = $2)`,
 		sentinel, suffix, since).Scan(&found)
 	return found, err
