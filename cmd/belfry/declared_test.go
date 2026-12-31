@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func TestAnAdminDeclaresTheSiteAndClaudeReadsIt(t *testing.T) {
 			"place_" + hall.Sentinel: {"upstairs hall"},
 			"link0_sentinel":         {hall.Sentinel}, "link0_iface": {"wlan0"}, "link0_ssid": {"a-hall"}, "link0_bands": {"5"}, "link0_vlan": {vlan},
 			"link1_sentinel": {hall.Sentinel}, "link1_iface": {""},
-			"net0_ssid": {"a-hall"}, "net0_security": {"wpa3-sae"}, "net0_pmf": {"required"}, "net0_ft": {"1"}, "net0_channels": {"36 40"},
+			"net0_ssid": {"a-hall"}, "net0_security": {"wpa3-sae"}, "net0_pmf": {"required"}, "net0_ft": {"1"}, "net0_channels": {"36 40"}, "net0_heard_by": {hall.Sentinel},
 			"net1_ssid": {""}, "net1_hidden": {"1"}, "net1_security": {"wpa2-psk"}, "net1_pmf": {"capable"},
 			"net2_ssid": {""}, "net2_security": {"open"}, "net2_pmf": {"off"},
 			"neighbours": {"next-door\r\n\r\ncafe-guest"},
@@ -106,7 +107,10 @@ func TestAnAdminDeclaresTheSiteAndClaudeReadsIt(t *testing.T) {
 				VLAN     int
 				Observed struct{ SSID string }
 			}
-			Networks   []struct{ Security string }
+			Networks []struct {
+				Security string
+				HeardBy  []string `json:"heard_by"`
+			}
 			Thresholds struct {
 				WeakDBm int `json:"weak_dbm"`
 			}
@@ -119,6 +123,24 @@ func TestAnAdminDeclaresTheSiteAndClaudeReadsIt(t *testing.T) {
 	if got.Version != 2 || len(got.Declared.Links) != 1 || got.Declared.Links[0].VLAN != 20 || got.Declared.Links[0].Observed.SSID != "a-hall" ||
 		len(got.Declared.Networks) != 2 || got.Declared.Thresholds.WeakDBm != -70 || len(got.Declared.Observed.Neighbours) != 2 {
 		t.Errorf("declared_state = %+v", got)
+	}
+
+	// The hidden network comes first, and names no sentinel to hear it.
+	if n := got.Declared.Networks; len(n) == 2 && (len(n[0].HeardBy) != 0 || !slices.Equal(n[1].HeardBy, []string{hall.Sentinel})) {
+		t.Errorf("networks = %+v; want a-hall heard by the sentinel ticked", n)
+	}
+
+	// The form ticks it; unticked, the page says so by the sentinel's name.
+	if resp, body := s.do("GET", site+"/declared/draft", nil, owner); resp.StatusCode != http.StatusOK || !strings.Contains(body, `name="net1_heard_by" value="`+hall.Sentinel+`" checked`) {
+		t.Errorf("the edit form doesn't tick who hears a-hall:\n%s", body)
+	}
+	unticked := form("2", "20")
+	unticked.Del("net0_heard_by")
+	if resp, _ := s.do("POST", site+"/declared/draft", unticked, owner); resp.StatusCode != http.StatusSeeOther {
+		t.Fatal("saving a draft that expects no one to hear a-hall failed")
+	}
+	if _, body := s.do("GET", site+"/declared", nil, owner); !strings.Contains(body, "heard by: a-hall → not declared") {
+		t.Errorf("the draft's change to who hears a-hall:\n%s", body)
 	}
 
 	var diff struct {

@@ -280,6 +280,11 @@ func TestAdoptionDraftsFromAWeekOfReports(t *testing.T) {
 	if strings.Join(names, ",") != ",a-guest,a-hall" || d.Doc.Networks[2].Security != "wpa3-sae" || d.Doc.Networks[2].PMF != "required" {
 		t.Errorf("networks = %+v; want the hidden one, a-guest and a-hall as heard", d.Doc.Networks)
 	}
+	for _, n := range d.Doc.Networks {
+		if !slices.Equal(n.HeardBy, []uuid.UUID{f.sentinel.ID}) {
+			t.Errorf("%q is heard by %v; want the sentinel that heard it", n.SSID, n.HeardBy)
+		}
+	}
 	if strings.Join(d.Doc.Neighbours, ",") != "next-door" {
 		t.Errorf("neighbours = %q; want next-door, and not the café heard twice", d.Doc.Neighbours)
 	}
@@ -419,16 +424,10 @@ func TestDriftOpensAndClears(t *testing.T) {
 	}
 	f.check(t1.Add(time.Minute), 0, 0)
 
-	// No scan for 15 minutes is no evidence: a-hall's drift waits. Then
-	// scans without it: a-hall isn't heard.
+	// DNS has nothing new in five minutes but was reported in the last half
+	// hour: no evidence either way, so it stays.
 	t2 := t0.Add(30 * time.Minute)
-	f.send(t2.Add(-time.Minute), scanOf(ap("next-door", "00:00:5e:00:53:10", -60, "wpa2-psk", "capable")))
-	// a-hall unheard opens. DNS has nothing new in five minutes but was
-	// reported in the last half hour: no evidence either way, so it stays.
-	f.check(t2, 1, 0)
-	if got := f.drifts(t2); !slices.Contains(got, `networks "a-hall" heard: broadcast → not heard in 15 minutes (open)`) {
-		t.Errorf("drift after a-hall went quiet =\n%s", strings.Join(got, "\n"))
-	}
+	f.check(t2, 0, 0)
 
 	// Version 2 declares what the link now is: its two drifts clear as the
 	// declared state changing to match.
@@ -448,22 +447,21 @@ func TestDriftOpensAndClears(t *testing.T) {
 	}
 
 	counts, err := f.declared.OpenDriftCounts(ctx, f.access)
-	if err != nil || counts[f.site.ID] != 2 {
-		t.Errorf("open drift counts = %v, %v; want a-hall's and DNS's", counts, err)
+	if err != nil || counts[f.site.ID] != 1 {
+		t.Errorf("open drift counts = %v, %v; want DNS's", counts, err)
 	}
 
 	// Half an hour after DNS was last reported, its drift clears as no
 	// longer reported.
-	f.send(t0.Add(40*time.Minute), scanOf(hall))
-	f.check(t0.Add(40*time.Minute), 0, 2)
+	f.check(t0.Add(40*time.Minute), 0, 1)
 	got = strings.Join(f.drifts(t0.Add(41*time.Minute)), "\n")
-	if !strings.Contains(got, "(the probe is no longer reported)") || !strings.Contains(got, `heard: broadcast → not heard in 15 minutes (it matches again)`) {
+	if !strings.Contains(got, "(the probe is no longer reported)") {
 		t.Errorf("drift at 09:40 =\n%s", got)
 	}
 
 	var events int
-	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM event WHERE type LIKE 'drift.%' AND episode LIKE 'drift:%'").Scan(&events); err != nil || events != 8 {
-		t.Errorf("drift events = %d, %v; want four opened and four cleared", events, err)
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM event WHERE type LIKE 'drift.%' AND episode LIKE 'drift:%'").Scan(&events); err != nil || events != 6 {
+		t.Errorf("drift events = %d, %v; want three opened and three cleared", events, err)
 	}
 }
 
@@ -477,7 +475,7 @@ func TestAScanWithoutItsOwnNetworkProvesNothing(t *testing.T) {
 	t0 := f.now
 
 	doc := declaredbus.Doc{Networks: []declaredbus.Network{
-		{SSID: "a-hall", Security: "wpa3-sae", PMF: "required"},
+		{SSID: "a-hall", Security: "wpa3-sae", PMF: "required", HeardBy: []uuid.UUID{f.sentinel.ID}},
 		{SSID: "next-door", Security: "wpa2-psk", PMF: "capable"},
 	}}
 	if err := f.declared.SaveDraft(ctx, t0, f.owner, f.access, f.site.ID, 0, doc); err != nil {
@@ -489,7 +487,9 @@ func TestAScanWithoutItsOwnNetworkProvesNothing(t *testing.T) {
 
 	f.send(t0.Add(-time.Hour), wire.Item{Kind: "link", Iface: "wlan0", State: jsontext.Value(
 		`{"up":true,"wireless":true,"ssid":"a-hall","bssid":"00:00:5e:00:53:01"}`)})
-	f.send(t0.Add(-5*time.Minute), scanOf())
+	for m := range 3 {
+		f.send(t0.Add(time.Duration(5*m-20)*time.Minute), scanOf())
+	}
 	f.send(t0.Add(-time.Minute), scanOf(ap("next-door", "00:00:5e:00:53:10", -60, "wpa2-psk", "capable")))
 	f.check(t0, 0, 0)
 	if got := f.drifts(t0); len(got) != 0 {
@@ -500,11 +500,73 @@ func TestAScanWithoutItsOwnNetworkProvesNothing(t *testing.T) {
 	// a-hall's absence from it counts.
 	f.send(t0.Add(time.Minute), wire.Item{Kind: "link", Iface: "wlan0", State: jsontext.Value(
 		`{"up":true,"wireless":true,"ssid":"next-door","bssid":"00:00:5E:00:53:10"}`)})
-	f.send(t0.Add(2*time.Minute), scanOf(ap("next-door", "00:00:5e:00:53:10", -60, "wpa2-psk", "capable")))
-	f.check(t0.Add(3*time.Minute), 1, 0)
-	if got := f.drifts(t0.Add(3 * time.Minute)); !slices.Contains(got, `networks "a-hall" heard: broadcast → not heard in 15 minutes (open)`) {
-		t.Errorf("drift after a complete scan =\n%s", strings.Join(got, "\n"))
+	t1 := t0.Add(10 * time.Minute)
+	for _, at := range []time.Time{t0.Add(4 * time.Minute), t0.Add(9 * time.Minute)} {
+		f.send(at, scanOf(ap("next-door", "00:00:5e:00:53:10", -60, "wpa2-psk", "capable")))
 	}
+	f.check(t1, 1, 0)
+	if got := f.drifts(t1); !slices.Contains(got, `networks "a-hall" heard: heard → not heard in an hour (open)`) {
+		t.Errorf("drift after three complete scans =\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// A network at the edge of a sentinel's range is one drift, not one for
+// each scan that catches it (#96); and it ends once no sentinel is
+// expected to hear the network, which stays declared.
+func TestAStrayScanDoesntClearANetworkNotHeard(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	t0 := f.now
+
+	approve := func(at time.Time, base int, heardBy ...uuid.UUID) {
+		t.Helper()
+		doc := declaredbus.Doc{Networks: []declaredbus.Network{{SSID: "a-hall", Security: "wpa3-sae", PMF: "required", HeardBy: heardBy}},
+			Neighbours: []string{"next-door"}}
+		if err := f.declared.SaveDraft(ctx, at, f.owner, f.access, f.site.ID, base, doc); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.declared.Approve(ctx, at, f.owner, f.access, f.site.ID, "", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := t0
+	round := func(hears bool, opened, cleared int) {
+		t.Helper()
+		at = at.Add(5 * time.Minute)
+		aps := []string{ap("next-door", "00:00:5e:00:53:10", -60, "wpa2-psk", "capable")}
+		if hears {
+			aps = append(aps, ap("a-hall", "00:00:5e:00:53:01", -88, "wpa3-sae", "required"))
+		}
+		f.send(at, scanOf(aps...))
+		f.check(at, opened, cleared)
+	}
+
+	approve(t0, 0, f.sentinel.ID)
+	round(false, 0, 0)
+	round(false, 0, 0)
+	round(false, 1, 0)
+	round(true, 0, 0)
+	for range 13 {
+		round(false, 0, 0)
+	}
+
+	// Heard three rounds running, it is back.
+	round(true, 0, 0)
+	round(true, 0, 0)
+	round(true, 0, 1)
+
+	// Gone for an hour, it is drift again.
+	for range 12 {
+		round(false, 0, 0)
+	}
+	round(false, 1, 0)
+
+	approve(at, 1)
+	f.check(at.Add(time.Second), 0, 1)
+	if got := strings.Join(f.drifts(at.Add(time.Minute)), "\n"); !strings.Contains(got, "(the declared state doesn't expect this sentinel to hear it)") {
+		t.Errorf("drift after version 2 =\n%s", got)
+	}
+	round(false, 0, 0)
 }
 
 // What a sentinel reports while carried about on a walkabout describes the

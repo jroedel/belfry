@@ -98,6 +98,7 @@ type DeclaredNetwork struct {
 	PMF      string              `json:"pmf"`
 	Bands    []string            `json:"bands,omitempty"`
 	Channels []int               `json:"channels,omitempty" jsonschema:"none means the access points choose"`
+	HeardBy  []string            `json:"heard_by,omitempty" jsonschema:"ids of the sentinels expected to hear it from where they are; one that stops hearing it is drift. None means not hearing it is no drift"`
 	Observed NetworkNameObserved `json:"observed"`
 }
 
@@ -199,8 +200,12 @@ func toAppDeclared(d declaredbus.Doc) *Declared {
 		out.Links = append(out.Links, dl)
 	}
 	for _, n := range d.Networks {
-		out.Networks = append(out.Networks, DeclaredNetwork{Security: n.Security, FT: n.FT, PMF: n.PMF,
-			Bands: n.Bands, Channels: n.Channels, Observed: NetworkNameObserved{SSID: n.SSID}})
+		dn := DeclaredNetwork{Security: n.Security, FT: n.FT, PMF: n.PMF,
+			Bands: n.Bands, Channels: n.Channels, Observed: NetworkNameObserved{SSID: n.SSID}}
+		for _, id := range n.HeardBy {
+			dn.HeardBy = append(dn.HeardBy, id.String())
+		}
+		out.Networks = append(out.Networks, dn)
 	}
 	for _, v := range d.VLANs {
 		dv := DeclaredVLAN{Sentinel: v.Sentinel.String(), Iface: v.Iface, ID: v.ID, Name: v.Name}

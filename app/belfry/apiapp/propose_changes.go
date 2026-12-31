@@ -124,9 +124,17 @@ func docFrom(d Declared) (declaredbus.Doc, error) {
 		doc.Links = append(doc.Links, link)
 	}
 	for _, n := range d.Networks {
-		doc.Networks = append(doc.Networks, declaredbus.Network{
+		net := declaredbus.Network{
 			SSID: n.Observed.SSID, Security: n.Security, FT: n.FT, PMF: n.PMF, Bands: n.Bands, Channels: n.Channels,
-		})
+		}
+		for _, s := range n.HeardBy {
+			id, err := parseID("a network's heard_by sentinel", s)
+			if err != nil {
+				return doc, err
+			}
+			net.HeardBy = append(net.HeardBy, id)
+		}
+		doc.Networks = append(doc.Networks, net)
 	}
 	doc.Neighbours = d.Observed.Neighbours
 	for _, v := range d.VLANs {

@@ -210,7 +210,14 @@ func draftFrom(cur Doc, links []LinkRow, scans []ScanRow, ports []PortRow, now t
 		return slices.ContainsFunc(doc.Networks, func(n Network) bool { return n.SSID == ssid }) || slices.Contains(doc.Neighbours, ssid)
 	}
 	for _, n := range nets {
-		if !known(n.SSID) {
+		// A declared network keeps all it says. One that names no sentinel
+		// to hear it, as every one did before versions could (#96), gets
+		// those that hear it well, for the reviewer to keep or untick.
+		i := slices.IndexFunc(doc.Networks, func(o Network) bool { return o.SSID == n.SSID })
+		switch {
+		case i >= 0 && len(doc.Networks[i].HeardBy) == 0:
+			doc.Networks[i].HeardBy = n.HeardBy
+		case !known(n.SSID):
 			doc.Networks = append(doc.Networks, n)
 		}
 	}
@@ -329,8 +336,9 @@ type heard struct {
 	bands            map[string]bool
 	bssids           map[string]observedAP
 	best             int
-	// in counts, per sentinel, the scans the name was in.
-	in map[uuid.UUID]int
+	// in counts, per sentinel, the scans the name was in, and bestOf is
+	// the best signal each heard it at.
+	in, bestOf map[uuid.UUID]int
 }
 
 // adoptNetworks sorts the names heard into the site's networks and its
@@ -350,7 +358,7 @@ func adoptNetworks(rows []ScanRow, notes *[]Finding) ([]Network, []string) {
 			h := names[ap.SSID]
 			if h == nil {
 				h = &heard{securities: map[string]int{}, pmfs: map[string]int{}, ft: map[bool]int{}, bands: map[string]bool{},
-					bssids: map[string]observedAP{}, best: ap.SignalDBm, in: map[uuid.UUID]int{}}
+					bssids: map[string]observedAP{}, best: ap.SignalDBm, in: map[uuid.UUID]int{}, bestOf: map[uuid.UUID]int{}}
 				names[ap.SSID] = h
 			}
 			h.securities[ap.Security]++
@@ -361,6 +369,9 @@ func adoptNetworks(rows []ScanRow, notes *[]Finding) ([]Network, []string) {
 			}
 			h.bssids[ap.BSSID] = ap
 			h.best = max(h.best, ap.SignalDBm)
+			if b, ok := h.bestOf[r.Sentinel]; !ok || ap.SignalDBm > b {
+				h.bestOf[r.Sentinel] = ap.SignalDBm
+			}
 			if !seen[ap.SSID] {
 				seen[ap.SSID] = true
 				h.in[r.Sentinel]++
@@ -387,6 +398,11 @@ func adoptNetworks(rows []ScanRow, notes *[]Finding) ([]Network, []string) {
 		case share >= declareShare && h.best >= declareSignal:
 			n := Network{SSID: name, Security: commonest(h.securities), PMF: commonest(h.pmfs), FT: h.ft[true] > h.ft[false]}
 			n.Bands = slices.Collect(maps.Keys(h.bands))
+			for s, in := range h.in {
+				if float64(in)/float64(scans[s]) >= declareShare && h.bestOf[s] >= declareSignal {
+					n.HeardBy = append(n.HeardBy, s)
+				}
+			}
 			if !slices.Contains(Securities, n.Security) {
 				n.Security = "other"
 			}

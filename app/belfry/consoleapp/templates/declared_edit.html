@@ -50,10 +50,10 @@
 </div>
 
 <h2>Networks the site broadcasts</h2>
-<p class="muted">As a scan should hear them. Channels are numbers separated by spaces, or empty for auto.</p>
+<p class="muted">As a scan should hear them. Channels are numbers separated by spaces, or empty for auto. Heard by is the sentinels that should hear it from where they are: one that stops hearing it is drift. With none ticked, not hearing it is no drift, which is right for a network out of every sentinel's range.</p>
 <div class="wide">
 <table>
-  <thead><tr><th>Name</th><th>Hidden</th><th>Security</th><th>Fast roaming</th><th>PMF</th><th>Bands</th><th>Channels</th><th>Remove</th></tr></thead>
+  <thead><tr><th>Name</th><th>Hidden</th><th>Security</th><th>Fast roaming</th><th>PMF</th><th>Bands</th><th>Channels</th><th>Heard by</th><th>Remove</th></tr></thead>
   <tbody>
   {{range $i, $n := .Data.Networks}}
   <tr>
@@ -68,6 +68,7 @@
     </select></td>
     <td><input name="net{{$i}}_bands" value="{{$n.Bands}}" size="5" aria-label="Bands"></td>
     <td><input name="net{{$i}}_channels" value="{{$n.Channels}}" size="8" aria-label="Channels"></td>
+    <td>{{range $.Data.Sentinels}}<label><span><input type="checkbox" name="net{{$i}}_heard_by" value="{{.ID}}"{{if index $n.HeardBy .ID}} checked{{end}}> {{.Name}}</span></label>{{end}}</td>
     <td>{{if $n.Security}}<input type="checkbox" name="net{{$i}}_remove" value="1" aria-label="Remove">{{end}}</td>
   </tr>
   {{end}}

@@ -136,9 +136,21 @@ type changeRow struct {
 func changeRows(changes []declaredbus.Change, names map[uuid.UUID]string) []changeRow {
 	out := make([]changeRow, len(changes))
 	for i, c := range changes {
+		if c.Part == declaredbus.PartNetworks {
+			c.From, c.To = namedSentinels(c.From, names), namedSentinels(c.To, names)
+		}
 		out[i] = changeRow{Part: c.Part.String(), Item: where(c.Part, c.Sentinel, c.Item, names), Field: c.Field, From: c.From, To: c.To}
 	}
 	return out
+}
+
+// namedSentinels puts the sentinels' names in place of their ids, which is
+// how a network's change says who should hear it.
+func namedSentinels(s string, names map[uuid.UUID]string) string {
+	for id, name := range names {
+		s = strings.ReplaceAll(s, id.String(), name)
+	}
+	return s
 }
 
 // where names an item for a person: the sentinel and interface, or the
@@ -261,6 +273,8 @@ type declaredNetworkRow struct {
 	Hidden, FT      bool
 	Security, PMF   string
 	Bands, Channels string
+	// HeardBy is the sentinels ticked as expected to hear it.
+	HeardBy map[uuid.UUID]bool
 }
 
 // editDeclared is the form for the draft: the saved one, or else the
@@ -310,6 +324,11 @@ func (a app) editDeclared(w http.ResponseWriter, r request) {
 	}
 	for _, n := range d.Doc.Networks {
 		v.Networks = append(v.Networks, toDeclaredNetworkRow(n))
+		for _, id := range n.HeardBy {
+			if !slices.ContainsFunc(v.Sentinels, func(s sentinelRef) bool { return s.ID == id }) {
+				v.Sentinels = append(v.Sentinels, sentinelRef{ID: id, Name: "a retired sentinel"})
+			}
+		}
 	}
 	for _, vl := range d.Doc.VLANs {
 		row := declaredVLANRow{Sentinel: vl.Sentinel, Iface: vl.Iface, ID: strconv.Itoa(vl.ID), Name: vl.Name,
@@ -367,7 +386,11 @@ func toDeclaredNetworkRow(n declaredbus.Network) declaredNetworkRow {
 	for i, c := range n.Channels {
 		cs[i] = strconv.Itoa(c)
 	}
-	return declaredNetworkRow{SSID: n.SSID, Hidden: n.SSID == "", FT: n.FT, Security: n.Security, PMF: n.PMF,
+	heardBy := make(map[uuid.UUID]bool, len(n.HeardBy))
+	for _, id := range n.HeardBy {
+		heardBy[id] = true
+	}
+	return declaredNetworkRow{SSID: n.SSID, HeardBy: heardBy, Hidden: n.SSID == "", FT: n.FT, Security: n.Security, PMF: n.PMF,
 		Bands: strings.Join(n.Bands, " "), Channels: strings.Join(cs, " ")}
 }
 
@@ -458,6 +481,13 @@ func readDeclared(r request) (int, declaredbus.Doc, error) {
 				}
 				n.Channels = append(n.Channels, v)
 			}
+		}
+		for _, raw := range r.PostForm["net"+strconv.Itoa(i)+"_heard_by"] {
+			sid, err := uuid.Parse(raw)
+			if err != nil {
+				return 0, d, fmt.Errorf("%w: reload the page and choose again who should hear the network", errForm)
+			}
+			n.HeardBy = append(n.HeardBy, sid)
 		}
 		d.Networks = append(d.Networks, n)
 	}

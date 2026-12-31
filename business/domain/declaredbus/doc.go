@@ -79,6 +79,12 @@ type Network struct {
 	// (none means the access points choose).
 	Bands    []string `json:"bands,omitzero"`
 	Channels []int    `json:"channels,omitzero"`
+
+	// HeardBy is the sentinels expected to hear it where they stand. None
+	// means no expectation: the network is the site's and looks like this,
+	// but not hearing it is no drift, since a scan can only say it wasn't
+	// heard from one place, never that it isn't broadcast (#96).
+	HeardBy []uuid.UUID `json:"heard_by,omitzero"`
 }
 
 // Thresholds is what counts as weak, slow or lossy at this site. Zero is
@@ -217,7 +223,12 @@ func Check(d Doc, sentinels []uuid.UUID) (Doc, error) {
 		n.Bands = bands
 		slices.Sort(n.Channels)
 		n.Channels = slices.Compact(n.Channels)
+		n.HeardBy = slices.Clone(n.HeardBy)
+		slices.SortFunc(n.HeardBy, uuid.UUID.Compare)
+		n.HeardBy = slices.Compact(n.HeardBy)
 		switch {
+		case slices.ContainsFunc(n.HeardBy, func(id uuid.UUID) bool { return !ours(id) }):
+			return Doc{}, invalid("%s is to be heard by a sentinel that isn't at this site", label(n.SSID))
 		case len(n.SSID) > maxSSID:
 			return Doc{}, invalid("a network name is at most %d bytes", maxSSID)
 		case !slices.Contains(Securities, n.Security):
