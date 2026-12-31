@@ -168,8 +168,8 @@ type Storer interface {
 	Pending(ctx context.Context, since time.Time) ([]Pending, error)
 	// MarkSent records a message sent.
 	MarkSent(ctx context.Context, alertID, personID uuid.UUID, m Mark, at time.Time) error
-	// EpisodeEvents is an episode's latest events, newest first.
-	EpisodeEvents(ctx context.Context, sentinelID uuid.UUID, episode string, limit int) ([]Event, error)
+	// EpisodeEvents is an episode's latest events since since, newest first.
+	EpisodeEvents(ctx context.Context, sentinelID uuid.UUID, episode string, since time.Time, limit int) ([]Event, error)
 
 	InsertAckLink(ctx context.Context, l AckLink) error
 	// AckLink reads a link with its alert, its site's name and its person.
