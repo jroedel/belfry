@@ -206,3 +206,82 @@ func TestARecoveryNamesTheFailuresInterface(t *testing.T) {
 		t.Errorf("failing on %q, recovered on %q; want both on the failure's (none)", failing[0].Iface, recovered[0].Iface)
 	}
 }
+
+// A failing target that is no longer probed is reported stopped, once, on
+// the interface its failure named, and one that wasn't failing isn't (#76).
+func TestAFailingTargetNoLongerProbedStops(t *testing.T) {
+	targets := wire.Probes{
+		DNS: []string{"192.0.2.53", "192.0.2.54"}, DoT: []string{"dot.example.org"},
+		HTTP: []string{"http://example.org/204"}, NTP: []string{"time.example.org"},
+	}
+	var own []string
+	broken := errors.New("timeout")
+	p := &Prober{
+		Log:       slog.New(slog.DiscardHandler),
+		Settings:  func() wire.Settings { return wire.Settings{Probes: targets} },
+		Resolvers: func() ([]string, error) { return own, nil },
+		DNS: func(_ context.Context, server, _ string) (time.Duration, error) {
+			if server == "192.0.2.54:53" {
+				return time.Millisecond, nil
+			}
+			return 0, broken
+		},
+		DoT:  func(context.Context, string, string, string) (time.Duration, error) { return 0, broken },
+		HTTP: func(context.Context, string) (netprobe.HTTPResult, error) { return netprobe.HTTPResult{}, broken },
+		NTP:  func(context.Context, string) (netprobe.NTPResult, error) { return netprobe.NTPResult{}, broken },
+	}
+	p.defaults()
+
+	var c collector
+	stops := func(target string) int { return len(c.find("event", "probe.stopped", target)) }
+	own = []string{"198.51.100.53:53"}
+	for range failAfter {
+		p.round(t.Context(), c.emit, "wlan0")
+		p.clock(t.Context(), c.emit, "wlan0")
+	}
+
+	// The site's list is emptied while the link is down: any DNS server
+	// may be the link's own, so only the others are known to be gone.
+	targets, own = wire.Probes{}, nil
+	p.round(t.Context(), c.emit, "eth0")
+	for _, target := range []string{"dot.example.org", "http://example.org/204", "time.example.org"} {
+		got := c.find("event", "probe.stopped", target)
+		if len(got) != 1 || got[0].Iface != "wlan0" {
+			t.Errorf("%s stopped = %+v; want once, on wlan0", target, got)
+		}
+	}
+	if stops("192.0.2.53") != 0 || stops("198.51.100.53") != 0 {
+		t.Error("a DNS server was reported stopped while the link's own couldn't be read")
+	}
+
+	// The link is back with its own server, which still fails.
+	own = []string{"198.51.100.53:53"}
+	for range 2 {
+		p.round(t.Context(), c.emit, "wlan0")
+	}
+	if stops("192.0.2.53") != 1 || stops("192.0.2.54") != 0 || stops("198.51.100.53") != 0 {
+		t.Errorf("stopped: %d, %d and %d times; want only the failing server the site removed, once",
+			stops("192.0.2.53"), stops("192.0.2.54"), stops("198.51.100.53"))
+	}
+}
+
+// A prober that ends says so of what was failing: nothing else would end
+// those episodes.
+func TestProbesThatEndStopWhatWasFailing(t *testing.T) {
+	p := quietProber()
+	p.GatewayEvery = time.Millisecond
+	p.Ping = func(context.Context, netip.Addr) (time.Duration, error) { return 0, errors.New("timeout") }
+
+	var c collector
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- p.Run(ctx, c.emit) }()
+	waitFor(t, "the gateway to be reported failing", func() bool { return len(c.find("event", "probe.failing", "gateway")) == 1 })
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := c.find("event", "probe.stopped", "gateway"); len(got) != 1 || got[0].Iface != "wlan1" {
+		t.Errorf("stopped = %+v; want once, on wlan1", got)
+	}
+}

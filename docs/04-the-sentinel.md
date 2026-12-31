@@ -163,7 +163,14 @@ three failures in a row make a **`probe.failing`** event for that target
 error in its body. The next answer makes **`probe.recovered`**, on the
 interface the failure named, so the two share an episode: a probe that
 failed before there was any route names none, and its recovery names none
-either. An HTTP
+either. A failing target the sentinel stops probing can't recover, so it
+makes **`probe.stopped`** instead, on that same interface, with `why`:
+`no longer a probe target` once the site's targets or the link's DNS servers
+no longer name it (within a minute), or `the probes ended` when a connect
+stance's probes end or the sentinel stops. After a restart, a target that
+still fails is reported failing again. A sentinel that loses power says
+nothing. While the link has no DNS servers of its own to read, no DNS server
+is taken as removed. An HTTP
 address that answers anything but 204 is a failure too, and the first such
 answer is a **`probe.captive_portal`** event with the status and where a
 redirect pointed; it isn't repeated while it lasts. A DNS answer that is

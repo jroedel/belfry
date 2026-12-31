@@ -259,6 +259,27 @@ func TestAProbeFailingWithNoRouteClears(t *testing.T) {
 	f.evaluate(later, 0, 1)
 }
 
+// A target taken off the site's list while it was failing never recovers:
+// the sentinel says it stopped probing it, and its alert clears, also one
+// whose failure named no interface (#76).
+func TestAProbeNoLongerProbedClears(t *testing.T) {
+	f := setup(t)
+	s := f.enrol("a-hall")
+	stopped := func(at time.Duration, target string) wire.Item {
+		return wire.Item{At: f.now.Add(at), Iface: "wlan0", Target: target, Type: "probe.stopped",
+			Body: jsontext.Value(`{"probe":"dns","why":"no longer a probe target"}`)}
+	}
+
+	f.report(s, f.now, failing(f.now, "wlan0", "192.0.2.53", "dns"), failing(f.now, "", "198.51.100.53", "dns"))
+	f.report(s, f.now.Add(10*time.Minute))
+	f.evaluate(10*time.Minute, 2, 0)
+
+	f.report(s, f.now.Add(11*time.Minute), stopped(11*time.Minute, "192.0.2.53"))
+	f.evaluate(11*time.Minute, 0, 1)
+	f.report(s, f.now.Add(12*time.Minute), stopped(12*time.Minute, "198.51.100.53"))
+	f.evaluate(12*time.Minute, 0, 1)
+}
+
 // An offline sentinel's alert is urgent when nothing else at the site is
 // reporting, stays open when acknowledged, and clears when it is back.
 func TestAnOfflineAlertIsUrgentAndClearsWhenBack(t *testing.T) {

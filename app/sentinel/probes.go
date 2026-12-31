@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -61,9 +62,13 @@ type Prober struct {
 	FirstRound bool
 
 	mu      sync.Mutex
-	state   map[string]*targetState // by probe and target
-	missing map[string]bool         // abilities already reported missing
+	state   map[probed]*targetState
+	missing map[string]bool // abilities already reported missing
 }
+
+// probed is a target as one probe tries it: one server can be probed for
+// both DNS and time.
+type probed struct{ probe, target string }
 
 // targetState is how one target has been doing.
 type targetState struct {
@@ -122,15 +127,21 @@ func (p *Prober) defaults() {
 	if p.ClockEvery <= 0 {
 		p.ClockEvery = clockEvery
 	}
-	p.state = make(map[string]*targetState)
+	p.state = make(map[probed]*targetState)
 	p.missing = make(map[string]bool)
 }
 
 // Run probes until ctx ends. The gateway is pinged every GatewayEvery and
 // summarised each round; the rest are probed once a round, and the clock
 // every ClockEvery, starting at once.
+//
+// When ctx ends, the targets still failing are reported stopped: this
+// prober won't see them recover, whether it ends with a connect stance or
+// with the sentinel. One started after it reports them failing again if
+// they are.
 func (p *Prober) Run(ctx context.Context, emit func(wire.Item)) error {
 	p.defaults()
+	defer p.stopped(emit, "the probes ended", func(probed) bool { return true })
 
 	gwTick := time.NewTicker(p.GatewayEvery)
 	defer gwTick.Stop()
@@ -223,7 +234,7 @@ func (p *Prober) Run(ctx context.Context, emit func(wire.Item)) error {
 func (p *Prober) round(ctx context.Context, emit func(wire.Item), iface string) {
 	probes := p.Settings().Probes
 
-	dns := probes.DNS
+	dns, ownKnown := probes.DNS, false
 	if own, err := p.Resolvers(); err != nil {
 		p.reportMissing("resolvers", "the link's own DNS servers can't be read here", err)
 	} else {
@@ -234,7 +245,25 @@ func (p *Prober) round(ctx context.Context, emit func(wire.Item), iface string) 
 			}
 		}
 		dns = append(own, dns...)
+		ownKnown = len(own) > 0
 	}
+
+	// A target no longer probed is forgotten. While the link's own DNS
+	// servers can't be read, or there are none because the link is down,
+	// a DNS server may be one of those, so none is.
+	p.stopped(emit, "no longer a probe target", func(t probed) bool {
+		switch t.probe {
+		case "dns":
+			return ownKnown && !slices.Contains(dns, t.target)
+		case "dot":
+			return !slices.Contains(probes.DoT, t.target)
+		case "http":
+			return !slices.Contains(probes.HTTP, t.target)
+		case "ntp":
+			return !slices.Contains(probes.NTP, t.target)
+		}
+		return false
+	})
 
 	var wg sync.WaitGroup
 	for _, server := range unique(dns) {
@@ -309,7 +338,7 @@ func (p *Prober) result(ctx context.Context, emit func(wire.Item), probe, target
 }
 
 func (p *Prober) target(probe, target string) *targetState {
-	key := probe + " " + target
+	key := probed{probe, target}
 	st, ok := p.state[key]
 	if !ok {
 		st = &targetState{}
@@ -347,6 +376,29 @@ func (p *Prober) succeeded(emit func(wire.Item), probe, target string) {
 
 	if was {
 		emit(event("probe.recovered", target, on, map[string]string{"probe": probe}))
+	}
+}
+
+// stopped forgets the targets gone says are no longer probed, and reports
+// probe.stopped for each that was failing, on the interface its failure
+// was reported on. Nothing else would end its episode: a target that isn't
+// probed never recovers, and its alert stayed open for good (#76).
+func (p *Prober) stopped(emit func(wire.Item), why string, gone func(probed) bool) {
+	var items []wire.Item
+	p.mu.Lock()
+	for t, st := range p.state {
+		if !gone(t) {
+			continue
+		}
+		delete(p.state, t)
+		if st.failing {
+			items = append(items, event("probe.stopped", t.target, st.failingOn, map[string]string{"probe": t.probe, "why": why}))
+		}
+	}
+	p.mu.Unlock()
+
+	for _, it := range items {
+		emit(it)
 	}
 }
 

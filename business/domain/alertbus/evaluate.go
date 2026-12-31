@@ -150,7 +150,8 @@ func (e *evaluation) offline(ctx context.Context) error {
 }
 
 // probes: a probe.failing episode lasting long enough; clears on
-// probe.recovered.
+// probe.recovered, or on probe.stopped when the sentinel no longer probes
+// the target.
 //
 // How long it has lasted is measured up to when belfry last heard the
 // sentinel, not up to now (#77). A sentinel whose link is poor stops
@@ -219,7 +220,7 @@ func (e *evaluation) probes(ctx context.Context) error {
 }
 
 // probesWithNoRoute clears a probe alert whose failure named no interface
-// once the probe has recovered on any interface since (#76).
+// once the probe has recovered, or stopped, on any interface since (#76).
 //
 // A probe that fails while the sentinel has no route at all names no
 // interface: its episode is "probe::dns:192.0.2.53". Sentinels up to

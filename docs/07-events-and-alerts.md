@@ -10,7 +10,8 @@ that continue or end it ("DoT failing" … "DoT recovered").
 
 **Episodes** are keyed, when belfry stores the event, by what the event is
 about:
-- `probe:<interface>:<probe>:<target>` for a probe's failing and recovered;
+- `probe:<interface>:<probe>:<target>` for a probe's failing, recovered
+  and stopped;
 - `link:<interface>` for `link.*` and `join.*`;
 - `sentinel` for silent, offline and back;
 - `clock` for the clock;
@@ -30,7 +31,7 @@ belfry remembers what it last said of each sentinel, so each is said once.
 |---|---|---|
 | **join** | `join.attempt`, `join.phase` (auth, assoc, handshake, dhcp, first_traffic, with timing and status), `join.failed`, `join.disconnected` (reason, after how long, phase, locally generated or not), `join.roamed`, `join.band_changed`. Built for a connect stance: `join.attempt` `{network, bssid, band}`; `join.phase` `{phase, ms, status}`; `join.failed` `{phase, reason, after_ms}`; `join.disconnected` `{bssid, reason, after_ms, phase, locally_generated}` | sentinel (R1, R4) |
 | **link** | `link.up`, `link.down`, `link.speed_changed`, `link.vlan_changed`, `link.dhcp_changed`, `link.weak` (signal below threshold for a while) | sentinel (R4–R6) |
-| **probe** | `probe.failing`, `probe.recovered` for gateway, dns, dot, http; `probe.captive_portal` | sentinel (R3) |
+| **probe** | `probe.failing`, `probe.recovered` for gateway, dns, dot, http; `probe.stopped` `{probe, why}`, when a failing target is no longer probed; `probe.captive_portal` | sentinel (R3) |
 | **check** | `check.ran`: a round of the probes wanted at once is over, on the interface it names. Its body's `why` is `asked` (a `check.now`) or `first` (a connect stance's first round, as soon as it joined) | sentinel |
 | **port** | `port.bpdu_seen`, `port.topology_change`, `port.lldp_changed`, `port.second_dhcp`. Built, each when something starts rather than on every frame ([04](04-the-sentinel.md), "What port listen sends"): `port.bpdu_seen` and `port.topology_change` `{root, bridge, proto, from}`; `port.lldp_changed` `{chassis, port, name, port_desc, was_chassis, was_port, was_name}`; `port.second_dhcp` `{server, mac, first, offered}` | sentinel (R8) |
 | **scan** (its own) | `scan.ran`: a scan asked for by `scan.now` is over, with how many `radios` it sent a scan of (0 where nothing can be scanned) | sentinel |
@@ -56,7 +57,7 @@ defaults, and are edited by the site's admins:
 |---|---|---|
 | Sentinel offline | `sentinel.offline` | `sentinel.back` |
 | Join failure loop | 3 or more `join.failed` / post-handshake `join.disconnected` on one sentinel within 10 minutes | 30 minutes without one |
-| Probe failing | a `probe.failing` episode lasts 5 minutes (gateway) or 10 minutes (DNS, DoT, HTTP) | `probe.recovered` |
+| Probe failing | a `probe.failing` episode lasts 5 minutes (gateway) or 10 minutes (DNS, DoT, HTTP) | `probe.recovered`, or `probe.stopped` when the sentinel no longer probes it |
 | Segmentation broken | `drift.reachability`: something reachable that must not be, or the reverse | the next segmentation run passes |
 | Drift | any other `drift.*` that lasts 30 minutes | the drift clears |
 | Wired link degraded | a `drift.link` on a wired link's speed (below the declared speed) or duplex | the drift clears |
@@ -143,7 +144,7 @@ state ([06](06-sites-and-declared-state.md)).
   alert per rule, sentinel and episode is open at a time. A probe that
   recovers and then fails again opens a new alert. A probe that failed with
   no route at all names no interface (`probe::dns:192.0.2.53`); its alert
-  also clears when that probe recovers on any interface, which is how
+  also clears when that probe recovers, or stops, on any interface, which is how
   sentinels up to v0.2.0 reported it. A rollback alert opens
   once per version, ever.
 - **States.** An alert is *open*, then *acknowledged* once a site admin
