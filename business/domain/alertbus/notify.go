@@ -69,6 +69,12 @@ func (q Quiet) Holds(t time.Time, loc *time.Location) bool {
 	return m >= q.Start || m < q.End
 }
 
+// evidenceSince is how far back a message looks for its alert's events. It
+// is counted from the time Notify is given, like everything else here, not
+// from the database's clock: a test's fixed day drifted out of a window
+// counted from the real one.
+const evidenceSince = 30 * 24 * time.Hour
+
 // Pending is one person's mail about one alert, with what Notify needs to
 // decide whether something is due.
 type Pending struct {
@@ -193,7 +199,7 @@ func (b *Business) send(ctx context.Context, now time.Time, p Pending) (bool, er
 		ackURL = b.link("alerts", "acknowledge") + "?token=" + url.QueryEscape(cred.String())
 	}
 
-	evidence, err := b.storer.EpisodeEvents(ctx, p.Alert.SentinelID, p.Alert.Episode, 5)
+	evidence, err := b.storer.EpisodeEvents(ctx, p.Alert.SentinelID, p.Alert.Episode, now.Add(-evidenceSince), 5)
 	if err != nil {
 		return false, fmt.Errorf("reading an alert's events: %w", err)
 	}

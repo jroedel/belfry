@@ -139,12 +139,12 @@ func (s *Store) MarkSent(ctx context.Context, alertID, personID uuid.UUID, m ale
 	return err
 }
 
-func (s *Store) EpisodeEvents(ctx context.Context, sentinelID uuid.UUID, episode string, limit int) ([]alertbus.Event, error) {
+func (s *Store) EpisodeEvents(ctx context.Context, sentinelID uuid.UUID, episode string, since time.Time, limit int) ([]alertbus.Event, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT `+eventColumns+`
 		FROM event e JOIN sentinel s ON s.id = e.sentinel_id
-		WHERE e.sentinel_id = $1 AND e.episode = $2 AND e.at >= now() - interval '30 days'
-		ORDER BY e.at DESC, e.seq DESC LIMIT $3`, sentinelID, episode, limit)
+		WHERE e.sentinel_id = $1 AND e.episode = $2 AND e.at >= $3
+		ORDER BY e.at DESC, e.seq DESC LIMIT $4`, sentinelID, episode, since, limit)
 	if err != nil {
 		return nil, err
 	}
