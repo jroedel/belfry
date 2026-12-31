@@ -266,6 +266,15 @@ events:
 - **`stance`** is the active stance the sentinel is running,
   `{"id", "stance", "until"}`, in every batch while it runs; absent while
   it is passive.
+- **`failing`** is every probe target failing now,
+  `[{"probe": "dns", "target": "192.0.2.53", "iface": "wlan0", "since": "…"}]`,
+  in every batch: the target and interface its `probe.failing` event named
+  (`iface` is left out when it named none), and since when. An empty list
+  says nothing is failing. It is **absent** while the sentinel can't say yet
+  ([04](04-the-sentinel.md), "What the probes send"), and from a sentinel too
+  old to send it. belfry uses only the last batch's, and takes a list of more
+  than 128 as absent. What it does with it is in
+  [07](07-events-and-alerts.md), "When rules are checked".
 - **`capabilities`** is what each watched interface can do: `wireless`;
   a radio's `bands` (those its regulatory rules leave it a channel on)
   and whether it can do `monitor` mode; and whether a wired one can carry

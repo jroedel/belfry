@@ -167,10 +167,18 @@ either. A failing target the sentinel stops probing can't recover, so it
 makes **`probe.stopped`** instead, on that same interface, with `why`:
 `no longer a probe target` once the site's targets or the link's DNS servers
 no longer name it (within a minute), or `the probes ended` when a connect
-stance's probes end or the sentinel stops. After a restart, a target that
-still fails is reported failing again. A sentinel that loses power says
-nothing. While the link has no DNS servers of its own to read, no DNS server
-is taken as removed. An HTTP
+stance's probes end. While the link has no DNS servers of its own to read,
+no DNS server is taken as removed. The sentinel stopping isn't an end: it
+probes the same targets once it is back.
+
+Every batch also lists **what is failing now** ([05](05-sentinel-protocol.md),
+"What is sent"), so belfry doesn't depend on an ending event that a crash or
+a power cut lost. After a start the list is left out until every target has
+answered once or failed three times in a row, and the link's own DNS servers
+have been read: about three minutes, or about half an hour when a time
+server doesn't answer, since those are asked every 15 minutes.
+
+An HTTP
 address that answers anything but 204 is a failure too, and the first such
 answer is a **`probe.captive_portal`** event with the status and where a
 redirect pointed; it isn't repeated while it lasts. A DNS answer that is

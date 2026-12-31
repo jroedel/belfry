@@ -61,9 +61,25 @@ type Prober struct {
 	Asked      *Bell
 	FirstRound bool
 
+	// Probing is where the runner reads what is failing now, and ForStance
+	// is set on a stance's prober. That one ends while the sentinel goes
+	// on, so it leaves Probing and reports what was still failing as
+	// stopped. The passive one ends only with the sentinel, which will
+	// probe the same targets when it is back: reporting them stopped
+	// would clear alerts that are still true.
+	Probing   *Probing
+	ForStance bool
+
 	mu      sync.Mutex
 	state   map[probed]*targetState
 	missing map[string]bool // abilities already reported missing
+
+	// What failingNow needs: the targets of the last round and the time
+	// servers, whether the link's own DNS servers have been read (or
+	// never can be here), and whether the gateway can't be pinged here.
+	targets   []probed
+	ownKnown  bool
+	noGateway bool
 }
 
 // probed is a target as one probe tries it: one server can be probed for
@@ -75,6 +91,11 @@ type targetState struct {
 	fails   int
 	failing bool
 	portal  bool
+
+	// answered is whether it has answered since the prober started, and
+	// failingAt when it became failing.
+	answered  bool
+	failingAt time.Time
 
 	// failingOn is the interface the probe.failing event named, which
 	// probe.recovered names again. belfry keys a probe's episode by
@@ -135,13 +156,15 @@ func (p *Prober) defaults() {
 // summarised each round; the rest are probed once a round, and the clock
 // every ClockEvery, starting at once.
 //
-// When ctx ends, the targets still failing are reported stopped: this
-// prober won't see them recover, whether it ends with a connect stance or
-// with the sentinel. One started after it reports them failing again if
-// they are.
+// When ctx ends, a stance's prober reports the targets still failing as
+// stopped (ForStance): nothing will see them recover.
 func (p *Prober) Run(ctx context.Context, emit func(wire.Item)) error {
 	p.defaults()
-	defer p.stopped(emit, "the probes ended", func(probed) bool { return true })
+	p.Probing.join(p)
+	if p.ForStance {
+		defer p.Probing.leave(p)
+		defer p.stopped(emit, "the probes ended", func(probed) bool { return true })
+	}
 
 	gwTick := time.NewTicker(p.GatewayEvery)
 	defer gwTick.Stop()
@@ -160,6 +183,9 @@ func (p *Prober) Run(ctx context.Context, emit func(wire.Item)) error {
 		r, err := p.Route()
 		if err != nil {
 			p.reportMissing("gateway", "the default gateway can't be read here", err)
+			if errors.Is(err, errors.ErrUnsupported) {
+				p.withoutGateway()
+			}
 			return
 		}
 		route = r
@@ -167,6 +193,7 @@ func (p *Prober) Run(ctx context.Context, emit func(wire.Item)) error {
 		took, err := p.Ping(ctx, r.Gateway)
 		if errors.Is(err, netprobe.ErrNoICMP) {
 			p.reportMissing("icmp", "the gateway can't be pinged", err)
+			p.withoutGateway()
 			return
 		}
 		if ctx.Err() != nil {
@@ -237,6 +264,7 @@ func (p *Prober) round(ctx context.Context, emit func(wire.Item), iface string) 
 	dns, ownKnown := probes.DNS, false
 	if own, err := p.Resolvers(); err != nil {
 		p.reportMissing("resolvers", "the link's own DNS servers can't be read here", err)
+		ownKnown = errors.Is(err, errors.ErrUnsupported)
 	} else {
 		// Named as the settings name a server: without the usual port.
 		for i, s := range own {
@@ -245,8 +273,10 @@ func (p *Prober) round(ctx context.Context, emit func(wire.Item), iface string) 
 			}
 		}
 		dns = append(own, dns...)
-		ownKnown = len(own) > 0
+		// A stance's come from its lease, so none there means none.
+		ownKnown = len(own) > 0 || p.ForStance
 	}
+	p.probing(probes, unique(dns), ownKnown)
 
 	// A target no longer probed is forgotten. While the link's own DNS
 	// servers can't be read, or there are none because the link is down,
@@ -337,6 +367,27 @@ func (p *Prober) result(ctx context.Context, emit func(wire.Item), probe, target
 	emit(s.item("probe."+probe+".ms", target, iface))
 }
 
+// probing records what this round probes, for failingNow. Once the link's
+// own DNS servers have been read they stay known: while the link is down
+// and names none, the ones that were failing are still held as failing.
+func (p *Prober) probing(probes wire.Probes, dns []string, ownKnown bool) {
+	var targets []probed
+	for probe, list := range map[string][]string{"dns": dns, "dot": probes.DoT, "http": probes.HTTP, "ntp": probes.NTP} {
+		for _, target := range list {
+			targets = append(targets, probed{probe, target})
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.targets, p.ownKnown = targets, p.ownKnown || ownKnown
+}
+
+func (p *Prober) withoutGateway() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.noGateway = true
+}
+
 func (p *Prober) target(probe, target string) *targetState {
 	key := probed{probe, target}
 	st, ok := p.state[key]
@@ -355,7 +406,7 @@ func (p *Prober) failed(emit func(wire.Item), probe, target, iface string, err e
 	st.fails++
 	now := st.fails == failAfter
 	if now {
-		st.failing, st.failingOn = true, iface
+		st.failing, st.failingOn, st.failingAt = true, iface, time.Now()
 	}
 	p.mu.Unlock()
 
@@ -371,7 +422,7 @@ func (p *Prober) succeeded(emit func(wire.Item), probe, target string) {
 	p.mu.Lock()
 	st := p.target(probe, target)
 	was, on := st.failing, st.failingOn
-	st.fails, st.failing, st.failingOn = 0, false, ""
+	st.fails, st.failing, st.failingOn, st.answered = 0, false, "", true
 	p.mu.Unlock()
 
 	if was {

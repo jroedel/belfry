@@ -112,7 +112,8 @@ func (s *Store) InsertKey(ctx context.Context, k sentinelbus.Key) error {
 }
 
 const sentinelColumns = `id, site_id, name, profile, enrolled_at, retired_at, version, os, arch, hostname,
-	last_seq, last_seen_at, clock_offset_ms, settings_version, uninstall_requested_at, update_check_requested_at, health, capabilities, reported_stance`
+	last_seq, last_seen_at, clock_offset_ms, settings_version, uninstall_requested_at, update_check_requested_at, health, capabilities, reported_stance,
+	CASE WHEN failing_at = last_seen_at THEN failing END`
 
 func scanSentinel(row pgx.Row) (sentinelbus.Sentinel, error) {
 	var (
@@ -122,9 +123,10 @@ func scanSentinel(row pgx.Row) (sentinelbus.Sentinel, error) {
 		uninstall       *time.Time
 		updateCheck     *time.Time
 		caps, stance    []byte
+		failing         []byte
 	)
 	err := row.Scan(&sn.ID, &sn.SiteID, &sn.Name, &profile, &sn.EnrolledAt, &retired, &sn.Version, &sn.OS,
-		&sn.Arch, &sn.Hostname, &sn.LastSeq, &seenAt, &sn.ClockOffsetMS, &sn.SettingsVersion, &uninstall, &updateCheck, &sn.Health, &caps, &stance)
+		&sn.Arch, &sn.Hostname, &sn.LastSeq, &seenAt, &sn.ClockOffsetMS, &sn.SettingsVersion, &uninstall, &updateCheck, &sn.Health, &caps, &stance, &failing)
 	if err != nil {
 		return sn, notFound(err)
 	}
@@ -137,6 +139,11 @@ func scanSentinel(row pgx.Row) (sentinelbus.Sentinel, error) {
 		sn.ReportedStance = &wire.CurrentStance{}
 		if err := json.Unmarshal(stance, sn.ReportedStance); err != nil {
 			return sn, fmt.Errorf("reading a sentinel's stance: %w", err)
+		}
+	}
+	if failing != nil {
+		if err := json.Unmarshal(failing, &sn.Failing); err != nil {
+			return sn, fmt.Errorf("reading what a sentinel said is failing: %w", err)
 		}
 	}
 
@@ -284,11 +291,19 @@ func (s *Store) Seen(ctx context.Context, sn sentinelbus.Sentinel) error {
 		}
 		stance = string(b)
 	}
+	var failing any
+	if sn.Failing != nil {
+		b, err := json.Marshal(sn.Failing)
+		if err != nil {
+			return err
+		}
+		failing = string(b)
+	}
 	_, err := s.db.Exec(ctx, `
 		UPDATE sentinel SET last_seq = $2, last_seen_at = $3, version = $4, clock_offset_ms = $5, capabilities = $6,
-			reported_stance = $7
+			reported_stance = $7, failing = $8, failing_at = $3
 		WHERE id = $1`,
-		sn.ID, sn.LastSeq, sn.LastSeenAt, sn.Version, sn.ClockOffsetMS, caps, stance)
+		sn.ID, sn.LastSeq, sn.LastSeenAt, sn.Version, sn.ClockOffsetMS, caps, stance, failing)
 	return err
 }
 

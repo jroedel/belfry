@@ -95,6 +95,19 @@ type SentinelState struct {
 	// The active stance it last reported, empty while passive.
 	StanceID, Stance string
 	StanceUntil      time.Time
+
+	// Failing is the probes it last said are failing now; nil when it
+	// couldn't say, or is too old to.
+	Failing []FailingProbe
+}
+
+// FailingProbe is a probe a sentinel says is failing now, by its episode.
+type FailingProbe struct {
+	Episode string    `json:"episode"`
+	Probe   string    `json:"probe"`
+	Iface   string    `json:"iface"`
+	Target  string    `json:"target"`
+	Since   time.Time `json:"since"`
 }
 
 // Event is an event as the rules read it.

@@ -34,7 +34,7 @@ func Episode(typ, iface, target string, body jsontext.Value) string {
 			Probe string `json:"probe"`
 		}
 		json.Unmarshal(body, &b)
-		return "probe:" + iface + ":" + b.Probe + ":" + target
+		return probeEpisode(iface, b.Probe, target)
 	case "link", "join":
 		return "link:" + iface
 	case "sentinel":
@@ -45,6 +45,10 @@ func Episode(typ, iface, target string, body jsontext.Value) string {
 		return "clock"
 	}
 	return ""
+}
+
+func probeEpisode(iface, probe, target string) string {
+	return "probe:" + iface + ":" + probe + ":" + target
 }
 
 // Sweep raises sentinel.silent and sentinel.offline for each sentinel whose

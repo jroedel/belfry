@@ -28,7 +28,8 @@ func (s *Store) Sentinels(ctx context.Context) ([]alertbus.SentinelState, error)
 	rows, err := s.db.Query(ctx, `
 		SELECT id, site_id, name, health, last_seen_at,
 			coalesce(reported_stance->>'id', ''), coalesce(reported_stance->>'stance', ''),
-			(reported_stance->>'until')::timestamptz
+			(reported_stance->>'until')::timestamptz,
+			CASE WHEN failing_at = last_seen_at THEN failing END
 		FROM sentinel
 		WHERE retired_at IS NULL AND last_seen_at IS NOT NULL`)
 	if err != nil {
@@ -36,13 +37,20 @@ func (s *Store) Sentinels(ctx context.Context) ([]alertbus.SentinelState, error)
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (alertbus.SentinelState, error) {
 		var (
-			st    alertbus.SentinelState
-			until *time.Time
+			st      alertbus.SentinelState
+			until   *time.Time
+			failing []byte
 		)
-		err := row.Scan(&st.ID, &st.SiteID, &st.Name, &st.Health, &st.LastSeenAt, &st.StanceID, &st.Stance, &until)
+		err := row.Scan(&st.ID, &st.SiteID, &st.Name, &st.Health, &st.LastSeenAt, &st.StanceID, &st.Stance, &until, &failing)
+		if err != nil {
+			return st, err
+		}
 		st.LastSeenAt = st.LastSeenAt.UTC()
 		if until != nil {
 			st.StanceUntil = until.UTC()
+		}
+		if failing != nil {
+			err = json.Unmarshal(failing, &st.Failing)
 		}
 		return st, err
 	})

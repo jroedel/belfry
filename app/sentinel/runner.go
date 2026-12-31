@@ -77,6 +77,10 @@ type Runner struct {
 	// refuses the command (commands.go).
 	CheckNow, ScanNow *Bell
 
+	// Probing is the probers running, whose failing targets go in every
+	// batch; nil for a sentinel that probes nothing.
+	Probing *Probing
+
 	// LED is the light the runner shows its state on (led.go); nil for a
 	// box without one.
 	LED Light
@@ -287,6 +291,7 @@ func (r *Runner) send(ctx context.Context) {
 			ClockOffsetMS: r.Client.OffsetMS(),
 			Capabilities:  caps,
 			Stance:        r.currentStance(),
+			Failing:       r.Probing.Failing(r.Client.Now()),
 			Items:         items,
 		})
 		if err != nil {

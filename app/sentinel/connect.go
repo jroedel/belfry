@@ -50,6 +50,9 @@ type ConnectStance struct {
 	Settings func() wire.Settings
 	Asked    *Bell
 
+	// Probing is told of the stance's prober while it runs.
+	Probing *Probing
+
 	// Radio opens an interface's wpa_supplicant. Lease and Release are
 	// DHCP, Apply puts the address on the interface, Ping is the first
 	// traffic, and Probes runs the probes over the joined radio: the real
@@ -127,7 +130,7 @@ func (c *ConnectStance) boundProber(iface string, l dhcp4.Lease) Source {
 		resolvers[i] = a.String()
 	}
 	return &Prober{
-		Log: c.Log, Settings: c.Settings, Asked: c.Asked, FirstRound: true,
+		Log: c.Log, Settings: c.Settings, Asked: c.Asked, FirstRound: true, Probing: c.Probing, ForStance: true,
 		Ping: func(ctx context.Context, a netip.Addr) (time.Duration, error) { return netprobe.Ping(on(ctx), a) },
 		DNS: func(ctx context.Context, server, name string) (time.Duration, error) {
 			return netprobe.DNS(on(ctx), server, name)

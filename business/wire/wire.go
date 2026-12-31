@@ -204,7 +204,23 @@ type Batch struct {
 	// after its Until is one that didn't revert (docs/07).
 	Stance *CurrentStance `json:"stance,omitzero"`
 
+	// Failing is every probe target failing now. It is absent (nil) while
+	// the sentinel can't say, as just after it starts, and empty when
+	// nothing is failing: belfry clears the alert of a target that isn't
+	// in it (docs/07), so the two must stay apart.
+	Failing []FailingProbe `json:"failing,omitzero"`
+
 	Items []Item `json:"items"`
+}
+
+// FailingProbe is a target failing now: what its probe.failing event said,
+// and since when. Iface is the interface that event named, which may be
+// none.
+type FailingProbe struct {
+	Probe  string    `json:"probe"`
+	Target string    `json:"target"`
+	Iface  string    `json:"iface,omitzero"`
+	Since  time.Time `json:"since"`
 }
 
 // CurrentStance is the active stance a batch reports.

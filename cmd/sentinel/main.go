@@ -435,6 +435,9 @@ func runSentinel(args []string, stderr io.Writer) error {
 		// check.now and scan.now ring these; a fixture has neither, and
 		// refuses both.
 		checkNow, scanNow *sentinel.Bell
+
+		// probing is what the probers know is failing; a fixture has none.
+		probing *sentinel.Probing
 	)
 	if *fixturePath != "" {
 		f, err := fixture.Load(*fixturePath)
@@ -444,7 +447,8 @@ func runSentinel(args []string, stderr io.Writer) error {
 		sources = append(sources, f)
 	} else {
 		checkNow, scanNow = &sentinel.Bell{}, &sentinel.Bell{}
-		prober = &sentinel.Prober{Log: log, Asked: checkNow}
+		probing = &sentinel.Probing{}
+		prober = &sentinel.Prober{Log: log, Asked: checkNow, Probing: probing}
 		link = &sentinel.LinkWatch{Log: log, Ifaces: ifaces.System().List, WiFi: openWiFi(log), Route: netinfo.DefaultRoute}
 		scan := &sentinel.ScanWatch{Log: log, WiFi: openWiFi(log), Asked: scanNow}
 		for _, r := range []wifi.Reader{link.WiFi, scan.WiFi} {
@@ -507,6 +511,7 @@ func runSentinel(args []string, stderr io.Writer) error {
 
 		CheckNow: checkNow,
 		ScanNow:  scanNow,
+		Probing:  probing,
 	}
 	if prober != nil {
 		prober.Settings = r.Settings
@@ -531,7 +536,7 @@ func runSentinel(args []string, stderr io.Writer) error {
 			return fmt.Errorf("the identity's seal key: %w", err)
 		}
 		connect := &sentinel.ConnectStance{
-			Log: log, SealKey: key, Route: netinfo.DefaultRoute, Settings: r.Settings, Asked: checkNow,
+			Log: log, SealKey: key, Route: netinfo.DefaultRoute, Settings: r.Settings, Asked: checkNow, Probing: probing,
 			Reached: r.LastContact, Moved: r.Client.Moved,
 			CtrlDir: sentinel.WPACtrlDir, LocalDir: *state,
 		}

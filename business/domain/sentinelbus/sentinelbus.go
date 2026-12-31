@@ -119,6 +119,20 @@ type Sentinel struct {
 	// ReportedStance is the active stance its last batch reported; nil
 	// while it reports none.
 	ReportedStance *wire.CurrentStance
+
+	// Failing is the probe episodes its last batch said are failing now;
+	// nil when it couldn't say.
+	Failing []FailingProbe
+}
+
+// FailingProbe is a probe failing now, with the episode its events belong
+// to.
+type FailingProbe struct {
+	Episode string    `json:"episode"`
+	Probe   string    `json:"probe"`
+	Iface   string    `json:"iface,omitzero"`
+	Target  string    `json:"target"`
+	Since   time.Time `json:"since"`
 }
 
 // Key is a sentinel's public keys.
@@ -454,6 +468,29 @@ func cleanCapabilities(in []wire.Capability) []wire.Capability {
 				clean.Bands = append(clean.Bands, band)
 			}
 		}
+		out = append(out, clean)
+	}
+	return out
+}
+
+// maxFailing is far above the targets a site can have (sitebus.maxTargets
+// of each kind), twice over for a connect stance's prober.
+const maxFailing = 128
+
+// cleanFailing is the probes a batch said are failing, each with its
+// episode. nil, "it couldn't say", stays nil, and so is a list too long to
+// be true: cut short, it would say that what was cut isn't failing.
+func cleanFailing(now time.Time, in []wire.FailingProbe) []FailingProbe {
+	if in == nil || len(in) > maxFailing {
+		return nil
+	}
+	out := make([]FailingProbe, 0, len(in))
+	for _, f := range in {
+		clean := FailingProbe{Probe: clip(f.Probe, 32), Iface: clip(f.Iface, 32), Target: strings.ReplaceAll(f.Target, "\x00", ""), Since: f.Since.UTC()}
+		if clean.Since.After(now) {
+			clean.Since = now.UTC()
+		}
+		clean.Episode = probeEpisode(clean.Iface, clean.Probe, clean.Target)
 		out = append(out, clean)
 	}
 	return out
@@ -806,6 +843,10 @@ func (b *Business) ingest(ctx context.Context, now time.Time, s Sentinel, batch 
 			if st.Stance.Known() {
 				cur.ReportedStance.Stance = st.Stance
 			}
+		}
+		cur.Failing = nil
+		if supported {
+			cur.Failing = cleanFailing(now, batch.Failing)
 		}
 		res.Stored = highest
 
