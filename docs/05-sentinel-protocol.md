@@ -404,7 +404,9 @@ POST /v1/sentinel/ack
 
 - `wait` is at most 50 seconds; more is treated as 50. `wait=0` answers at
   once. belfry answers a held request as soon as a command appears, such as
-  the moment an admin saves the site's probe targets.
+  the moment an admin saves the site's probe targets. When belfry is
+  stopping, as on every deploy, it answers held requests at once with no
+  commands, and the sentinel asks the new one.
 - **As built, until there is a tailnet**, the sentinel long-polls over the
   public address, the only path it has, so commands reach it within a
   second or two there too. It asks again at once after each answer (at

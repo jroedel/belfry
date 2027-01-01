@@ -117,3 +117,32 @@ func TestASettingsChangeReachesAWaitingSentinel(t *testing.T) {
 		t.Errorf("wait=soon = %d: %s", resp.StatusCode, body)
 	}
 }
+
+// A deploy stops belfry while sentinels wait for commands. They are answered
+// at once, so the shutdown neither waits for them nor cuts them off.
+func TestAStoppingBelfryAnswersAWaitingSentinel(t *testing.T) {
+	s := newServer(t, nil)
+	owner := s.owner()
+	site := s.createSite(owner, "Site A")
+	enrolled, key := s.enrol(owner, site, "a-office")
+
+	got := make(chan wire.CommandsAnswer, 1)
+	go func() { got <- s.commands(enrolled.Sentinel, key, 20) }()
+
+	select {
+	case <-got:
+		t.Fatal("the request was answered before belfry was stopping")
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	close(s.stopping)
+
+	select {
+	case ans := <-got:
+		if len(ans.Commands) != 0 {
+			t.Errorf("commands = %+v, want none", ans.Commands)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiting sentinel was not answered when belfry was stopping")
+	}
+}
