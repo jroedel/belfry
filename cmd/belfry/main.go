@@ -155,6 +155,7 @@ func run() error {
 		mail:      sender,
 		baseURL:   cfg.Server.BaseURL,
 		bootstrap: cfg.Bootstrap.Secret,
+		stopping:  ctx.Done(),
 	})
 	if err != nil {
 		return err
@@ -347,7 +348,7 @@ func routes(d deps) (http.Handler, error) {
 	}
 
 	protocol := http.NewServeMux()
-	ingestapp.Routes(protocol, ingestapp.Config{Log: d.log, Sentinels: d.sentinels})
+	ingestapp.Routes(protocol, ingestapp.Config{Log: d.log, Sentinels: d.sentinels, Stopping: d.stopping})
 
 	// Claude's: the MCP server and the JSON API its tools are, behind an
 	// MCP key rather than a session. No same-origin check: the callers are
@@ -416,6 +417,10 @@ type deps struct {
 	mail      mail.Sender
 	baseURL   string
 	bootstrap string
+
+	// stopping closes when belfry is told to stop, so that requests held
+	// open are answered rather than cut.
+	stopping <-chan struct{}
 
 	// fetcher fetches OAuth clients' documents; the zero value, which
 	// main uses, reaches public addresses only. Tests let it reach theirs.

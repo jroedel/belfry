@@ -17,7 +17,7 @@ const maxAck = 64 << 10
 // commands answers GET /v1/sentinel/commands?wait=N (docs/05, "Commands"):
 // at once when there are commands, otherwise after up to N seconds, or as
 // soon as one appears. wait=0, which a sentinel on the fallback path sends,
-// answers at once.
+// answers at once, and so does a belfry that is stopping.
 func (a app) commands(w http.ResponseWriter, r *http.Request) {
 	now := a.Now()
 
@@ -58,6 +58,7 @@ func (a app) commands(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-timer.C:
+		case <-a.Stopping:
 		case <-changed:
 			if cmds, err = a.Sentinels.Commands(r.Context(), s); err != nil {
 				a.fail(w, r, "reading a sentinel's commands", err)

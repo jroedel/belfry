@@ -46,6 +46,13 @@ type Config struct {
 	Log       *slog.Logger
 	Sentinels *sentinelbus.Business
 
+	// Stopping closes when belfry is told to stop. A held request for
+	// commands is answered then, with nothing: left to run out it outlasts
+	// the shutdown's grace, which makes every deploy wait the grace out and
+	// then cut the request, and a sentinel cut short asks to be held for
+	// less from then on. nil never closes.
+	Stopping <-chan struct{}
+
 	// Now is the clock; time.Now outside tests.
 	Now func() time.Time
 }

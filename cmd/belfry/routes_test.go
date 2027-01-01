@@ -54,6 +54,9 @@ type server struct {
 	sites     *sitebus.Business
 	sentinels *sentinelbus.Business
 	proposals *proposalbus.Business
+
+	// stopping is closed by a test to tell belfry it is being stopped.
+	stopping chan struct{}
 }
 
 func newServer(t *testing.T, ready func(context.Context) error) server {
@@ -91,13 +94,14 @@ func newServerWith(t *testing.T, ready func(context.Context) error, f oauth.Fetc
 		ready = func(context.Context) error { return nil }
 	}
 
-	h, err := routes(deps{log: log, ready: ready, users: users, sites: sites, sentinels: sentinels, alerts: alerts, declared: declared, proposals: proposals, audit: audit, mail: rec, baseURL: testBase, bootstrap: testBootstrap, fetcher: f})
+	stopping := make(chan struct{})
+	h, err := routes(deps{log: log, ready: ready, users: users, sites: sites, sentinels: sentinels, alerts: alerts, declared: declared, proposals: proposals, audit: audit, mail: rec, baseURL: testBase, bootstrap: testBootstrap, stopping: stopping, fetcher: f})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	return server{t: t, srv: httptest.NewTestServer(t, h), mail: rec, users: users, audit: audit, alerts: alerts, declared: declared,
-		sites: sites, sentinels: sentinels, proposals: proposals}
+		sites: sites, sentinels: sentinels, proposals: proposals, stopping: stopping}
 }
 
 // do sends one request as a page of this site would, with the session
